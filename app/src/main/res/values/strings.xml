@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">MXM Vis</string>
+    <string name="notification_channel_name">MXM Vis Audio Engine</string>
+    <string name="notification_channel_desc">Keeps real-time audio analysis and visualizer engine synchronized</string>
+    <string name="notification_listener_label">MXM Vis Media Monitor</string>
+</resources>

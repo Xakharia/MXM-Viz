@@ -1,0 +1,752 @@
+package com.example.ui.visualizer
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import com.example.model.AudioAnalysisFrame
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+private data class StereoMeterSlot(
+    val bounds: Rect,
+    val channelTag: String,
+    val needleLevel: Float,
+    val channelDb: Float
+)
+
+private fun computeStereoMeterSlots(
+    canvasWidth: Float,
+    canvasHeight: Float,
+    stereo: StereoLevels
+): List<StereoMeterSlot> {
+    val isPortrait = canvasHeight > canvasWidth
+    val padX = canvasWidth * 0.04f
+    val padY = canvasHeight * 0.045f
+    val headerSpace = (canvasHeight * 0.085f).coerceIn(26f, 44f)
+    val gap = (min(canvasWidth, canvasHeight) * 0.04f).coerceIn(14f, 34f)
+
+    return if (isPortrait) {
+        val availH = (canvasHeight - headerSpace - padY - gap).coerceAtLeast(120f)
+        val boxH = availH / 2f
+        val boxW = (canvasWidth - padX * 2f).coerceAtLeast(120f)
+        listOf(
+            StereoMeterSlot(
+                bounds = Rect(padX, headerSpace, padX + boxW, headerSpace + boxH),
+                channelTag = "L",
+                needleLevel = stereo.leftNeedle,
+                channelDb = stereo.leftDb
+            ),
+            StereoMeterSlot(
+                bounds = Rect(padX, headerSpace + boxH + gap, padX + boxW, headerSpace + boxH * 2f + gap),
+                channelTag = "R",
+                needleLevel = stereo.rightNeedle,
+                channelDb = stereo.rightDb
+            )
+        )
+    } else {
+        val availW = (canvasWidth - padX * 2f - gap).coerceAtLeast(140f)
+        val boxW = availW / 2f
+        val boxH = (canvasHeight - headerSpace - padY).coerceAtLeast(100f)
+        listOf(
+            StereoMeterSlot(
+                bounds = Rect(padX, headerSpace, padX + boxW, headerSpace + boxH),
+                channelTag = "L",
+                needleLevel = stereo.leftNeedle,
+                channelDb = stereo.leftDb
+            ),
+            StereoMeterSlot(
+                bounds = Rect(padX + boxW + gap, headerSpace, padX + boxW * 2f + gap, headerSpace + boxH),
+                channelTag = "R",
+                needleLevel = stereo.rightNeedle,
+                channelDb = stereo.rightDb
+            )
+        )
+    }
+}
+
+/**
+ * Style 27: Dark VFD / Cyan-Red Stereo VU Meter matching the dark backlit cyan VU reference.
+ * Portrait: L on top, R on bottom. Landscape: L on left, R on right.
+ */
+internal fun DrawScope.drawVfdStereoVu(
+    frame: AudioAnalysisFrame,
+    peaks: FloatArray,
+    intensity: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass)
+
+    if (!isGlowPass) {
+        drawRect(color = Color(0xFF0A0D0E))
+        // Subtle fine VFD scanline grid
+        var y = 0f
+        while (y < size.height) {
+            drawLine(
+                color = Color.White.copy(alpha = 0.024f),
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = 1f
+            )
+            y += 5f
+        }
+        val modePaint = Paint().apply {
+            isAntiAlias = true
+            color = if (stereo.isTrueStereo) {
+                android.graphics.Color.argb(230, 82, 229, 247)
+            } else {
+                android.graphics.Color.argb(210, 180, 224, 232)
+            }
+            textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+        }
+        drawContext.canvas.nativeCanvas.drawText(
+            if (stereo.isTrueStereo) "TRUE STEREO L/R • VFD VU (RMS)" else "Stereo • VFD VU (RMS)",
+            size.width * 0.5f,
+            (size.height * 0.055f).coerceIn(20f, 34f),
+            modePaint
+        )
+    }
+
+    val slots = computeStereoMeterSlots(size.width, size.height, stereo)
+    slots.forEach { slot ->
+        drawSingleVfdVuMeter(
+            bounds = slot.bounds,
+            channelTag = slot.channelTag,
+            needleLevel = slot.needleLevel,
+            channelDb = slot.channelDb,
+            isGlowPass = isGlowPass,
+            glow = glow
+        )
+    }
+}
+
+private fun DrawScope.drawSingleVfdVuMeter(
+    bounds: Rect,
+    channelTag: String,
+    needleLevel: Float,
+    channelDb: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val boxW = bounds.width
+    val boxH = bounds.height
+    val corner = CornerRadius(min(boxW, boxH) * 0.06f)
+
+    if (!isGlowPass) {
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF131719), Color(0xFF0C0F11), Color(0xFF090C0D)),
+                startY = bounds.top,
+                endY = bounds.bottom
+            ),
+            topLeft = Offset(bounds.left, bounds.top),
+            size = Size(boxW, boxH),
+            cornerRadius = corner
+        )
+        drawRoundRect(
+            color = Color(0xFF1F343A),
+            topLeft = Offset(bounds.left, bounds.top),
+            size = Size(boxW, boxH),
+            cornerRadius = corner,
+            style = Stroke(width = 2f)
+        )
+    }
+
+    val arcR = min(boxW * 0.44f, boxH * 0.72f).coerceAtLeast(36f)
+    val pivot = Offset(bounds.center.x, bounds.bottom - boxH * 0.16f)
+    val startDeg = 224f
+    val endDeg = 316f
+    val sweepDeg = endDeg - startDeg
+    val zeroFraction = 0.67f
+    val zeroDeg = startDeg + sweepDeg * zeroFraction
+
+    val cyanColor = Color(0xFF47D8EC)
+    val redZoneColor = Color(0xFFE53816)
+    val vuGreenColor = Color(0xFF22B883)
+    val needleCyan = Color(0xFF1FE4FF)
+
+    if (isGlowPass) {
+        // Glow along red overload band and glowing cyan needle
+        drawArc(
+            color = redZoneColor.copy(alpha = (0.45f + glow * 0.35f).coerceIn(0f, 0.85f)),
+            startAngle = zeroDeg,
+            sweepAngle = endDeg - zeroDeg,
+            useCenter = false,
+            topLeft = Offset(pivot.x - arcR, pivot.y - arcR),
+            size = Size(arcR * 2f, arcR * 2f),
+            style = Stroke(width = (arcR * 0.068f).coerceIn(5f, 14f))
+        )
+        val needleDeg = startDeg + needleLevel.coerceIn(0f, 1f) * sweepDeg
+        val needleRad = Math.toRadians(needleDeg.toDouble()).toFloat()
+        drawLine(
+            color = needleCyan.copy(alpha = (0.6f + glow * 0.38f).coerceIn(0f, 1f)),
+            start = Offset(pivot.x + cos(needleRad) * (arcR * 0.16f), pivot.y + sin(needleRad) * (arcR * 0.16f)),
+            end = Offset(pivot.x + cos(needleRad) * (arcR * 1.07f), pivot.y + sin(needleRad) * (arcR * 1.07f)),
+            strokeWidth = (arcR * 0.04f).coerceIn(4f, 10f),
+            cap = StrokeCap.Round
+        )
+        return
+    }
+
+    // Left double white arc (-20 to 0 dB)
+    val whiteBandOuterR = arcR * 1.015f
+    val whiteBandInnerR = arcR * 0.965f
+    val whiteStroke = (arcR * 0.015f).coerceIn(1.5f, 3.2f)
+    drawArc(
+        color = Color(0xFFEAF2F4),
+        startAngle = startDeg,
+        sweepAngle = zeroDeg - startDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - whiteBandOuterR, pivot.y - whiteBandOuterR),
+        size = Size(whiteBandOuterR * 2f, whiteBandOuterR * 2f),
+        style = Stroke(width = whiteStroke)
+    )
+    drawArc(
+        color = Color(0xFFEAF2F4),
+        startAngle = startDeg,
+        sweepAngle = zeroDeg - startDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - whiteBandInnerR, pivot.y - whiteBandInnerR),
+        size = Size(whiteBandInnerR * 2f, whiteBandInnerR * 2f),
+        style = Stroke(width = whiteStroke)
+    )
+
+    // Red-orange solid band (0 to +3 dB) with subtle dark segment notches
+    val redStroke = (arcR * 0.056f).coerceIn(5f, 12f)
+    drawArc(
+        color = redZoneColor,
+        startAngle = zeroDeg,
+        sweepAngle = endDeg - zeroDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - arcR * 0.99f, pivot.y - arcR * 0.99f),
+        size = Size(arcR * 1.98f, arcR * 1.98f),
+        style = Stroke(width = redStroke)
+    )
+
+    // Top scale numbers: (-20, 10, 7, 5, 3, 2, 1, 0, 1, 2, 3) + '-' and '+'
+    val topTicks = listOf(
+        0.00f to "20",
+        0.11f to "10",
+        0.22f to "7",
+        0.31f to "5",
+        0.43f to "3",
+        0.51f to "2",
+        0.59f to "1",
+        0.67f to "0",
+        0.78f to "1",
+        0.89f to "2",
+        1.00f to "3"
+    )
+    val topLabelPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(71, 216, 236)
+        textSize = (arcR * 0.115f).coerceIn(13f, 26f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    val innerLabelPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(66, 198, 220)
+        textSize = (arcR * 0.078f).coerceIn(10f, 18f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+
+    topTicks.forEach { (frac, label) ->
+        val deg = startDeg + frac * sweepDeg
+        val rad = Math.toRadians(deg.toDouble()).toFloat()
+        val tickInR = arcR * 0.955f
+        val tickOutR = arcR * 1.03f
+        drawLine(
+            color = if (frac > zeroFraction) Color(0xFF420D05) else Color.White.copy(alpha = 0.85f),
+            start = Offset(pivot.x + cos(rad) * tickInR, pivot.y + sin(rad) * tickInR),
+            end = Offset(pivot.x + cos(rad) * tickOutR, pivot.y + sin(rad) * tickOutR),
+            strokeWidth = (arcR * 0.012f).coerceIn(1.2f, 2.6f)
+        )
+        val txtR = arcR * 1.15f
+        drawContext.canvas.nativeCanvas.drawText(
+            label,
+            pivot.x + cos(rad) * txtR,
+            pivot.y + sin(rad) * txtR + topLabelPaint.textSize * 0.34f,
+            topLabelPaint
+        )
+    }
+
+    // Cyan '-' on left end and Red '+' on right end
+    val minusRad = Math.toRadians((startDeg - 4f).toDouble()).toFloat()
+    val plusRad = Math.toRadians((endDeg + 4f).toDouble()).toFloat()
+    val signPaintCyan = Paint(topLabelPaint).apply {
+        textSize = (arcR * 0.14f).coerceIn(15f, 30f)
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    val signPaintRed = Paint(signPaintCyan).apply {
+        color = android.graphics.Color.rgb(229, 56, 22)
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "-",
+        pivot.x + cos(minusRad) * (arcR * 1.08f),
+        pivot.y + sin(minusRad) * (arcR * 1.08f) + signPaintCyan.textSize * 0.35f,
+        signPaintCyan
+    )
+    drawContext.canvas.nativeCanvas.drawText(
+        "+",
+        pivot.x + cos(plusRad) * (arcR * 1.10f),
+        pivot.y + sin(plusRad) * (arcR * 1.10f) + signPaintRed.textSize * 0.35f,
+        signPaintRed
+    )
+
+    // Inner secondary percentage scale: 20, 40, 60, 80, 100
+    val pctTicks = listOf(
+        0.13f to "20",
+        0.27f to "40",
+        0.41f to "60",
+        0.54f to "80",
+        0.67f to "100"
+    )
+    pctTicks.forEach { (frac, label) ->
+        val deg = startDeg + frac * sweepDeg
+        val rad = Math.toRadians(deg.toDouble()).toFloat()
+        drawLine(
+            color = cyanColor.copy(alpha = 0.75f),
+            start = Offset(pivot.x + cos(rad) * (arcR * 0.90f), pivot.y + sin(rad) * (arcR * 0.90f)),
+            end = Offset(pivot.x + cos(rad) * (arcR * 0.96f), pivot.y + sin(rad) * (arcR * 0.96f)),
+            strokeWidth = 1.6f
+        )
+        drawContext.canvas.nativeCanvas.drawText(
+            label,
+            pivot.x + cos(rad) * (arcR * 0.81f),
+            pivot.y + sin(rad) * (arcR * 0.81f) + innerLabelPaint.textSize * 0.32f,
+            innerLabelPaint
+        )
+    }
+
+    // Center green "VU" segmented-style title
+    val vuPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(34, 184, 131)
+        textSize = (arcR * 0.24f).coerceIn(22f, 52f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        letterSpacing = 0.08f
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "VU",
+        pivot.x,
+        pivot.y - arcR * 0.44f,
+        vuPaint
+    )
+
+    // Bright glowing cyan needle
+    val needleDeg = startDeg + needleLevel.coerceIn(0f, 1f) * sweepDeg
+    val needleRad = Math.toRadians(needleDeg.toDouble()).toFloat()
+    val nStart = Offset(
+        pivot.x + cos(needleRad) * (arcR * 0.14f),
+        pivot.y + sin(needleRad) * (arcR * 0.14f)
+    )
+    val nTip = Offset(
+        pivot.x + cos(needleRad) * (arcR * 1.07f),
+        pivot.y + sin(needleRad) * (arcR * 1.07f)
+    )
+    drawLine(
+        color = needleCyan.copy(alpha = 0.35f),
+        start = nStart,
+        end = nTip,
+        strokeWidth = (arcR * 0.036f).coerceIn(4f, 8f),
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = Color(0xFFA8F7FF),
+        start = nStart,
+        end = nTip,
+        strokeWidth = (arcR * 0.018f).coerceIn(2f, 4f),
+        cap = StrokeCap.Round
+    )
+
+    // Bottom stepped dark-teal bezel / pivot housing
+    val baseW = arcR * 0.84f
+    val baseH = arcR * 0.09f
+    drawRoundRect(
+        color = Color(0xFF0A4352),
+        topLeft = Offset(pivot.x - baseW * 0.5f, pivot.y + arcR * 0.02f),
+        size = Size(baseW, baseH),
+        cornerRadius = CornerRadius(baseH * 0.5f)
+    )
+    drawRoundRect(
+        color = Color(0xFF0E5C70),
+        topLeft = Offset(pivot.x - baseW * 0.24f, pivot.y - baseH * 0.35f),
+        size = Size(baseW * 0.48f, baseH * 0.9f),
+        cornerRadius = CornerRadius(baseH * 0.45f)
+    )
+
+    // Channel + exact dB badge on bottom corners
+    val chPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.argb(235, 71, 216, 236)
+        textSize = (min(boxW, boxH) * 0.09f).coerceIn(13f, 22f)
+        textAlign = Paint.Align.LEFT
+        typeface = Typeface.MONOSPACE
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "$channelTag  ${formatDbReadout(channelDb)}",
+        bounds.left + boxW * 0.045f,
+        bounds.bottom - boxH * 0.075f,
+        chPaint
+    )
+}
+
+/**
+ * Style 28: Warm Golden-Amber WATTS/dB Analog Stereo Meter matching the classic golden meter reference.
+ * Portrait: L on top, R on bottom. Landscape: L on left, R on right.
+ */
+internal fun DrawScope.drawGoldWattsStereoVu(
+    frame: AudioAnalysisFrame,
+    peaks: FloatArray,
+    intensity: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass)
+
+    if (!isGlowPass) {
+        drawRect(color = Color(0xFF140D04))
+        val modePaint = Paint().apply {
+            isAntiAlias = true
+            color = if (stereo.isTrueStereo) {
+                android.graphics.Color.argb(235, 255, 214, 92)
+            } else {
+                android.graphics.Color.argb(215, 240, 198, 120)
+            }
+            textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
+        }
+        drawContext.canvas.nativeCanvas.drawText(
+            if (stereo.isTrueStereo) "TRUE STEREO L/R • WATTS / dB (RMS)" else "Stereo • WATTS / dB (RMS)",
+            size.width * 0.5f,
+            (size.height * 0.055f).coerceIn(20f, 34f),
+            modePaint
+        )
+    }
+
+    val slots = computeStereoMeterSlots(size.width, size.height, stereo)
+    slots.forEach { slot ->
+        drawSingleGoldWattsMeter(
+            bounds = slot.bounds,
+            channelTag = slot.channelTag,
+            needleLevel = slot.needleLevel,
+            channelDb = slot.channelDb,
+            isGlowPass = isGlowPass,
+            glow = glow
+        )
+    }
+}
+
+private fun DrawScope.drawSingleGoldWattsMeter(
+    bounds: Rect,
+    channelTag: String,
+    needleLevel: Float,
+    channelDb: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    val boxW = bounds.width
+    val boxH = bounds.height
+    val corner = CornerRadius(min(boxW, boxH) * 0.055f)
+
+    if (isGlowPass) {
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFD84D).copy(alpha = (0.34f + glow * 0.25f).coerceIn(0f, 0.7f)),
+                    Color(0xFFD48806).copy(alpha = (0.16f + glow * 0.14f).coerceIn(0f, 0.45f)),
+                    Color.Transparent
+                ),
+                center = bounds.center,
+                radius = min(boxW, boxH) * 0.72f
+            ),
+            topLeft = Offset(bounds.left, bounds.top),
+            size = Size(boxW, boxH),
+            cornerRadius = corner
+        )
+        return
+    }
+
+    // Warm golden backlight face gradient
+    drawRoundRect(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFFE566),
+                Color(0xFFF3BF24),
+                Color(0xFFD6900A)
+            ),
+            center = Offset(bounds.center.x, bounds.top + boxH * 0.36f),
+            radius = min(boxW, boxH) * 0.92f
+        ),
+        topLeft = Offset(bounds.left, bounds.top),
+        size = Size(boxW, boxH),
+        cornerRadius = corner
+    )
+
+    // Subtle vintage diffuser dot pattern inside the golden panel
+    val dotStep = (min(boxW, boxH) / 26f).coerceIn(7f, 16f)
+    val dotR = (dotStep * 0.14f).coerceIn(0.9f, 2f)
+    var dy = bounds.top + dotStep * 0.6f
+    while (dy < bounds.bottom - dotStep * 0.4f) {
+        var dx = bounds.left + dotStep * 0.6f
+        while (dx < bounds.right - dotStep * 0.4f) {
+            drawCircle(
+                color = Color(0xFF9A6000).copy(alpha = 0.14f),
+                radius = dotR,
+                center = Offset(dx, dy)
+            )
+            dx += dotStep
+        }
+        dy += dotStep
+    }
+
+    // Metallic dark-amber outer bezel frame
+    drawRoundRect(
+        color = Color(0xFF472900),
+        topLeft = Offset(bounds.left, bounds.top),
+        size = Size(boxW, boxH),
+        cornerRadius = corner,
+        style = Stroke(width = 3f)
+    )
+
+    val arcR = min(boxW * 0.46f, boxH * 0.78f).coerceAtLeast(36f)
+    val pivot = Offset(bounds.center.x, bounds.bottom - boxH * 0.04f)
+    val startDeg = 223f
+    val endDeg = 317f
+    val sweepDeg = endDeg - startDeg
+
+    val ink = Color(0xFF1A1104)
+    val redAccent = Color(0xFFE63E0E)
+
+    // Subtle vertical center line / reflection needle guide through "2" / "-10"
+    drawLine(
+        color = Color(0xFFA87000).copy(alpha = 0.25f),
+        start = Offset(pivot.x, bounds.top + boxH * 0.06f),
+        end = Offset(pivot.x, pivot.y),
+        strokeWidth = 2.5f
+    )
+
+    // Main black WATTS arc + red high-output arc zone (above 2.5 W / -5 dB)
+    val redZoneStartFrac = 0.58f
+    val redZoneEndFrac = 0.88f
+    drawArc(
+        color = ink,
+        startAngle = startDeg,
+        sweepAngle = sweepDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - arcR, pivot.y - arcR),
+        size = Size(arcR * 2f, arcR * 2f),
+        style = Stroke(width = (arcR * 0.025f).coerceIn(2f, 5f))
+    )
+    drawArc(
+        color = redAccent,
+        startAngle = startDeg + sweepDeg * redZoneStartFrac,
+        sweepAngle = sweepDeg * (redZoneEndFrac - redZoneStartFrac),
+        useCenter = false,
+        topLeft = Offset(pivot.x - arcR * 0.985f, pivot.y - arcR * 0.985f),
+        size = Size(arcR * 1.97f, arcR * 1.97f),
+        style = Stroke(width = (arcR * 0.032f).coerceIn(3f, 6f))
+    )
+
+    // Inner thin black dB arc
+    val innerR = arcR * 0.91f
+    drawArc(
+        color = ink,
+        startAngle = startDeg + sweepDeg * 0.04f,
+        sweepAngle = sweepDeg * 0.92f,
+        useCenter = false,
+        topLeft = Offset(pivot.x - innerR, pivot.y - innerR),
+        size = Size(innerR * 2f, innerR * 2f),
+        style = Stroke(width = (arcR * 0.011f).coerceIn(1.1f, 2.2f))
+    )
+
+    // Outer WATTS ticks & labels: 0.01, 0.1, 0.5, 1, 2, 5, 10, 50, 100
+    val wattTicks = listOf(
+        0.02f to "0.01",
+        0.16f to "0.1",
+        0.29f to "0.5",
+        0.40f to "1",
+        0.50f to "2",
+        0.66f to "5",
+        0.74f to "10",
+        0.90f to "50",
+        0.98f to "100"
+    )
+    val wattLabelPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(26, 17, 4)
+        textSize = (arcR * 0.095f).coerceIn(11f, 22f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.SERIF
+    }
+    wattTicks.forEach { (frac, label) ->
+        val deg = startDeg + frac * sweepDeg
+        val rad = Math.toRadians(deg.toDouble()).toFloat()
+        drawLine(
+            color = ink,
+            start = Offset(pivot.x + cos(rad) * arcR, pivot.y + sin(rad) * arcR),
+            end = Offset(pivot.x + cos(rad) * (arcR * 1.06f), pivot.y + sin(rad) * (arcR * 1.06f)),
+            strokeWidth = (arcR * 0.018f).coerceIn(1.6f, 3.2f)
+        )
+        drawContext.canvas.nativeCanvas.drawText(
+            label,
+            pivot.x + cos(rad) * (arcR * 1.15f),
+            pivot.y + sin(rad) * (arcR * 1.15f) + wattLabelPaint.textSize * 0.34f,
+            wattLabelPaint
+        )
+    }
+
+    // Fine minor ticks along WATTS arc
+    val minorFracs = listOf(0.09f, 0.13f, 0.22f, 0.34f, 0.58f, 0.70f, 0.78f, 0.81f, 0.84f, 0.94f)
+    minorFracs.forEach { frac ->
+        val rad = Math.toRadians((startDeg + frac * sweepDeg).toDouble()).toFloat()
+        drawLine(
+            color = ink,
+            start = Offset(pivot.x + cos(rad) * arcR, pivot.y + sin(rad) * arcR),
+            end = Offset(pivot.x + cos(rad) * (arcR * 1.035f), pivot.y + sin(rad) * (arcR * 1.035f)),
+            strokeWidth = (arcR * 0.011f).coerceIn(1f, 2f)
+        )
+    }
+
+    // Inner dB scale dots and labels: -30, -20, -15, -10, -5, 0, +5, +10dB
+    val dbTicks = listOf(
+        0.09f to "-30",
+        0.24f to "-20",
+        0.38f to "-15",
+        0.50f to "-10",
+        0.61f to "-5",
+        0.70f to "0",
+        0.83f to "+5",
+        0.93f to "+10dB"
+    )
+    val dbLabelPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(34, 22, 6)
+        textSize = (arcR * 0.072f).coerceIn(9f, 16f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    dbTicks.forEach { (frac, label) ->
+        val rad = Math.toRadians((startDeg + frac * sweepDeg).toDouble()).toFloat()
+        drawCircle(
+            color = ink,
+            radius = (arcR * 0.012f).coerceIn(1.5f, 3.2f),
+            center = Offset(pivot.x + cos(rad) * innerR, pivot.y + sin(rad) * innerR)
+        )
+        drawContext.canvas.nativeCanvas.drawText(
+            label,
+            pivot.x + cos(rad) * (innerR * 0.905f),
+            pivot.y + sin(rad) * (innerR * 0.905f) + dbLabelPaint.textSize * 0.34f,
+            dbLabelPaint
+        )
+    }
+
+    // Bold center "WATTS" title
+    val wattsPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(26, 17, 4)
+        textSize = (arcR * 0.165f).coerceIn(17f, 36f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        letterSpacing = 0.08f
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "WATTS",
+        pivot.x,
+        pivot.y - arcR * 0.48f,
+        wattsPaint
+    )
+
+    // Bottom-right vintage red technical stamp
+    val stampPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(214, 62, 14)
+        textSize = (min(boxW, boxH) * 0.072f).coerceIn(9f, 16f)
+        textAlign = Paint.Align.RIGHT
+        typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "Lm-0019 sa",
+        bounds.right - boxW * 0.05f,
+        bounds.bottom - boxH * 0.09f,
+        stampPaint
+    )
+
+    // Channel + dB readout on bottom-left
+    val chPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(34, 22, 6)
+        textSize = (min(boxW, boxH) * 0.085f).coerceIn(11f, 20f)
+        textAlign = Paint.Align.LEFT
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "$channelTag ${formatDbReadout(channelDb)}",
+        bounds.left + boxW * 0.045f,
+        bounds.bottom - boxH * 0.085f,
+        chPaint
+    )
+
+    // Crisp orange-red needle with subtle shadow clipped to panel bounds
+    val needleDeg = startDeg + needleLevel.coerceIn(0f, 1f) * sweepDeg
+    val needleRad = Math.toRadians(needleDeg.toDouble()).toFloat()
+    val clipRect = Path().apply {
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(bounds, corner))
+    }
+    val nStart = Offset(
+        pivot.x + cos(needleRad) * (arcR * 0.14f),
+        pivot.y + sin(needleRad) * (arcR * 0.14f)
+    )
+    val nTip = Offset(
+        pivot.x + cos(needleRad) * (arcR * 1.07f),
+        pivot.y + sin(needleRad) * (arcR * 1.07f)
+    )
+    drawContext.canvas.save()
+    drawContext.canvas.clipPath(clipRect)
+    drawLine(
+        color = Color.Black.copy(alpha = 0.22f),
+        start = nStart + Offset(3f, 2f),
+        end = nTip + Offset(3f, 2f),
+        strokeWidth = (arcR * 0.022f).coerceIn(2f, 4.5f),
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = Color(0xFFFF3D00),
+        start = nStart,
+        end = nTip,
+        strokeWidth = (arcR * 0.020f).coerceIn(2f, 4f),
+        cap = StrokeCap.Round
+    )
+
+    // Bottom textured brown/amber semi-circle pivot cap
+    val capR = (arcR * 0.21f).coerceIn(14f, 34f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0xFFC58218), Color(0xFF7B4A08), Color(0xFF422200)),
+            center = Offset(pivot.x, pivot.y - capR * 0.2f),
+            radius = capR
+        ),
+        radius = capR,
+        center = pivot
+    )
+    drawContext.canvas.restore()
+}

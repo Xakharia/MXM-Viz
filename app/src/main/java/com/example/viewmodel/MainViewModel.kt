@@ -1,0 +1,409 @@
+package com.example.viewmodel
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.AAVisualizerApp
+import com.example.audio.LocalAudioLibrary
+import com.example.model.ALLOWED_FPS_OPTIONS
+import com.example.model.AudioAnalysisFrame
+import com.example.model.AudioInputSource
+import com.example.model.BigLyricAnimation
+import com.example.model.BigLyricColorOption
+import com.example.model.LyricFontFamily
+import com.example.model.LyricFontSize
+import com.example.model.LyricTransitionEffect
+import com.example.model.LyricVisualEffect
+import com.example.model.LyricsUiState
+import com.example.model.OutputDeviceType
+import com.example.model.PlaybackMetadata
+import com.example.model.VisualizerColorScheme
+import com.example.model.VisualizerConfig
+import com.example.model.VisualizerStyle
+import com.example.service.AudioMonitorService
+import com.example.service.MediaSessionBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as AAVisualizerApp
+    private val container = app.container
+    private val repo = container.repository
+
+    val analysisFrame: StateFlow<AudioAnalysisFrame> = container.analysisEngine.analysisFrame
+    val activeInputSource: StateFlow<AudioInputSource> = container.analysisEngine.activeSource
+    val engineStatus: StateFlow<String> = container.analysisEngine.statusText
+    val hasActiveProjection: StateFlow<Boolean> = container.analysisEngine.hasActiveProjection
+    val currentDevice: StateFlow<OutputDeviceType> = container.outputMonitor.currentDevice
+    val currentPlayback: StateFlow<PlaybackMetadata> = container.currentPlayback
+    val lyricsState: StateFlow<LyricsUiState> = container.lyricsState
+    val notificationAccessGranted: StateFlow<Boolean> = MediaSessionBridge.notificationAccessGranted
+
+    val visualizerConfig: StateFlow<VisualizerConfig> = container.visualizerConfig
+    val autoLyricsEnabled: StateFlow<Boolean> = repo.autoLyricsEnabled.stateIn(
+        viewModelScope, SharingStarted.Eagerly, true
+    )
+    val firstRunPermissionsPrompted: StateFlow<Boolean?> = repo.firstRunPermissionsPrompted
+        .map<Boolean, Boolean?> { it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val albumBitmap: StateFlow<Bitmap?> = container.albumBitmap
+    val albumAccentColors: StateFlow<Pair<Color?, Color?>> = container.albumAccentColors
+
+    private val _isFullscreen = MutableStateFlow(false)
+    val isFullscreen: StateFlow<Boolean> = _isFullscreen.asStateFlow()
+
+    private val _isVizFullscreen = MutableStateFlow(true)
+    val isVizFullscreen: StateFlow<Boolean> = _isVizFullscreen.asStateFlow()
+
+    private val _mediaVolumePercent = MutableStateFlow(readMediaVolumePercent())
+    val mediaVolumePercent: StateFlow<Int> = _mediaVolumePercent.asStateFlow()
+
+    fun setFullscreen(fullscreen: Boolean) {
+        _isFullscreen.value = fullscreen
+    }
+
+    fun setVizFullscreen(fullscreen: Boolean) {
+        _isVizFullscreen.value = fullscreen
+    }
+
+    fun refreshSystemStatus() {
+        MediaSessionBridge.pollActiveSessions(app)
+        container.outputMonitor.refresh()
+        _mediaVolumePercent.value = readMediaVolumePercent()
+    }
+
+    // Playback Controls
+    fun togglePlayPause() {
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE &&
+            currentPlayback.value.packageName == app.packageName
+        ) {
+            container.builtinPlayer.togglePlayPause()
+        } else {
+            MediaSessionBridge.togglePlayPause()
+        }
+    }
+
+    fun nextTrack() {
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE) {
+            val next = LocalAudioLibrary.nextTrack(app, container.builtinPlayer.currentUri)
+            if (next != null) {
+                playLocalAudioUri(Uri.parse(next.uriString))
+            }
+        } else {
+            MediaSessionBridge.skipNext()
+        }
+    }
+
+    fun prevTrack() {
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE) {
+            val prev = LocalAudioLibrary.previousTrack(app, container.builtinPlayer.currentUri)
+            if (prev != null) {
+                playLocalAudioUri(Uri.parse(prev.uriString))
+            }
+        } else {
+            MediaSessionBridge.skipPrev()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val dur = currentPlayback.value.durationMs
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        if (activeInputSource.value == AudioInputSource.LOCAL_FILE &&
+            currentPlayback.value.packageName == app.packageName
+        ) {
+            container.builtinPlayer.seekTo(clamped)
+        } else {
+            MediaSessionBridge.seekTo(clamped)
+        }
+    }
+
+    fun playLocalAudioUri(uri: Uri) {
+        viewModelScope.launch {
+            repo.setAudioInputSource(AudioInputSource.LOCAL_FILE)
+            container.analysisEngine.switchSource(AudioInputSource.LOCAL_FILE)
+            container.builtinPlayer.playLocalFile(uri)
+        }
+    }
+
+    fun markFirstRunPermissionsPrompted() {
+        viewModelScope.launch {
+            repo.markFirstRunPermissionsPrompted()
+        }
+    }
+
+    fun reattachActiveAudioSource() {
+        val src = activeInputSource.value
+        if (src != AudioInputSource.LOCAL_FILE) {
+            val extSession = MediaSessionBridge.externalSessionId.value
+            container.analysisEngine.switchSource(src, externalSessionId = extSession)
+        }
+    }
+
+    fun switchInputSource(source: AudioInputSource) {
+        viewModelScope.launch {
+            repo.setAudioInputSource(source)
+            if (source != AudioInputSource.LOCAL_FILE) {
+                container.builtinPlayer.pause()
+            }
+            val extSession = MediaSessionBridge.externalSessionId.value
+            container.analysisEngine.switchSource(source, externalSessionId = extSession)
+        }
+    }
+
+    fun startPlaybackCaptureWithProjection(resultCode: Int, data: Intent) {
+        viewModelScope.launch {
+            repo.setAudioInputSource(AudioInputSource.PLAYBACK_CAPTURE)
+            container.builtinPlayer.pause()
+            val intent = Intent(app, AudioMonitorService::class.java).apply {
+                action = AudioMonitorService.ACTION_START_PROJECTION
+                putExtra(AudioMonitorService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(AudioMonitorService.EXTRA_DATA_INTENT, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                app.startForegroundService(intent)
+            } else {
+                app.startService(intent)
+            }
+        }
+    }
+
+    fun adjustMediaVolume(deltaSteps: Int): Int {
+        if (deltaSteps == 0) return _mediaVolumePercent.value
+        val audioMgr = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioMgr != null) {
+            val direction = if (deltaSteps > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+            runCatching {
+                audioMgr.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            }
+        }
+        val updated = readMediaVolumePercent()
+        _mediaVolumePercent.value = updated
+        return updated
+    }
+
+    private fun readMediaVolumePercent(): Int {
+        val audioMgr = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 50
+        val max = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+        return ((cur.toFloat() / max.toFloat()) * 100f).roundToInt()
+    }
+
+    // Visualizer config & Favorites
+    fun selectVisualizerStyle(index: Int) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(styleIndex = index.coerceIn(0, VisualizerStyle.entries.lastIndex)) }
+        }
+    }
+
+    fun toggleFavoriteStyle(index: Int) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                val updatedFavs = cfg.favoriteStyleIndices.toMutableSet().apply {
+                    if (contains(index)) remove(index) else add(index)
+                }
+                val nextOnly = if (updatedFavs.isEmpty()) false else cfg.favoritesOnlyMode
+                val nextStyle = if (nextOnly && cfg.styleIndex !in updatedFavs) {
+                    updatedFavs.first()
+                } else {
+                    cfg.styleIndex
+                }
+                cfg.copy(
+                    favoriteStyleIndices = updatedFavs,
+                    favoritesOnlyMode = nextOnly,
+                    styleIndex = nextStyle
+                )
+            }
+        }
+    }
+
+    fun setFavoritesOnlyMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                if (enabled && cfg.favoriteStyleIndices.isEmpty()) {
+                    cfg.copy(
+                        favoriteStyleIndices = setOf(cfg.styleIndex),
+                        favoritesOnlyMode = true
+                    )
+                } else {
+                    val nextStyle = if (enabled && cfg.styleIndex !in cfg.favoriteStyleIndices) {
+                        cfg.favoriteStyleIndices.first()
+                    } else {
+                        cfg.styleIndex
+                    }
+                    cfg.copy(
+                        favoritesOnlyMode = enabled,
+                        styleIndex = nextStyle
+                    )
+                }
+            }
+        }
+    }
+
+    fun cycleVisualizer(delta: Int) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                val available = cfg.displayableStyles()
+                if (available.isEmpty()) return@updateVisualizerConfig cfg
+                val curIdx = available.indexOfFirst { it.index == cfg.styleIndex }
+                val baseIdx = if (curIdx >= 0) curIdx else 0
+                val targetIdx = ((baseIdx + delta) % available.size + available.size) % available.size
+                cfg.copy(styleIndex = available[targetIdx].index)
+            }
+        }
+    }
+
+    fun cycleColorScheme(): VisualizerColorScheme {
+        val schemes = VisualizerColorScheme.entries
+        val current = visualizerConfig.value.colorScheme
+        val next = schemes[(schemes.indexOf(current) + 1) % schemes.size]
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                val cur = cfg.colorScheme
+                val updated = schemes[(schemes.indexOf(cur) + 1) % schemes.size]
+                cfg.copy(colorScheme = updated)
+            }
+        }
+        return next
+    }
+
+    fun setTargetFps(fps: Int) {
+        val valid = if (fps in ALLOWED_FPS_OPTIONS) fps else 60
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(targetFps = valid) }
+        }
+    }
+
+    fun setVisualizerIntensity(intensity: Float) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(intensity = intensity.coerceIn(0.3f, 2.0f)) }
+        }
+    }
+
+    fun updateVisualizerConfig(transform: (VisualizerConfig) -> VisualizerConfig) {
+        viewModelScope.launch { repo.updateVisualizerConfig(transform) }
+    }
+
+    // Lyrics
+    fun fetchLyrics(title: String, artist: String, durationSec: Int = 0) {
+        container.loadLyricsFor(title, artist, durationSec)
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) {
+        container.adjustLyricsOffset(deltaMs)
+    }
+
+    fun setAutoLyrics(enabled: Boolean) {
+        viewModelScope.launch { repo.setAutoLyrics(enabled) }
+    }
+
+    fun cycleLyricFontSize(): LyricFontSize {
+        val next = visualizerConfig.value.lyricFontSize.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(lyricFontSize = cfg.lyricFontSize.next())
+            }
+        }
+        return next
+    }
+
+    fun setLyricFontFamily(fontFamily: LyricFontFamily) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(lyricFontFamily = fontFamily) }
+        }
+    }
+
+    fun cycleLyricTransitionEffect(): LyricTransitionEffect {
+        val next = visualizerConfig.value.lyricTransitionEffect.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(lyricTransitionEffect = cfg.lyricTransitionEffect.next())
+            }
+        }
+        return next
+    }
+
+    fun setBigVisualizerLyrics(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(showBigVisualizerLyrics = enabled) }
+        }
+    }
+
+    fun cycleBigLyricAnimation(): BigLyricAnimation {
+        val next = visualizerConfig.value.bigLyricAnimation.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(bigLyricAnimation = cfg.bigLyricAnimation.next())
+            }
+        }
+        return next
+    }
+
+    fun setBigLyricAnimation(animation: BigLyricAnimation) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(bigLyricAnimation = animation) }
+        }
+    }
+
+    fun setBigLyricColor(color: BigLyricColorOption) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(bigLyricColor = color) }
+        }
+    }
+
+    fun setBigLyricTransparencyPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 85)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(bigLyricTransparencyPercent = clamped) }
+        }
+    }
+
+    fun setLyricVisualEffect(effect: LyricVisualEffect) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(lyricVisualEffect = effect) }
+        }
+    }
+
+    fun cycleLyricVisualEffect(): LyricVisualEffect {
+        val next = visualizerConfig.value.lyricVisualEffect.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(lyricVisualEffect = cfg.lyricVisualEffect.next())
+            }
+        }
+        return next
+    }
+
+    fun setBigLyricPosition(offsetX: Float, offsetY: Float) {
+        val clampedX = offsetX.coerceIn(-0.42f, 0.42f)
+        val clampedY = offsetY.coerceIn(-0.42f, 0.42f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig {
+                it.copy(bigLyricOffsetX = clampedX, bigLyricOffsetY = clampedY)
+            }
+        }
+    }
+
+    fun resetBigLyricPosition() {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig {
+                it.copy(bigLyricOffsetX = 0f, bigLyricOffsetY = 0f)
+            }
+        }
+    }
+}

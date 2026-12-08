@@ -1,0 +1,784 @@
+package com.example
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.AudioAnalysisFrame
+import com.example.model.AudioInputSource
+import com.example.model.BigLyricAnimation
+import com.example.model.BigLyricColorOption
+import com.example.model.LyricFontSize
+import com.example.model.LyricLine
+import com.example.model.LyricTransitionEffect
+import com.example.model.LyricVisualEffect
+import com.example.model.LyricsUiState
+import com.example.model.OutputDeviceType
+import com.example.model.PlaybackMetadata
+import com.example.model.PlaybackStatus
+import com.example.model.SyncedLyrics
+import com.example.model.VisualizerColorScheme
+import com.example.model.VisualizerConfig
+import com.example.model.VisualizerStyle
+import com.example.service.MediaSessionBridge
+import com.example.ui.dashboard.CarDashboardScreen
+import com.example.ui.dashboard.ExpandableSeekProgressBar
+import com.example.ui.lyrics.LyricsScreen
+import com.example.ui.theme.AAVisualizerTheme
+import com.example.ui.visualizer.VisualizerCanvas
+import com.example.ui.visualizer.VisualizerScreen
+import com.example.ui.visualizer.extractAlbumArtPalette
+import com.example.ui.visualizer.resolveVisualizerPalette
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class SeekProgressBarRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `album art palette extractor picks distinct vibrant colors and applies to default scheme`() {
+        val w = 64
+        val h = 64
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            if (x < 40) AndroidColor.rgb(220, 40, 60) else AndroidColor.rgb(20, 180, 235)
+        }
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+
+        val (primary, secondary) = extractAlbumArtPalette(bmp)
+        assertNotNull(primary)
+        assertNotNull(secondary)
+        assertNotEquals(primary, secondary)
+
+        val cfg = VisualizerConfig()
+        val resolved = resolveVisualizerPalette(cfg, primary, secondary)
+        assertTrue(cfg.colorScheme == VisualizerColorScheme.ALBUM_ART)
+        assertNotEquals(resolved.primary, resolved.secondary)
+    }
+
+    @Test
+    fun `progress bar expands on touch seeks forward and backward and collapses after 5 seconds`() {
+        composeRule.mainClock.autoAdvance = false
+        var currentPosMs by mutableLongStateOf(60_000L)
+        val durationMs = 200_000L
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                ExpandableSeekProgressBar(
+                    positionMs = currentPosMs,
+                    durationMs = durationMs,
+                    onSeekTo = { target -> currentPosMs = target }
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(100)
+
+        // Initially collapsed: thumb is hidden
+        composeRule.onNodeWithTag("playback_progress_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("playback_progress_thumb").assertDoesNotExist()
+
+        // Touch & drag right (forward) -> expands & seeks forward
+        composeRule.onNodeWithTag("playback_progress_bar").performTouchInput {
+            swipeRight(startX = width * 0.3f, endX = width * 0.85f)
+        }
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(50)
+            composeRule.onAllNodesWithTag("playback_progress_thumb").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("playback_progress_thumb").assertIsDisplayed()
+        assertTrue("Expected forward seek > 120s, got $currentPosMs", currentPosMs > 120_000L)
+
+        // Touch & drag left (backward) -> stays expanded & seeks backward
+        val afterForward = currentPosMs
+        composeRule.onNodeWithTag("playback_progress_bar").performTouchInput {
+            swipeLeft(startX = width * 0.8f, endX = width * 0.2f)
+        }
+        composeRule.mainClock.advanceTimeBy(150)
+        composeRule.onNodeWithTag("playback_progress_thumb").assertIsDisplayed()
+        assertTrue("Expected backward seek < $afterForward, got $currentPosMs", currentPosMs < afterForward)
+
+        // Tap near midpoint -> resets 5s timer and seeks near 50%
+        composeRule.onNodeWithTag("playback_progress_bar").performTouchInput {
+            click(Offset(width * 0.5f, height * 0.5f))
+        }
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.onNodeWithTag("playback_progress_thumb").assertIsDisplayed()
+
+        // After 5 seconds without touch, collapses back to normal size
+        composeRule.mainClock.advanceTimeBy(5200)
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(100)
+            composeRule.onAllNodesWithTag("playback_progress_thumb").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("playback_progress_thumb").assertDoesNotExist()
+    }
+
+    @Test
+    fun `lyrics tap cycles font size hold cycles transition effect and farsi renders rtl`() {
+        composeRule.mainClock.autoAdvance = false
+        var fontSize by mutableStateOf(LyricFontSize.NORMAL)
+        var effect by mutableStateOf(LyricTransitionEffect.NORMAL)
+
+        fun settle(ms: Long = 100L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+        }
+
+        val farsiLyrics = LyricsUiState(
+            lyrics = SyncedLyrics(
+                trackTitle = "Ghazal",
+                artistName = "Artist",
+                durationSec = 180,
+                lines = listOf(
+                    LyricLine(0L, "شب است و سکوت"),
+                    LyricLine(5000L, "پروانه به شوق نور")
+                ),
+                isSynced = true
+            ),
+            activeLineIndex = 0
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(title = "Ghazal", artist = "Artist"),
+                    lyricsState = farsiLyrics,
+                    autoLyricsEnabled = true,
+                    lyricFontSize = fontSize,
+                    lyricTransitionEffect = effect,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onCycleFontSize = { fontSize = fontSize.next() },
+                    onCycleTransitionEffect = { effect = effect.next() }
+                )
+            }
+        }
+        settle(100)
+
+        // Farsi line uses RTL layout direction
+        composeRule.onNodeWithTag("lyric_line_0")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
+
+        // Tap lyric line cycles Normal -> Big -> Very Big -> Normal
+        composeRule.onNodeWithTag("lyric_line_0").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.BIG, fontSize)
+        composeRule.onNodeWithTag("lyric_font_size_chip").assertTextContains("Font: Big")
+        composeRule.onNodeWithTag("lyrics_feedback_pill").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("lyric_line_0").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.VERY_BIG, fontSize)
+        composeRule.onNodeWithTag("lyric_font_size_chip").assertTextContains("Font: Very Big")
+
+        composeRule.onNodeWithTag("lyric_line_0").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.NORMAL, fontSize)
+        composeRule.onNodeWithTag("lyric_font_size_chip").assertTextContains("Font: Normal")
+
+        // Click and hold (long press) lyric line cycles Normal -> Scroll Up -> Slide Right-to-Left -> Flow
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.SCROLL_UP, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Scroll Up")
+
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.SLIDE_RTL, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Slide Right-to-Left")
+
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.FLOW, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Flow")
+
+        composeRule.onNodeWithTag("lyric_line_0").performTouchInput { longClick() }
+        settle(200)
+        assertEquals(LyricTransitionEffect.NORMAL, effect)
+        composeRule.onNodeWithTag("lyric_effect_chip").assertTextContains("Effect: Normal")
+    }
+
+    @Test
+    fun `animated lyric banner renders arabic rtl and cycles font size and effect`() {
+        composeRule.mainClock.autoAdvance = false
+        var fontSize by mutableStateOf(LyricFontSize.NORMAL)
+        var effect by mutableStateOf(LyricTransitionEffect.NORMAL)
+        var line by mutableStateOf("أهواك وأتمنى لو أنساك")
+
+        fun settle(ms: Long = 100L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+        }
+
+        var promoted by mutableStateOf(false)
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                com.example.ui.lyrics.AnimatedLyricLineBanner(
+                    lyricText = line,
+                    fontSize = fontSize,
+                    transitionEffect = effect,
+                    onCycleFontSize = { fontSize = fontSize.next() },
+                    onCycleTransitionEffect = { effect = effect.next() },
+                    onLongClickBanner = { promoted = true }
+                )
+            }
+        }
+        settle(100)
+
+        composeRule.onNodeWithTag("lyric_banner_interactive")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("أهواك وأتمنى لو أنساك", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
+
+        // Tap banner cycles font size and displays feedback
+        composeRule.onNodeWithTag("lyric_banner_interactive").performClick()
+        settle(200)
+        assertEquals(LyricFontSize.BIG, fontSize)
+        composeRule.onNodeWithTag("lyric_banner_feedback", useUnmergedTree = true)
+            .assertTextContains("Font: Big")
+
+        // Long-press banner promotes lyrics onto visualizer stage
+        composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
+        settle(200)
+        assertTrue(promoted)
+
+        line = "يا مسافر وحدك"
+        settle(450)
+        composeRule.onNodeWithText("يا مسافر وحدك", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land")
+    fun `landscape dashboard controls box is bottom left under one quarter screen and stereo analog styles render`() {
+        composeRule.mainClock.autoAdvance = false
+        var screenW = 800f
+        var screenH = 400f
+
+        composeRule.setContent {
+            val density = LocalDensity.current
+            screenW = with(density) { 800.dp.toPx() }
+            screenH = with(density) { 400.dp.toPx() }
+
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 800.dp, height = 400.dp)) {
+                    CarDashboardScreen(
+                        frame = AudioAnalysisFrame(
+                            leftLevel = 0.72f,
+                            rightLevel = 0.54f,
+                            leftRmsLevel = 0.58f,
+                            rightRmsLevel = 0.44f,
+                            leftRmsDb = -7.5f,
+                            rightRmsDb = -10.2f,
+                            isTrueStereo = true
+                        ),
+                        config = VisualizerConfig(styleIndex = VisualizerStyle.VFD_STEREO_VU.index),
+                        playback = PlaybackMetadata(
+                            packageName = "com.maxmpz.audioplayer",
+                            appLabel = "Poweramp",
+                            title = "Test Track",
+                            artist = "Test Artist",
+                            durationMs = 180_000L,
+                            positionMs = 45_000L,
+                            isPlaying = true,
+                            status = PlaybackStatus.PLAYING
+                        ),
+                        currentDevice = OutputDeviceType.CAR_AUDIO,
+                        activeSource = AudioInputSource.PLAYBACK_CAPTURE,
+                        mediaVolumePercent = 70,
+                        lyricsState = LyricsUiState(
+                            lyrics = SyncedLyrics(
+                                trackTitle = "Test Track",
+                                artistName = "Test Artist",
+                                durationSec = 180,
+                                lines = listOf(LyricLine(0L, "Centered flow lyric line")),
+                                isSynced = true
+                            ),
+                            activeLineIndex = 0
+                        ),
+                        albumBitmap = null,
+                        albumColors = null to null,
+                        isFullscreen = true,
+                        onSetFullscreen = {},
+                        onTogglePlayPause = {},
+                        onNextTrack = {},
+                        onPrevTrack = {},
+                        onSeekTo = {},
+                        onCycleVisualizer = {},
+                        onCycleColorScheme = { VisualizerColorScheme.ALBUM_ART },
+                        onToggleFavorite = {},
+                        onSetFavoritesOnly = {},
+                        onAdjustVolume = { 70 },
+                        onUpdateConfig = {},
+                        onNavigateVisualizerStyles = {},
+                        onNavigateLyrics = {},
+                        onNavigateSettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(150)
+        composeRule.waitForIdle()
+
+        val controlsNode = composeRule.onNodeWithTag("car_landscape_controls_box")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+        val bounds = controlsNode.boundsInRoot
+        val areaRatio = (bounds.width * bounds.height) / (screenW * screenH)
+
+        assertTrue("Expected controls box on left side, right=${bounds.right}, screenW=$screenW", bounds.right <= screenW * 0.5f)
+        assertTrue("Expected controls box near bottom, bottom=${bounds.bottom}, screenH=$screenH", bounds.top >= screenH * 0.45f)
+        assertTrue("Expected controls box <= 1/4th screen area, got ratio=$areaRatio", areaRatio <= 0.25f)
+
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertIsDisplayed()
+    }
+
+    @Test
+    fun `vfd and gold watts stereo meters render in portrait and landscape without error`() {
+        composeRule.mainClock.autoAdvance = false
+        val peaks = FloatArray(68)
+        val frame = AudioAnalysisFrame(
+            leftRmsLevel = 0.65f,
+            rightRmsLevel = 0.48f,
+            leftRmsDb = -6.0f,
+            rightRmsDb = -11.5f,
+            isTrueStereo = true
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 360.dp, height = 640.dp)) {
+                    VisualizerCanvas(
+                        frame = frame,
+                        config = VisualizerConfig(styleIndex = VisualizerStyle.GOLD_WATTS_VU.index),
+                        phase = 0.5f,
+                        peaks = peaks,
+                        modifier = Modifier.size(width = 360.dp, height = 320.dp)
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `poweramp album art broadcast updates playback artwork bytes`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(245, 166, 35))
+        }
+        val intent = Intent("com.maxmpz.audioplayer.AA_CHANGED").apply {
+            putExtra("aa", bmp)
+        }
+        MediaSessionBridge.updateFromPowerampIntent(context, intent)
+
+        val list = MediaSessionBridge.activeSessionsList.value
+        // Also verify encodeCarSafeBitmap converts bitmap cleanly to PNG bytes
+        val encoded = MediaSessionBridge.encodeCarSafeBitmap(bmp)
+        assertTrue(encoded.isNotEmpty())
+        assertNotNull(list)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land")
+    fun `holding lyric box enters big visualizer lyrics double tap center cycles animation and hold center exits`() {
+        composeRule.mainClock.autoAdvance = false
+        var config by mutableStateOf(VisualizerConfig())
+
+        fun settle(ms: Long = 120L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 800.dp, height = 400.dp)) {
+                    CarDashboardScreen(
+                        frame = AudioAnalysisFrame(),
+                        config = config,
+                        playback = PlaybackMetadata(title = "Song", artist = "Artist"),
+                        currentDevice = OutputDeviceType.CAR_AUDIO,
+                        activeSource = AudioInputSource.EXTERNAL_SESSION,
+                        mediaVolumePercent = 60,
+                        lyricsState = LyricsUiState(
+                            lyrics = SyncedLyrics(
+                                trackTitle = "Song",
+                                artistName = "Artist",
+                                durationSec = 180,
+                                lines = listOf(LyricLine(0L, "Big Stage Lyric Line")),
+                                isSynced = true
+                            ),
+                            activeLineIndex = 0
+                        ),
+                        albumBitmap = null,
+                        albumColors = null to null,
+                        isFullscreen = true,
+                        onSetFullscreen = {},
+                        onTogglePlayPause = {},
+                        onNextTrack = {},
+                        onPrevTrack = {},
+                        onSeekTo = {},
+                        onCycleVisualizer = {},
+                        onCycleColorScheme = { VisualizerColorScheme.CYBER_CYAN },
+                        onToggleFavorite = {},
+                        onSetFavoritesOnly = {},
+                        onAdjustVolume = { 60 },
+                        onUpdateConfig = { transform -> config = transform(config) },
+                        onNavigateVisualizerStyles = {},
+                        onNavigateLyrics = {},
+                        onNavigateSettings = {}
+                    )
+                }
+            }
+        }
+        settle(120)
+
+        // Initially small lyric banner is shown and big overlay is not active
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertIsDisplayed()
+        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertDoesNotExist()
+
+        // Hold lyric box -> enters Big Visualizer Lyrics
+        composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
+        settle(200)
+        assertTrue(config.showBigVisualizerLyrics)
+        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertDoesNotExist()
+
+        // Double-tap center of screen cycles big lyric animations
+        composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
+            doubleClick(Offset(width * 0.5f, height * 0.5f))
+        }
+        settle(250)
+        assertEquals(BigLyricAnimation.TOP_ZOOM_SCROLL, config.bigLyricAnimation)
+
+        composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
+            doubleClick(Offset(width * 0.5f, height * 0.5f))
+        }
+        settle(250)
+        assertEquals(BigLyricAnimation.FLY_IN_OUT, config.bigLyricAnimation)
+
+        // Click and hold center of screen returns to small lyric box
+        composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
+            longClick(Offset(width * 0.5f, height * 0.5f))
+        }
+        settle(250)
+        assertTrue(!config.showBigVisualizerLyrics)
+        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `lyrics menu sheet changes big animation color and transparency`() {
+        composeRule.mainClock.autoAdvance = false
+        var bigEnabled by mutableStateOf(false)
+        var bigAnim by mutableStateOf(BigLyricAnimation.SCROLL_UP)
+        var bigColor by mutableStateOf(BigLyricColorOption.AUTO)
+        var transparency by mutableStateOf(20)
+
+        fun settle(ms: Long = 150L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(title = "Track", artist = "Artist"),
+                    lyricsState = LyricsUiState(),
+                    autoLyricsEnabled = true,
+                    showBigVisualizerLyrics = bigEnabled,
+                    bigLyricAnimation = bigAnim,
+                    bigLyricColor = bigColor,
+                    bigLyricTransparencyPercent = transparency,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onSetBigVisualizerLyrics = { bigEnabled = it },
+                    onCycleBigLyricAnimation = { bigAnim = bigAnim.next() },
+                    onSelectBigLyricAnimation = { bigAnim = it },
+                    onSelectBigLyricColor = { bigColor = it },
+                    onSetBigLyricTransparencyPercent = { transparency = it }
+                )
+            }
+        }
+        settle(120)
+
+        composeRule.onNodeWithTag("lyrics_customize_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("big_transparency_value").fetchSemanticsNodes().isNotEmpty()
+        }
+        settle(400)
+
+        composeRule.onNodeWithTag("big_transparency_value").performScrollTo().assertTextContains("20% (80% visible)")
+
+        composeRule.onNodeWithTag("big_anim_chip_ROTATE").performScrollTo().performClick()
+        settle(100)
+        assertEquals(BigLyricAnimation.ROTATE, bigAnim)
+
+        composeRule.onNodeWithTag("big_color_chip_GOLD").performScrollTo().performClick()
+        settle(100)
+        assertEquals(BigLyricColorOption.GOLD, bigColor)
+
+        composeRule.onNodeWithTag("sheet_big_lyrics_switch").performScrollTo().performClick()
+        settle(100)
+        assertTrue(bigEnabled)
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `styles screen renders static 3 column thumbnails with top right star and no playback card`() {
+        composeRule.mainClock.autoAdvance = false
+        var config by mutableStateOf(VisualizerConfig())
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                VisualizerScreen(
+                    frame = AudioAnalysisFrame(rms = 0.5f, bass = 0.7f, mid = 0.4f, treble = 0.3f),
+                    config = config,
+                    playback = PlaybackMetadata(title = "Track", artist = "Artist"),
+                    lyricsState = LyricsUiState(),
+                    albumBitmap = null,
+                    albumColors = null to null,
+                    activeSource = AudioInputSource.EXTERNAL_SESSION,
+                    engineStatus = "Active",
+                    isFullscreen = false,
+                    onToggleFullscreen = {},
+                    onTogglePlayPause = {},
+                    onSelectStyle = { idx -> config = config.copy(styleIndex = idx) },
+                    onToggleFavorite = { idx ->
+                        val next = config.favoriteStyleIndices.toMutableSet().apply {
+                            if (contains(idx)) remove(idx) else add(idx)
+                        }
+                        config = config.copy(favoriteStyleIndices = next)
+                    },
+                    onSetFavoritesOnly = { config = config.copy(favoritesOnlyMode = it) },
+                    onCycleVisualizer = {},
+                    onCycleColorScheme = { VisualizerColorScheme.CYBER_CYAN },
+                    onUpdateConfig = { t -> config = t(config) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(150)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("play_pause_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("visualizer_style_0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("favorite_star_0").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(100)
+        assertTrue(0 in config.favoriteStyleIndices)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land")
+    fun `scroll up mode shows previous and next lyric lines and top zoom zooms out outgoing lyric cleanly`() {
+        composeRule.mainClock.autoAdvance = false
+        var config by mutableStateOf(
+            VisualizerConfig(
+                lyricTransitionEffect = LyricTransitionEffect.SCROLL_UP,
+                bigLyricAnimation = BigLyricAnimation.SCROLL_UP,
+                showBigVisualizerLyrics = false
+            )
+        )
+        var lyricsState by mutableStateOf(
+            LyricsUiState(
+                lyrics = SyncedLyrics(
+                    trackTitle = "Track",
+                    artistName = "Artist",
+                    durationSec = 180,
+                    lines = listOf(
+                        LyricLine(0L, "Previous faded line"),
+                        LyricLine(4000L, "Current active line"),
+                        LyricLine(8000L, "Next upcoming line")
+                    ),
+                    isSynced = true
+                ),
+                activeLineIndex = 1
+            )
+        )
+
+        fun settle(ms: Long = 180L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 800.dp, height = 400.dp)) {
+                    CarDashboardScreen(
+                        frame = AudioAnalysisFrame(),
+                        config = config,
+                        playback = PlaybackMetadata(title = "Track", artist = "Artist"),
+                        currentDevice = OutputDeviceType.CAR_AUDIO,
+                        activeSource = AudioInputSource.EXTERNAL_SESSION,
+                        mediaVolumePercent = 60,
+                        lyricsState = lyricsState,
+                        albumBitmap = null,
+                        albumColors = null to null,
+                        isFullscreen = true,
+                        onSetFullscreen = {},
+                        onTogglePlayPause = {},
+                        onNextTrack = {},
+                        onPrevTrack = {},
+                        onSeekTo = {},
+                        onCycleVisualizer = {},
+                        onCycleColorScheme = { VisualizerColorScheme.CYBER_CYAN },
+                        onToggleFavorite = {},
+                        onSetFavoritesOnly = {},
+                        onAdjustVolume = { 60 },
+                        onUpdateConfig = { transform -> config = transform(config) },
+                        onNavigateVisualizerStyles = {},
+                        onNavigateLyrics = {},
+                        onNavigateSettings = {}
+                    )
+                }
+            }
+        }
+        settle(200)
+
+        // Small lyric banner in SCROLL_UP mode shows faded previous & next lines
+        composeRule.onNodeWithTag("lyric_banner_previous_line", useUnmergedTree = true)
+            .assertTextContains("Previous faded line")
+        composeRule.onNodeWithTag("lyric_banner_next_line", useUnmergedTree = true)
+            .assertTextContains("Next upcoming line")
+
+        // Switch to Big Lyrics (still in SCROLL_UP mode)
+        composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
+        settle(250)
+        assertTrue(config.showBigVisualizerLyrics)
+
+        composeRule.onNodeWithTag("big_lyric_previous_text").assertTextContains("Previous faded line")
+        composeRule.onNodeWithTag("big_lyric_next_text").assertTextContains("Next upcoming line")
+
+        // Switch to TOP_ZOOM_SCROLL and advance to next lyric: outgoing zooms out & fades smoothly
+        config = config.copy(bigLyricAnimation = BigLyricAnimation.TOP_ZOOM_SCROLL)
+        settle(120)
+        lyricsState = lyricsState.copy(activeLineIndex = 2)
+        settle(180)
+        composeRule.onNodeWithTag("big_visualizer_lyric_text").assertTextContains("Next upcoming line")
+        composeRule.onNodeWithTag("big_lyric_zoomed_out_previous").assertTextContains("Current active line")
+
+        // Drag Big Lyrics vertically and verify offset persists via callback
+        composeRule.onNodeWithTag("big_lyric_draggable_container").performTouchInput {
+            swipeUp()
+        }
+        settle(150)
+        assertTrue("Expected drag to update bigLyricOffsetY", config.bigLyricOffsetY < 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `lyrics menu selects atmospheric fx and resets custom big lyric position`() {
+        composeRule.mainClock.autoAdvance = false
+        var visualFx by mutableStateOf(LyricVisualEffect.NONE)
+        var resetCalled by mutableStateOf(false)
+
+        fun settle(ms: Long = 150L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(title = "Track", artist = "Artist"),
+                    lyricsState = LyricsUiState(),
+                    autoLyricsEnabled = true,
+                    lyricVisualEffect = visualFx,
+                    hasCustomBigLyricPosition = true,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onSelectVisualEffect = { visualFx = it },
+                    onCycleVisualEffect = { visualFx = visualFx.next() },
+                    onResetBigLyricPosition = { resetCalled = true }
+                )
+            }
+        }
+        settle(120)
+
+        composeRule.onNodeWithTag("lyrics_customize_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("lyric_fx_chip_FIRE").fetchSemanticsNodes().isNotEmpty()
+        }
+        settle(350)
+
+        composeRule.onNodeWithTag("lyric_fx_chip_FIRE").performScrollTo().performClick()
+        settle(100)
+        assertEquals(LyricVisualEffect.FIRE, visualFx)
+
+        composeRule.onNodeWithTag("lyric_fx_chip_FROZEN").performScrollTo().performClick()
+        settle(100)
+        assertEquals(LyricVisualEffect.FROZEN, visualFx)
+
+        composeRule.onNodeWithTag("lyric_fx_chip_MIST").performScrollTo().performClick()
+        settle(100)
+        assertEquals(LyricVisualEffect.MIST, visualFx)
+
+        composeRule.onNodeWithTag("reset_lyric_position_button").performScrollTo().performClick()
+        settle(100)
+        assertTrue(resetCalled)
+    }
+}

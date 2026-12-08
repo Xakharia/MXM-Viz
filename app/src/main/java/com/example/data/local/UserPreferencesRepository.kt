@@ -1,0 +1,191 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.ALLOWED_FPS_OPTIONS
+import com.example.model.AppThemeStyle
+import com.example.model.AudioInputSource
+import com.example.model.BigLyricAnimation
+import com.example.model.BigLyricColorOption
+import com.example.model.LyricFontFamily
+import com.example.model.LyricFontSize
+import com.example.model.LyricTransitionEffect
+import com.example.model.LyricVisualEffect
+import com.example.model.VisualizerColorScheme
+import com.example.model.VisualizerConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "aa_visualizer_prefs")
+
+class UserPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val STYLE_INDEX = intPreferencesKey("style_index")
+        val COLOR_SCHEME = stringPreferencesKey("color_scheme")
+        val BACKGROUND_HEX = longPreferencesKey("background_hex")
+        val OLED_BG = booleanPreferencesKey("oled_bg")
+        val ALBUM_ART_BG = booleanPreferencesKey("album_art_bg")
+        val INTENSITY = floatPreferencesKey("intensity")
+        val SENSITIVITY = floatPreferencesKey("sensitivity")
+        val FREQ_TILT = floatPreferencesKey("freq_tilt")
+        val ANIM_SPEED = floatPreferencesKey("anim_speed")
+        val TARGET_FPS = intPreferencesKey("target_fps")
+        val GLOW_BLUR = floatPreferencesKey("glow_blur")
+        val BRIGHTNESS = floatPreferencesKey("brightness")
+        val TRANSPARENCY = floatPreferencesKey("transparency")
+        val SHOW_TRACK = booleanPreferencesKey("show_track")
+        val SHOW_LYRICS = booleanPreferencesKey("show_lyrics")
+        val SHOW_CLOCK = booleanPreferencesKey("show_clock")
+        val THEME_STYLE = stringPreferencesKey("theme_style")
+        val ACCENT_HEX = longPreferencesKey("accent_hex")
+        val FAVORITE_STYLES = stringSetPreferencesKey("favorite_styles")
+        val FAVORITES_ONLY = booleanPreferencesKey("favorites_only")
+        val AUDIO_INPUT_SOURCE = stringPreferencesKey("audio_input_source")
+        val AUTO_LYRICS_FETCH = booleanPreferencesKey("auto_lyrics_fetch")
+        val FIRST_RUN_PERMISSIONS_PROMPTED = booleanPreferencesKey("first_run_permissions_prompted")
+        val LYRIC_FONT_SIZE = stringPreferencesKey("lyric_font_size")
+        val LYRIC_FONT_FAMILY = stringPreferencesKey("lyric_font_family")
+        val LYRIC_TRANSITION_EFFECT = stringPreferencesKey("lyric_transition_effect")
+        val SHOW_BIG_VISUALIZER_LYRICS = booleanPreferencesKey("show_big_visualizer_lyrics")
+        val BIG_LYRIC_ANIMATION = stringPreferencesKey("big_lyric_animation")
+        val BIG_LYRIC_COLOR = stringPreferencesKey("big_lyric_color")
+        val BIG_LYRIC_TRANSPARENCY_PERCENT = intPreferencesKey("big_lyric_transparency_percent")
+        val LYRIC_VISUAL_EFFECT = stringPreferencesKey("lyric_visual_effect")
+        val BIG_LYRIC_OFFSET_X = floatPreferencesKey("big_lyric_offset_x")
+        val BIG_LYRIC_OFFSET_Y = floatPreferencesKey("big_lyric_offset_y")
+    }
+
+    val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
+        buildConfig(prefs)
+    }
+
+    val audioInputSource: Flow<AudioInputSource> = context.dataStore.data.map { prefs ->
+        prefs[Keys.AUDIO_INPUT_SOURCE]?.let {
+            runCatching { AudioInputSource.valueOf(it) }.getOrNull()
+        } ?: AudioInputSource.EXTERNAL_SESSION
+    }
+
+    val autoLyricsEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_LYRICS_FETCH] ?: true }
+
+    val firstRunPermissionsPrompted: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.FIRST_RUN_PERMISSIONS_PROMPTED] ?: false }
+
+    private fun buildConfig(prefs: Preferences): VisualizerConfig {
+        val favSet = prefs[Keys.FAVORITE_STYLES]?.mapNotNull { it.toIntOrNull() }?.toSet() ?: emptySet()
+        val storedFps = prefs[Keys.TARGET_FPS] ?: 60
+        val validFps = if (storedFps in ALLOWED_FPS_OPTIONS) storedFps else 60
+        return VisualizerConfig(
+            styleIndex = prefs[Keys.STYLE_INDEX] ?: 0,
+            colorScheme = prefs[Keys.COLOR_SCHEME]?.let {
+                runCatching { VisualizerColorScheme.valueOf(it) }.getOrNull()
+            } ?: VisualizerColorScheme.ALBUM_ART,
+            backgroundHex = prefs[Keys.BACKGROUND_HEX] ?: 0xFF070911,
+            useOledBlackBg = prefs[Keys.OLED_BG] ?: false,
+            showAlbumArtBg = prefs[Keys.ALBUM_ART_BG] ?: true,
+            intensity = prefs[Keys.INTENSITY] ?: 1.0f,
+            sensitivity = prefs[Keys.SENSITIVITY] ?: 1.1f,
+            frequencyTilt = prefs[Keys.FREQ_TILT] ?: 0.0f,
+            animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
+            targetFps = validFps,
+            glowBlur = (prefs[Keys.GLOW_BLUR] ?: 0.72f).coerceIn(0f, 1f),
+            brightness = prefs[Keys.BRIGHTNESS] ?: 1.0f,
+            transparency = prefs[Keys.TRANSPARENCY] ?: 0.9f,
+            showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
+            showLyricsOverlay = prefs[Keys.SHOW_LYRICS] ?: true,
+            showClockOverlay = prefs[Keys.SHOW_CLOCK] ?: true,
+            lyricFontSize = prefs[Keys.LYRIC_FONT_SIZE]?.let {
+                runCatching { LyricFontSize.valueOf(it) }.getOrNull()
+            } ?: LyricFontSize.NORMAL,
+            lyricFontFamily = prefs[Keys.LYRIC_FONT_FAMILY]?.let {
+                runCatching { LyricFontFamily.valueOf(it) }.getOrNull()
+            } ?: LyricFontFamily.DEFAULT,
+            lyricTransitionEffect = prefs[Keys.LYRIC_TRANSITION_EFFECT]?.let { saved ->
+                if (saved == "FADE") LyricTransitionEffect.SCROLL_UP
+                else runCatching { LyricTransitionEffect.valueOf(saved) }.getOrNull()
+            } ?: LyricTransitionEffect.FLOW,
+            showBigVisualizerLyrics = prefs[Keys.SHOW_BIG_VISUALIZER_LYRICS] ?: false,
+            bigLyricAnimation = prefs[Keys.BIG_LYRIC_ANIMATION]?.let { saved ->
+                when (saved) {
+                    "FADE" -> BigLyricAnimation.SCROLL_UP
+                    "EXPLOSION" -> BigLyricAnimation.TOP_ZOOM_SCROLL
+                    else -> runCatching { BigLyricAnimation.valueOf(saved) }.getOrNull()
+                }
+            } ?: BigLyricAnimation.SCROLL_UP,
+            bigLyricColor = prefs[Keys.BIG_LYRIC_COLOR]?.let {
+                runCatching { BigLyricColorOption.valueOf(it) }.getOrNull()
+            } ?: BigLyricColorOption.AUTO,
+            bigLyricTransparencyPercent = (prefs[Keys.BIG_LYRIC_TRANSPARENCY_PERCENT] ?: 20).coerceIn(0, 85),
+            lyricVisualEffect = prefs[Keys.LYRIC_VISUAL_EFFECT]?.let {
+                runCatching { LyricVisualEffect.valueOf(it) }.getOrNull()
+            } ?: LyricVisualEffect.NONE,
+            bigLyricOffsetX = (prefs[Keys.BIG_LYRIC_OFFSET_X] ?: 0f).coerceIn(-0.42f, 0.42f),
+            bigLyricOffsetY = (prefs[Keys.BIG_LYRIC_OFFSET_Y] ?: 0f).coerceIn(-0.42f, 0.42f),
+            themeStyle = prefs[Keys.THEME_STYLE]?.let {
+                runCatching { AppThemeStyle.valueOf(it) }.getOrNull()
+            } ?: AppThemeStyle.DARK_STUDIO,
+            customAccentHex = prefs[Keys.ACCENT_HEX] ?: 0xFF00E5FF,
+            favoriteStyleIndices = favSet,
+            favoritesOnlyMode = prefs[Keys.FAVORITES_ONLY] ?: false
+        )
+    }
+
+    suspend fun updateVisualizerConfig(transform: (VisualizerConfig) -> VisualizerConfig) {
+        context.dataStore.edit { prefs ->
+            val current = buildConfig(prefs)
+            val updated = transform(current)
+            val validFps = if (updated.targetFps in ALLOWED_FPS_OPTIONS) updated.targetFps else 60
+            prefs[Keys.STYLE_INDEX] = updated.styleIndex
+            prefs[Keys.COLOR_SCHEME] = updated.colorScheme.name
+            prefs[Keys.BACKGROUND_HEX] = updated.backgroundHex
+            prefs[Keys.OLED_BG] = updated.useOledBlackBg
+            prefs[Keys.ALBUM_ART_BG] = updated.showAlbumArtBg
+            prefs[Keys.INTENSITY] = updated.intensity
+            prefs[Keys.SENSITIVITY] = updated.sensitivity
+            prefs[Keys.FREQ_TILT] = updated.frequencyTilt
+            prefs[Keys.ANIM_SPEED] = updated.animationSpeed
+            prefs[Keys.TARGET_FPS] = validFps
+            prefs[Keys.GLOW_BLUR] = updated.glowBlur.coerceIn(0f, 1f)
+            prefs[Keys.BRIGHTNESS] = updated.brightness
+            prefs[Keys.TRANSPARENCY] = updated.transparency
+            prefs[Keys.SHOW_TRACK] = updated.showTrackOverlay
+            prefs[Keys.SHOW_LYRICS] = updated.showLyricsOverlay
+            prefs[Keys.SHOW_CLOCK] = updated.showClockOverlay
+            prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
+            prefs[Keys.LYRIC_FONT_FAMILY] = updated.lyricFontFamily.name
+            prefs[Keys.LYRIC_TRANSITION_EFFECT] = updated.lyricTransitionEffect.name
+            prefs[Keys.SHOW_BIG_VISUALIZER_LYRICS] = updated.showBigVisualizerLyrics
+            prefs[Keys.BIG_LYRIC_ANIMATION] = updated.bigLyricAnimation.name
+            prefs[Keys.BIG_LYRIC_COLOR] = updated.bigLyricColor.name
+            prefs[Keys.BIG_LYRIC_TRANSPARENCY_PERCENT] = updated.bigLyricTransparencyPercent.coerceIn(0, 85)
+            prefs[Keys.LYRIC_VISUAL_EFFECT] = updated.lyricVisualEffect.name
+            prefs[Keys.BIG_LYRIC_OFFSET_X] = updated.bigLyricOffsetX.coerceIn(-0.42f, 0.42f)
+            prefs[Keys.BIG_LYRIC_OFFSET_Y] = updated.bigLyricOffsetY.coerceIn(-0.42f, 0.42f)
+            prefs[Keys.THEME_STYLE] = updated.themeStyle.name
+            prefs[Keys.ACCENT_HEX] = updated.customAccentHex
+            prefs[Keys.FAVORITE_STYLES] = updated.favoriteStyleIndices.map { it.toString() }.toSet()
+            prefs[Keys.FAVORITES_ONLY] = updated.favoritesOnlyMode
+        }
+    }
+
+    suspend fun setAudioInputSource(source: AudioInputSource) {
+        context.dataStore.edit { it[Keys.AUDIO_INPUT_SOURCE] = source.name }
+    }
+
+    suspend fun setAutoLyrics(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_LYRICS_FETCH] = enabled }
+    }
+
+    suspend fun markFirstRunPermissionsPrompted() {
+        context.dataStore.edit { it[Keys.FIRST_RUN_PERMISSIONS_PROMPTED] = true }
+    }
+}

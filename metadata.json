@@ -1,0 +1,8 @@
+{
+  "name": "MXM Vis",
+  "description": "Real-time 26-style music visualizer with synchronized LRCLIB lyrics, stereo peak and VU meters, and multi-source audio analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
