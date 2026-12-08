@@ -138,6 +138,29 @@ enum class LyricVisualEffect(val label: String) {
     fun next(): LyricVisualEffect = entries[(ordinal + 1) % entries.size]
 }
 
+enum class LyricEngineStyle(val label: String) {
+    MODERN("Modern"),
+    CLASSIC("Classic");
+
+    fun next(): LyricEngineStyle = entries[(ordinal + 1) % entries.size]
+}
+
+enum class ModernLyricAnimationStyle(val label: String, val subtitle: String) {
+    CINEMATIC("Cinematic", "Dramatic depth, focus blur & 3D emergence"),
+    FLOW("Flow", "Fluid directional drift & luminous gradient"),
+    PULSE("Pulse", "Beat-reactive scale punch & energy aura"),
+    MINIMAL("Minimal", "Refined editorial focus with subtle lift");
+
+    fun next(): ModernLyricAnimationStyle = entries[(ordinal + 1) % entries.size]
+}
+
+enum class ModernLyricWordMode(val label: String) {
+    WORD_BY_WORD("Word by Word"),
+    LINE_BY_LINE("Line by Line");
+
+    fun next(): ModernLyricWordMode = entries[(ordinal + 1) % entries.size]
+}
+
 val ALLOWED_FPS_OPTIONS = listOf(30, 60, 90)
 
 @Immutable
@@ -158,6 +181,12 @@ data class VisualizerConfig(
     val showTrackOverlay: Boolean = true,
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,
+    val lyricEngineStyle: LyricEngineStyle = LyricEngineStyle.MODERN,
+    val modernLyricAnimationStyle: ModernLyricAnimationStyle = ModernLyricAnimationStyle.CINEMATIC,
+    val modernLyricWordMode: ModernLyricWordMode = ModernLyricWordMode.WORD_BY_WORD,
+    val modernLyricIntensity: Float = 1.0f,
+    val modernLyricSpeed: Float = 1.0f,
+    val modernLyricAnimationsEnabled: Boolean = true,
     val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
     val lyricFontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,
     val lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.FLOW,

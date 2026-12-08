@@ -16,10 +16,13 @@ import com.example.model.AppThemeStyle
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
+import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricWordMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import kotlinx.coroutines.flow.Flow
@@ -63,6 +66,12 @@ class UserPreferencesRepository(private val context: Context) {
         val LYRIC_VISUAL_EFFECT = stringPreferencesKey("lyric_visual_effect")
         val BIG_LYRIC_OFFSET_X = floatPreferencesKey("big_lyric_offset_x")
         val BIG_LYRIC_OFFSET_Y = floatPreferencesKey("big_lyric_offset_y")
+        val LYRIC_ENGINE_STYLE = stringPreferencesKey("lyric_engine_style")
+        val MODERN_LYRIC_ANIM_STYLE = stringPreferencesKey("modern_lyric_anim_style")
+        val MODERN_LYRIC_WORD_MODE = stringPreferencesKey("modern_lyric_word_mode")
+        val MODERN_LYRIC_INTENSITY = floatPreferencesKey("modern_lyric_intensity")
+        val MODERN_LYRIC_SPEED = floatPreferencesKey("modern_lyric_speed")
+        val MODERN_LYRIC_ANIM_ENABLED = booleanPreferencesKey("modern_lyric_anim_enabled")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -103,6 +112,18 @@ class UserPreferencesRepository(private val context: Context) {
             showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
             showLyricsOverlay = prefs[Keys.SHOW_LYRICS] ?: true,
             showClockOverlay = prefs[Keys.SHOW_CLOCK] ?: true,
+            lyricEngineStyle = prefs[Keys.LYRIC_ENGINE_STYLE]?.let {
+                runCatching { LyricEngineStyle.valueOf(it) }.getOrNull()
+            } ?: LyricEngineStyle.MODERN,
+            modernLyricAnimationStyle = prefs[Keys.MODERN_LYRIC_ANIM_STYLE]?.let {
+                runCatching { ModernLyricAnimationStyle.valueOf(it) }.getOrNull()
+            } ?: ModernLyricAnimationStyle.CINEMATIC,
+            modernLyricWordMode = prefs[Keys.MODERN_LYRIC_WORD_MODE]?.let {
+                runCatching { ModernLyricWordMode.valueOf(it) }.getOrNull()
+            } ?: ModernLyricWordMode.WORD_BY_WORD,
+            modernLyricIntensity = (prefs[Keys.MODERN_LYRIC_INTENSITY] ?: 1.0f).coerceIn(0.2f, 1.5f),
+            modernLyricSpeed = (prefs[Keys.MODERN_LYRIC_SPEED] ?: 1.0f).coerceIn(0.5f, 1.8f),
+            modernLyricAnimationsEnabled = prefs[Keys.MODERN_LYRIC_ANIM_ENABLED] ?: true,
             lyricFontSize = prefs[Keys.LYRIC_FONT_SIZE]?.let {
                 runCatching { LyricFontSize.valueOf(it) }.getOrNull()
             } ?: LyricFontSize.NORMAL,
@@ -160,6 +181,12 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_TRACK] = updated.showTrackOverlay
             prefs[Keys.SHOW_LYRICS] = updated.showLyricsOverlay
             prefs[Keys.SHOW_CLOCK] = updated.showClockOverlay
+            prefs[Keys.LYRIC_ENGINE_STYLE] = updated.lyricEngineStyle.name
+            prefs[Keys.MODERN_LYRIC_ANIM_STYLE] = updated.modernLyricAnimationStyle.name
+            prefs[Keys.MODERN_LYRIC_WORD_MODE] = updated.modernLyricWordMode.name
+            prefs[Keys.MODERN_LYRIC_INTENSITY] = updated.modernLyricIntensity.coerceIn(0.2f, 1.5f)
+            prefs[Keys.MODERN_LYRIC_SPEED] = updated.modernLyricSpeed.coerceIn(0.5f, 1.8f)
+            prefs[Keys.MODERN_LYRIC_ANIM_ENABLED] = updated.modernLyricAnimationsEnabled
             prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
             prefs[Keys.LYRIC_FONT_FAMILY] = updated.lyricFontFamily.name
             prefs[Keys.LYRIC_TRANSITION_EFFECT] = updated.lyricTransitionEffect.name

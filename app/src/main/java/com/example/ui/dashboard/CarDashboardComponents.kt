@@ -67,10 +67,14 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
+import com.example.model.LyricEngineStyle
+import com.example.model.LyricsUiState
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
+import com.example.ui.lyrics.ModernKineticLyricsOverlay
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
@@ -179,25 +183,46 @@ internal fun CarAutoBottomDeck(
     onCycleLyricFontSize: () -> Unit = {},
     onCycleLyricTransitionEffect: () -> Unit = {},
     onPromoteToBigLyrics: () -> Unit = {},
+    frame: AudioAnalysisFrame = AudioAnalysisFrame(),
+    lyricsState: LyricsUiState = LyricsUiState(),
+    albumColors: Pair<Color?, Color?> = null to null,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (config.showLyricsOverlay && !config.showBigVisualizerLyrics) {
-            TimedLyricBannerHost(
-                lyricText = currentLyric,
-                previousLyric = previousLyric,
-                nextLyric = nextLyric,
-                fontSize = config.lyricFontSize,
-                fontFamily = config.lyricFontFamily,
-                transitionEffect = config.lyricTransitionEffect,
-                visualEffect = config.lyricVisualEffect,
-                onCycleFontSize = onCycleLyricFontSize,
-                onCycleTransitionEffect = onCycleLyricTransitionEffect,
-                onLongClickBanner = onPromoteToBigLyrics
-            )
+        if (config.showLyricsOverlay) {
+            if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
+                if (lyricsState.lyrics != null) {
+                    ModernKineticLyricsOverlay(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        frame = frame,
+                        animationStyle = config.modernLyricAnimationStyle,
+                        wordMode = config.modernLyricWordMode,
+                        intensity = config.modernLyricIntensity,
+                        speed = config.modernLyricSpeed,
+                        animationsEnabled = config.modernLyricAnimationsEnabled,
+                        albumPrimary = albumColors.first,
+                        albumSecondary = albumColors.second,
+                        compact = true
+                    )
+                }
+            } else if (!config.showBigVisualizerLyrics) {
+                TimedLyricBannerHost(
+                    lyricText = currentLyric,
+                    previousLyric = previousLyric,
+                    nextLyric = nextLyric,
+                    fontSize = config.lyricFontSize,
+                    fontFamily = config.lyricFontFamily,
+                    transitionEffect = config.lyricTransitionEffect,
+                    visualEffect = config.lyricVisualEffect,
+                    onCycleFontSize = onCycleLyricFontSize,
+                    onCycleTransitionEffect = onCycleLyricTransitionEffect,
+                    onLongClickBanner = onPromoteToBigLyrics
+                )
+            }
         }
 
         Surface(

@@ -66,7 +66,66 @@ object LrclibClient {
 
 object LrcParser {
     private val lineRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?](.*)""")
-    private data class RawLrcEntry(val timeMs: Long, val text: String)
+    private val wordTagRegex = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
+    private data class RawLrcEntry(val timeMs: Long, val rawText: String)
+
+    private fun parseTimeMs(minStr: String, secStr: String, fracStr: String): Long {
+        val min = minStr.toLongOrNull() ?: 0L
+        val sec = secStr.toLongOrNull() ?: 0L
+        val millis = when (fracStr.length) {
+            0 -> 0L
+            1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+            2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+            else -> fracStr.take(3).toLongOrNull() ?: 0L
+        }
+        return min * 60_000L + sec * 1_000L + millis
+    }
+
+    internal fun isDramaticWord(word: String): Boolean {
+        val cleaned = word.trim { !it.isLetterOrDigit() }
+        if (cleaned.isEmpty()) return false
+        val hasStrongPunct = word.endsWith("!") || word.endsWith("?")
+        val isShoutedCaps = cleaned.length >= 3 && cleaned.all { it.isUpperCase() }
+        return hasStrongPunct || isShoutedCaps || cleaned.length >= 8
+    }
+
+    private fun parseEnhancedWords(rawText: String, lineEndMs: Long): Pair<String, List<com.example.model.LyricWord>> {
+        val matches = wordTagRegex.findAll(rawText).toList()
+        if (matches.isEmpty()) {
+            return rawText.trim() to emptyList()
+        }
+        val cleanBuilder = StringBuilder()
+        val timedWords = mutableListOf<com.example.model.LyricWord>()
+        val leadingText = rawText.substring(0, matches.first().range.first).trim()
+        if (leadingText.isNotEmpty()) {
+            cleanBuilder.append(leadingText)
+        }
+        for (idx in matches.indices) {
+            val match = matches[idx]
+            val startMs = parseTimeMs(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+            val segStart = match.range.last + 1
+            val segEnd = matches.getOrNull(idx + 1)?.range?.first ?: rawText.length
+            val segment = rawText.substring(segStart, segEnd).trim()
+            if (segment.isNotEmpty()) {
+                val nextWordTimeMs = matches.getOrNull(idx + 1)?.let { nextM ->
+                    parseTimeMs(nextM.groupValues[1], nextM.groupValues[2], nextM.groupValues[3])
+                }
+                val endMs = (nextWordTimeMs ?: lineEndMs).coerceAtLeast(startMs + 140L)
+                segment.split(Regex("\\s+")).filter { it.isNotEmpty() }.forEachIndexed { subIdx, token ->
+                    if (cleanBuilder.isNotEmpty()) cleanBuilder.append(' ')
+                    cleanBuilder.append(token)
+                    val subStart = startMs + subIdx * 120L
+                    timedWords += com.example.model.LyricWord(
+                        timeMs = subStart,
+                        endTimeMs = endMs.coerceAtLeast(subStart + 140L),
+                        text = token,
+                        isEmphasized = isDramaticWord(token)
+                    )
+                }
+            }
+        }
+        return cleanBuilder.toString().trim() to timedWords
+    }
 
     fun parse(syncedLrc: String?, plainLyrics: String?, durationSec: Int): List<LyricLine> {
         if (!syncedLrc.isNullOrBlank()) {
@@ -74,18 +133,10 @@ object LrcParser {
             syncedLrc.lineSequence().forEach { rawLine ->
                 val matches = lineRegex.findAll(rawLine).toList()
                 if (matches.isNotEmpty()) {
-                    val text = matches.last().groupValues[4].trim()
+                    val rawText = matches.last().groupValues[4].trim()
                     matches.forEach { m ->
-                        val min = m.groupValues[1].toLongOrNull() ?: 0L
-                        val sec = m.groupValues[2].toLongOrNull() ?: 0L
-                        val fracRaw = m.groupValues[3]
-                        val millis = when (fracRaw.length) {
-                            0 -> 0L
-                            1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                            2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                            else -> fracRaw.take(3).toLongOrNull() ?: 0L
-                        }
-                        rawEntries += RawLrcEntry(min * 60_000L + sec * 1_000L + millis, text)
+                        val t = parseTimeMs(m.groupValues[1], m.groupValues[2], m.groupValues[3])
+                        rawEntries += RawLrcEntry(t, rawText)
                     }
                 }
             }
@@ -93,21 +144,27 @@ object LrcParser {
             val result = mutableListOf<LyricLine>()
             for (i in sorted.indices) {
                 val entry = sorted[i]
-                if (entry.text.isEmpty()) continue
+                val strippedForCheck = wordTagRegex.replace(entry.rawText, "").trim()
+                if (strippedForCheck.isEmpty()) continue
                 val nextEntry = sorted.getOrNull(i + 1)
-                val wordCount = entry.text.split(Regex("\\s+")).count { it.isNotBlank() }
+                val wordCount = strippedForCheck.split(Regex("\\s+")).count { it.isNotBlank() }
                 val naturalSpanMs = (3800L + wordCount * 400L).coerceIn(4800L, 7600L)
                 val endMs = when {
                     nextEntry == null -> entry.timeMs + naturalSpanMs
-                    nextEntry.text.isEmpty() -> nextEntry.timeMs.coerceAtLeast(entry.timeMs + 600L)
+                    wordTagRegex.replace(nextEntry.rawText, "").trim().isEmpty() ->
+                        nextEntry.timeMs.coerceAtLeast(entry.timeMs + 600L)
                     nextEntry.timeMs - entry.timeMs > naturalSpanMs + 900L -> entry.timeMs + naturalSpanMs
                     else -> nextEntry.timeMs
                 }
-                result += LyricLine(
-                    timeMs = entry.timeMs,
-                    text = entry.text,
-                    endTimeMs = endMs
-                )
+                val (cleanText, enhancedWords) = parseEnhancedWords(entry.rawText, endMs)
+                if (cleanText.isNotEmpty()) {
+                    result += LyricLine(
+                        timeMs = entry.timeMs,
+                        text = cleanText,
+                        endTimeMs = endMs,
+                        words = enhancedWords
+                    )
+                }
             }
             if (result.isNotEmpty()) {
                 return result

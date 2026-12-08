@@ -37,11 +37,14 @@ import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontSize
 import com.example.model.LyricLine
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.LyricsUiState
+import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricWordMode
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.PlaybackStatus
@@ -188,6 +191,7 @@ class SeekProgressBarRobolectricTest {
                     playback = PlaybackMetadata(title = "Ghazal", artist = "Artist"),
                     lyricsState = farsiLyrics,
                     autoLyricsEnabled = true,
+                    lyricEngineStyle = LyricEngineStyle.CLASSIC,
                     lyricFontSize = fontSize,
                     lyricTransitionEffect = effect,
                     onSetAutoLyrics = {},
@@ -324,7 +328,10 @@ class SeekProgressBarRobolectricTest {
                             rightRmsDb = -10.2f,
                             isTrueStereo = true
                         ),
-                        config = VisualizerConfig(styleIndex = VisualizerStyle.VFD_STEREO_VU.index),
+                        config = VisualizerConfig(
+                            styleIndex = VisualizerStyle.VFD_STEREO_VU.index,
+                            lyricEngineStyle = LyricEngineStyle.CLASSIC
+                        ),
                         playback = PlaybackMetadata(
                             packageName = "com.maxmpz.audioplayer",
                             appLabel = "Poweramp",
@@ -438,7 +445,7 @@ class SeekProgressBarRobolectricTest {
     @Config(qualifiers = "w800dp-h400dp-land")
     fun `holding lyric box enters big visualizer lyrics double tap center cycles animation and hold center exits`() {
         composeRule.mainClock.autoAdvance = false
-        var config by mutableStateOf(VisualizerConfig())
+        var config by mutableStateOf(VisualizerConfig(lyricEngineStyle = LyricEngineStyle.CLASSIC))
 
         fun settle(ms: Long = 120L) {
             composeRule.waitForIdle()
@@ -544,6 +551,7 @@ class SeekProgressBarRobolectricTest {
                     playback = PlaybackMetadata(title = "Track", artist = "Artist"),
                     lyricsState = LyricsUiState(),
                     autoLyricsEnabled = true,
+                    lyricEngineStyle = LyricEngineStyle.CLASSIC,
                     showBigVisualizerLyrics = bigEnabled,
                     bigLyricAnimation = bigAnim,
                     bigLyricColor = bigColor,
@@ -634,6 +642,7 @@ class SeekProgressBarRobolectricTest {
         composeRule.mainClock.autoAdvance = false
         var config by mutableStateOf(
             VisualizerConfig(
+                lyricEngineStyle = LyricEngineStyle.CLASSIC,
                 lyricTransitionEffect = LyricTransitionEffect.SCROLL_UP,
                 bigLyricAnimation = BigLyricAnimation.SCROLL_UP,
                 showBigVisualizerLyrics = false
@@ -745,6 +754,7 @@ class SeekProgressBarRobolectricTest {
                     playback = PlaybackMetadata(title = "Track", artist = "Artist"),
                     lyricsState = LyricsUiState(),
                     autoLyricsEnabled = true,
+                    lyricEngineStyle = LyricEngineStyle.CLASSIC,
                     lyricVisualEffect = visualFx,
                     hasCustomBigLyricPosition = true,
                     onSetAutoLyrics = {},
@@ -780,5 +790,199 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("reset_lyric_position_button").performScrollTo().performClick()
         settle(100)
         assertTrue(resetCalled)
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `modern kinetic mode is default hides all classic controls and toggles to classic cleanly`() {
+        composeRule.mainClock.autoAdvance = false
+        var engineStyle by mutableStateOf(LyricEngineStyle.MODERN)
+        var animStyle by mutableStateOf(ModernLyricAnimationStyle.CINEMATIC)
+        var wordMode by mutableStateOf(ModernLyricWordMode.WORD_BY_WORD)
+        var animsEnabled by mutableStateOf(true)
+        var intensity by mutableStateOf(1.0f)
+        var speed by mutableStateOf(1.0f)
+
+        fun settle(ms: Long = 140L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        val lyrics = LyricsUiState(
+            lyrics = SyncedLyrics(
+                trackTitle = "Midnight",
+                artistName = "Artist",
+                durationSec = 180,
+                lines = listOf(
+                    LyricLine(0L, "Dancing through the neon light", endTimeMs = 4000L),
+                    LyricLine(4000L, "Shadow fades beneath the sky", endTimeMs = 8000L)
+                ),
+                isSynced = true
+            ),
+            activeLineIndex = 0
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(title = "Midnight", artist = "Artist", isPlaying = true, positionMs = 1200L),
+                    lyricsState = lyrics,
+                    autoLyricsEnabled = true,
+                    lyricEngineStyle = engineStyle,
+                    modernAnimationStyle = animStyle,
+                    modernWordMode = wordMode,
+                    modernIntensity = intensity,
+                    modernSpeed = speed,
+                    modernAnimationsEnabled = animsEnabled,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onSelectEngineStyle = { engineStyle = it },
+                    onSelectModernAnimationStyle = { animStyle = it },
+                    onSelectModernWordMode = { wordMode = it },
+                    onSetModernIntensity = { intensity = it },
+                    onSetModernSpeed = { speed = it },
+                    onSetModernAnimationsEnabled = { animsEnabled = it }
+                )
+            }
+        }
+        settle(160)
+
+        // Default Modern stage is visible and all Classic tiles are hidden
+        composeRule.onNodeWithTag("modern_kinetic_lyrics_stage").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_big_stage_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_font_size_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_effect_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_visual_effect_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("reset_lyric_position_chip").assertDoesNotExist()
+
+        // Cycle through all 4 kinetic animation styles + word/line mode + animations toggle
+        composeRule.onNodeWithTag("modern_style_quick_FLOW").performClick()
+        settle(120)
+        assertEquals(ModernLyricAnimationStyle.FLOW, animStyle)
+
+        composeRule.onNodeWithTag("modern_style_quick_PULSE").performClick()
+        settle(120)
+        assertEquals(ModernLyricAnimationStyle.PULSE, animStyle)
+
+        composeRule.onNodeWithTag("modern_style_quick_MINIMAL").performClick()
+        settle(120)
+        assertEquals(ModernLyricAnimationStyle.MINIMAL, animStyle)
+
+        composeRule.onNodeWithTag("modern_word_mode_quick").performClick()
+        settle(120)
+        assertEquals(ModernLyricWordMode.LINE_BY_LINE, wordMode)
+
+        composeRule.onNodeWithTag("modern_anim_toggle_quick").performClick()
+        settle(120)
+        assertTrue(!animsEnabled)
+
+        // Open customization sheet in Modern mode: Classic controls remain hidden
+        composeRule.onNodeWithTag("lyrics_customize_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("modern_intensity_slider").fetchSemanticsNodes().isNotEmpty()
+        }
+        settle(200)
+        composeRule.onNodeWithTag("modern_intensity_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("modern_speed_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("big_anim_chip_ROTATE").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_fx_chip_FIRE").assertDoesNotExist()
+        composeRule.onNodeWithTag("sheet_big_lyrics_switch").assertDoesNotExist()
+
+        // Switch to Classic inside sheet: Classic controls immediately reveal
+        composeRule.onNodeWithTag("engine_style_chip_CLASSIC").performClick()
+        settle(200)
+        assertEquals(LyricEngineStyle.CLASSIC, engineStyle)
+        composeRule.onNodeWithTag("sheet_big_lyrics_switch").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-land")
+    fun `modern kinetic overlay renders on visualizer dashboard and double tap cycles styles`() {
+        composeRule.mainClock.autoAdvance = false
+        var config by mutableStateOf(VisualizerConfig())
+        var playback by mutableStateOf(
+            PlaybackMetadata(
+                title = "Neon Pulse",
+                artist = "Synthwave",
+                durationMs = 180_000L,
+                positionMs = 1500L,
+                isPlaying = true,
+                status = PlaybackStatus.PLAYING
+            )
+        )
+        var lyricsState by mutableStateOf(
+            LyricsUiState(
+                lyrics = SyncedLyrics(
+                    trackTitle = "Neon Pulse",
+                    artistName = "Synthwave",
+                    durationSec = 180,
+                    lines = listOf(
+                        LyricLine(0L, "Rising through the endless fire", endTimeMs = 4000L),
+                        LyricLine(4000L, "Electric echoes fill the night", endTimeMs = 8000L)
+                    ),
+                    isSynced = true
+                ),
+                activeLineIndex = 0
+            )
+        )
+
+        fun settle(ms: Long = 160L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 800.dp, height = 400.dp)) {
+                    CarDashboardScreen(
+                        frame = AudioAnalysisFrame(bass = 0.85f, rms = 0.72f, beatIntensity = 0.9f),
+                        config = config,
+                        playback = playback,
+                        currentDevice = OutputDeviceType.CAR_AUDIO,
+                        activeSource = AudioInputSource.PLAYBACK_CAPTURE,
+                        mediaVolumePercent = 75,
+                        lyricsState = lyricsState,
+                        albumBitmap = null,
+                        albumColors = null to null,
+                        isFullscreen = true,
+                        onSetFullscreen = {},
+                        onTogglePlayPause = {},
+                        onNextTrack = {},
+                        onPrevTrack = {},
+                        onSeekTo = {},
+                        onCycleVisualizer = {},
+                        onCycleColorScheme = { VisualizerColorScheme.CYBER_CYAN },
+                        onToggleFavorite = {},
+                        onSetFavoritesOnly = {},
+                        onAdjustVolume = { 75 },
+                        onUpdateConfig = { transform -> config = transform(config) },
+                        onNavigateVisualizerStyles = {},
+                        onNavigateLyrics = {},
+                        onNavigateSettings = {}
+                    )
+                }
+            }
+        }
+        settle(200)
+
+        composeRule.onNodeWithTag("modern_kinetic_lyrics_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertDoesNotExist()
+
+        // Double-tap center cycles Modern Kinetic styles: CINEMATIC -> FLOW -> PULSE
+        composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
+            doubleClick(Offset(width * 0.5f, height * 0.5f))
+        }
+        settle(200)
+        assertEquals(ModernLyricAnimationStyle.FLOW, config.modernLyricAnimationStyle)
+
+        // Advance playback to next synced line
+        playback = playback.copy(positionMs = 4500L)
+        lyricsState = lyricsState.copy(activeLineIndex = 1)
+        settle(250)
+        composeRule.onNodeWithTag("modern_kinetic_overlay_active_line").assertIsDisplayed()
     }
 }

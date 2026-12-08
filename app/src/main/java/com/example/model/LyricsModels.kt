@@ -3,10 +3,19 @@ package com.example.model
 import androidx.compose.runtime.Immutable
 
 @Immutable
+data class LyricWord(
+    val timeMs: Long,
+    val endTimeMs: Long,
+    val text: String,
+    val isEmphasized: Boolean = false
+)
+
+@Immutable
 data class LyricLine(
     val timeMs: Long,
     val text: String,
-    val endTimeMs: Long? = null
+    val endTimeMs: Long? = null,
+    val words: List<LyricWord> = emptyList()
 )
 
 @Immutable

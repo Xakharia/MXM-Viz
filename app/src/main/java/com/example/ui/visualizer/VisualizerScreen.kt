@@ -92,13 +92,16 @@ import androidx.core.content.ContextCompat
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
+import com.example.model.LyricEngineStyle
 import com.example.model.LyricsUiState
+import com.example.model.ModernLyricAnimationStyle
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerCategory
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.ui.lyrics.BigVisualizerLyricsOverlay
+import com.example.ui.lyrics.ModernKineticLyricsOverlay
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
@@ -140,6 +143,11 @@ fun VisualizerScreen(
     },
     onSetBigLyricPosition: (Float, Float) -> Unit = { x, y ->
         onUpdateConfig { it.copy(bigLyricOffsetX = x, bigLyricOffsetY = y) }
+    },
+    onCycleModernAnimationStyle: () -> ModernLyricAnimationStyle = {
+        val next = config.modernLyricAnimationStyle.next()
+        onUpdateConfig { it.copy(modernLyricAnimationStyle = it.modernLyricAnimationStyle.next()) }
+        next
     },
     modifier: Modifier = Modifier
 ) {
@@ -234,7 +242,8 @@ fun VisualizerScreen(
             onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
             onSetBigVisualizerLyrics = onSetBigVisualizerLyrics,
             onCycleBigLyricAnimation = onCycleBigLyricAnimation,
-            onSetBigLyricPosition = onSetBigLyricPosition
+            onSetBigLyricPosition = onSetBigLyricPosition,
+            onCycleModernAnimationStyle = onCycleModernAnimationStyle
         )
         return
     }
@@ -267,6 +276,7 @@ fun VisualizerScreen(
                     treble = frame.treble,
                     config = config,
                     playback = playback,
+                    lyricsState = lyricsState,
                     activeLyric = stageLyric,
                     previousLyric = previousLyric,
                     nextLyric = nextLyric,
@@ -284,6 +294,7 @@ fun VisualizerScreen(
                     onCycleLyricFontSize = onCycleLyricFontSize,
                     onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
                     onSetBigLyricPosition = onSetBigLyricPosition,
+                    onCycleModernAnimationStyle = onCycleModernAnimationStyle,
                     modifier = Modifier
                         .weight(1.2f)
                         .fillMaxHeight()
@@ -323,6 +334,7 @@ fun VisualizerScreen(
                     treble = frame.treble,
                     config = config,
                     playback = playback,
+                    lyricsState = lyricsState,
                     activeLyric = stageLyric,
                     previousLyric = previousLyric,
                     nextLyric = nextLyric,
@@ -340,6 +352,7 @@ fun VisualizerScreen(
                     onCycleLyricFontSize = onCycleLyricFontSize,
                     onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
                     onSetBigLyricPosition = onSetBigLyricPosition,
+                    onCycleModernAnimationStyle = onCycleModernAnimationStyle,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(270.dp)
@@ -421,6 +434,7 @@ private fun VisualizerStageCard(
     treble: Float,
     config: VisualizerConfig,
     playback: PlaybackMetadata,
+    lyricsState: LyricsUiState,
     activeLyric: String?,
     previousLyric: String?,
     nextLyric: String?,
@@ -438,6 +452,7 @@ private fun VisualizerStageCard(
     onSetBigVisualizerLyrics: (Boolean) -> Unit,
     onCycleBigLyricAnimation: () -> BigLyricAnimation,
     onSetBigLyricPosition: (Float, Float) -> Unit,
+    onCycleModernAnimationStyle: () -> ModernLyricAnimationStyle,
     modifier: Modifier = Modifier
 ) {
     val bgColor = if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex)
@@ -463,12 +478,25 @@ private fun VisualizerStageCard(
                     }
                 )
             }
-            .pointerInput(config.showBigVisualizerLyrics, config.showLyricsOverlay, config.bigLyricAnimation) {
+            .pointerInput(
+                config.lyricEngineStyle,
+                config.showBigVisualizerLyrics,
+                config.showLyricsOverlay,
+                config.bigLyricAnimation,
+                config.modernLyricAnimationStyle
+            ) {
                 detectTapGestures(
                     onDoubleTap = { offset ->
                         val inCenter = offset.x in (size.width * 0.18f)..(size.width * 0.82f) &&
                             offset.y in (size.height * 0.16f)..(size.height * 0.84f)
-                        if (config.showBigVisualizerLyrics && config.showLyricsOverlay && inCenter) {
+                        if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && inCenter) {
+                            val nextStyle = onCycleModernAnimationStyle()
+                            bigLyricFeedback = "Kinetic: ${nextStyle.label}"
+                        } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
+                            config.showBigVisualizerLyrics &&
+                            config.showLyricsOverlay &&
+                            inCenter
+                        ) {
                             val nextAnim = onCycleBigLyricAnimation()
                             bigLyricFeedback = "Big Lyric: ${nextAnim.label}"
                         } else {
@@ -478,7 +506,7 @@ private fun VisualizerStageCard(
                     onLongPress = { offset ->
                         val inCenter = offset.x in (size.width * 0.18f)..(size.width * 0.82f) &&
                             offset.y in (size.height * 0.16f)..(size.height * 0.84f)
-                        if (config.showBigVisualizerLyrics && inCenter) {
+                        if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && inCenter) {
                             onSetBigVisualizerLyrics(false)
                             bigLyricFeedback = "Returned to Lyric Box"
                         }
@@ -518,7 +546,7 @@ private fun VisualizerStageCard(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (config.showBigVisualizerLyrics && config.showLyricsOverlay) {
+            if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && config.showLyricsOverlay) {
                 BigVisualizerLyricsOverlay(
                     lyricText = activeLyric.orEmpty(),
                     previousLyric = previousLyric,
@@ -607,23 +635,42 @@ private fun VisualizerStageCard(
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
             ) {
-                if (config.showLyricsOverlay && !config.showBigVisualizerLyrics) {
-                    TimedLyricBannerHost(
-                        lyricText = activeLyric,
-                        previousLyric = previousLyric,
-                        nextLyric = nextLyric,
-                        fontSize = config.lyricFontSize,
-                        transitionEffect = config.lyricTransitionEffect,
-                        visualEffect = config.lyricVisualEffect,
-                        onCycleFontSize = onCycleLyricFontSize,
-                        onCycleTransitionEffect = onCycleLyricTransitionEffect,
-                        fontFamily = config.lyricFontFamily,
-                        onLongClickBanner = {
-                            onSetBigVisualizerLyrics(true)
-                            bigLyricFeedback = "Big Lyrics: ${config.bigLyricAnimation.label}"
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
+                if (config.showLyricsOverlay) {
+                    if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
+                        if (lyricsState.lyrics != null) {
+                            ModernKineticLyricsOverlay(
+                                lyricsState = lyricsState,
+                                playback = playback,
+                                frame = frameProvider(),
+                                animationStyle = config.modernLyricAnimationStyle,
+                                wordMode = config.modernLyricWordMode,
+                                intensity = config.modernLyricIntensity,
+                                speed = config.modernLyricSpeed,
+                                animationsEnabled = config.modernLyricAnimationsEnabled,
+                                albumPrimary = albumColors.first,
+                                albumSecondary = albumColors.second,
+                                compact = true,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else if (!config.showBigVisualizerLyrics) {
+                        TimedLyricBannerHost(
+                            lyricText = activeLyric,
+                            previousLyric = previousLyric,
+                            nextLyric = nextLyric,
+                            fontSize = config.lyricFontSize,
+                            transitionEffect = config.lyricTransitionEffect,
+                            visualEffect = config.lyricVisualEffect,
+                            onCycleFontSize = onCycleLyricFontSize,
+                            onCycleTransitionEffect = onCycleLyricTransitionEffect,
+                            fontFamily = config.lyricFontFamily,
+                            onLongClickBanner = {
+                                onSetBigVisualizerLyrics(true)
+                                bigLyricFeedback = "Big Lyrics: ${config.bigLyricAnimation.label}"
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 Row(
@@ -913,7 +960,8 @@ private fun FullscreenVisualizerStage(
     onCycleLyricTransitionEffect: () -> Unit,
     onSetBigVisualizerLyrics: (Boolean) -> Unit,
     onCycleBigLyricAnimation: () -> BigLyricAnimation,
-    onSetBigLyricPosition: (Float, Float) -> Unit
+    onSetBigLyricPosition: (Float, Float) -> Unit,
+    onCycleModernAnimationStyle: () -> ModernLyricAnimationStyle
 ) {
     var showHud by remember { mutableStateOf(true) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -997,13 +1045,26 @@ private fun FullscreenVisualizerStage(
                         }
                     )
                 }
-                .pointerInput(config.showBigVisualizerLyrics, config.showLyricsOverlay, config.bigLyricAnimation) {
+                .pointerInput(
+                    config.lyricEngineStyle,
+                    config.showBigVisualizerLyrics,
+                    config.showLyricsOverlay,
+                    config.bigLyricAnimation,
+                    config.modernLyricAnimationStyle
+                ) {
                     detectTapGestures(
                         onTap = { showHud = !showHud },
                         onDoubleTap = { offset ->
                             val inCenter = offset.x in (size.width * 0.18f)..(size.width * 0.82f) &&
                                 offset.y in (size.height * 0.16f)..(size.height * 0.84f)
-                            if (config.showBigVisualizerLyrics && config.showLyricsOverlay && inCenter) {
+                            if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && inCenter) {
+                                val nextStyle = onCycleModernAnimationStyle()
+                                bigLyricFeedback = "Kinetic: ${nextStyle.label}"
+                            } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
+                                config.showBigVisualizerLyrics &&
+                                config.showLyricsOverlay &&
+                                inCenter
+                            ) {
                                 val nextAnim = onCycleBigLyricAnimation()
                                 bigLyricFeedback = "Big Lyric: ${nextAnim.label}"
                             } else {
@@ -1013,7 +1074,7 @@ private fun FullscreenVisualizerStage(
                         onLongPress = { offset ->
                             val inCenter = offset.x in (size.width * 0.18f)..(size.width * 0.82f) &&
                                 offset.y in (size.height * 0.16f)..(size.height * 0.84f)
-                            if (config.showBigVisualizerLyrics && inCenter) {
+                            if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && inCenter) {
                                 onSetBigVisualizerLyrics(false)
                                 bigLyricFeedback = "Returned to Lyric Box"
                             }
@@ -1045,18 +1106,37 @@ private fun FullscreenVisualizerStage(
                 albumBitmap = albumBitmap,
                 modifier = Modifier.fillMaxSize()
             )
-            if (config.showBigVisualizerLyrics && config.showLyricsOverlay && lyricsState.lyrics != null) {
-                BigVisualizerLyricsOverlay(
-                    lyricText = activeLyric.orEmpty(),
-                    previousLyric = previousLyric,
-                    nextLyric = nextLyric,
-                    config = config,
-                    albumBitmap = albumBitmap,
-                    albumPrimary = albumColors.first,
-                    albumSecondary = albumColors.second,
-                    onUpdatePosition = onSetBigLyricPosition,
-                    modifier = Modifier.fillMaxSize()
-                )
+            if (config.showLyricsOverlay && lyricsState.lyrics != null) {
+                if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
+                    ModernKineticLyricsOverlay(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        frame = frameProvider(),
+                        animationStyle = config.modernLyricAnimationStyle,
+                        wordMode = config.modernLyricWordMode,
+                        intensity = config.modernLyricIntensity,
+                        speed = config.modernLyricSpeed,
+                        animationsEnabled = config.modernLyricAnimationsEnabled,
+                        albumPrimary = albumColors.first,
+                        albumSecondary = albumColors.second,
+                        compact = false,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp, vertical = 16.dp)
+                    )
+                } else if (config.showBigVisualizerLyrics) {
+                    BigVisualizerLyricsOverlay(
+                        lyricText = activeLyric.orEmpty(),
+                        previousLyric = previousLyric,
+                        nextLyric = nextLyric,
+                        config = config,
+                        albumBitmap = albumBitmap,
+                        albumPrimary = albumColors.first,
+                        albumSecondary = albumColors.second,
+                        onUpdatePosition = onSetBigLyricPosition,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = bigLyricFeedback != null,
@@ -1091,7 +1171,11 @@ private fun FullscreenVisualizerStage(
                     Text(playback.title, style = MaterialTheme.typography.headlineSmall, color = Color.White)
                     Text(playback.artist, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.78f))
                 }
-                if (config.showLyricsOverlay && !config.showBigVisualizerLyrics && lyricsState.lyrics != null) {
+                if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
+                    config.showLyricsOverlay &&
+                    !config.showBigVisualizerLyrics &&
+                    lyricsState.lyrics != null
+                ) {
                     TimedLyricBannerHost(
                         lyricText = activeLyric,
                         previousLyric = previousLyric,

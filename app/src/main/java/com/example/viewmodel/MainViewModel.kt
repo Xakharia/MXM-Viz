@@ -18,11 +18,14 @@ import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.LyricsUiState
+import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricWordMode
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
@@ -404,6 +407,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.updateVisualizerConfig {
                 it.copy(bigLyricOffsetX = 0f, bigLyricOffsetY = 0f)
             }
+        }
+    }
+
+    // Modern Kinetic Lyrics Engine
+    fun setLyricEngineStyle(style: LyricEngineStyle) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(lyricEngineStyle = style) }
+        }
+    }
+
+    fun setModernLyricAnimationStyle(style: ModernLyricAnimationStyle) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricAnimationStyle = style) }
+        }
+    }
+
+    fun cycleModernLyricAnimationStyle(): ModernLyricAnimationStyle {
+        val next = visualizerConfig.value.modernLyricAnimationStyle.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(modernLyricAnimationStyle = cfg.modernLyricAnimationStyle.next())
+            }
+        }
+        return next
+    }
+
+    fun setModernLyricWordMode(mode: ModernLyricWordMode) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricWordMode = mode) }
+        }
+    }
+
+    fun setModernLyricIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.2f, 1.5f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricIntensity = clamped) }
+        }
+    }
+
+    fun setModernLyricSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 1.8f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricSpeed = clamped) }
+        }
+    }
+
+    fun setModernLyricAnimationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricAnimationsEnabled = enabled) }
         }
     }
 }

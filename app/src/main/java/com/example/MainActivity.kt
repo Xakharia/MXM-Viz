@@ -336,7 +336,8 @@ fun AAVisualizerRoot(
                             onCycleLyricTransitionEffect = { viewModel.cycleLyricTransitionEffect() },
                             onSetBigVisualizerLyrics = viewModel::setBigVisualizerLyrics,
                             onCycleBigLyricAnimation = viewModel::cycleBigLyricAnimation,
-                            onSetBigLyricPosition = viewModel::setBigLyricPosition
+                            onSetBigLyricPosition = viewModel::setBigLyricPosition,
+                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle
                         )
                     }
                     composable(ROUTE_VISUALIZER) {
@@ -363,7 +364,8 @@ fun AAVisualizerRoot(
                             onCycleLyricTransitionEffect = viewModel::cycleLyricTransitionEffect,
                             onSetBigVisualizerLyrics = viewModel::setBigVisualizerLyrics,
                             onCycleBigLyricAnimation = viewModel::cycleBigLyricAnimation,
-                            onSetBigLyricPosition = viewModel::setBigLyricPosition
+                            onSetBigLyricPosition = viewModel::setBigLyricPosition,
+                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle
                         )
                     }
                     composable(ROUTE_LYRICS) {
@@ -399,7 +401,23 @@ fun AAVisualizerRoot(
                             onSetBigLyricTransparencyPercent = viewModel::setBigLyricTransparencyPercent,
                             onSelectVisualEffect = viewModel::setLyricVisualEffect,
                             onCycleVisualEffect = { viewModel.cycleLyricVisualEffect() },
-                            onResetBigLyricPosition = viewModel::resetBigLyricPosition
+                            onResetBigLyricPosition = viewModel::resetBigLyricPosition,
+                            lyricEngineStyle = config.lyricEngineStyle,
+                            modernAnimationStyle = config.modernLyricAnimationStyle,
+                            modernWordMode = config.modernLyricWordMode,
+                            modernIntensity = config.modernLyricIntensity,
+                            modernSpeed = config.modernLyricSpeed,
+                            modernAnimationsEnabled = config.modernLyricAnimationsEnabled,
+                            frame = frame,
+                            albumColors = albumColors,
+                            onSelectEngineStyle = viewModel::setLyricEngineStyle,
+                            onSelectModernAnimationStyle = viewModel::setModernLyricAnimationStyle,
+                            onCycleModernAnimationStyle = { viewModel.cycleModernLyricAnimationStyle() },
+                            onSelectModernWordMode = viewModel::setModernLyricWordMode,
+                            onSetModernIntensity = viewModel::setModernLyricIntensity,
+                            onSetModernSpeed = viewModel::setModernLyricSpeed,
+                            onSetModernAnimationsEnabled = viewModel::setModernLyricAnimationsEnabled,
+                            onSeekTo = viewModel::seekTo
                         )
                     }
                     composable(ROUTE_SETTINGS) {

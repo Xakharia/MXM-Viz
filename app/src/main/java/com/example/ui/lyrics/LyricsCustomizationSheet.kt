@@ -37,11 +37,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
+import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricWordMode
 import com.example.ui.theme.toComposeFontFamily
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -64,7 +68,19 @@ fun LyricsCustomizationSheet(
     lyricVisualEffect: LyricVisualEffect = LyricVisualEffect.NONE,
     onSelectVisualEffect: (LyricVisualEffect) -> Unit = {},
     hasCustomBigLyricPosition: Boolean = false,
-    onResetBigLyricPosition: () -> Unit = {}
+    onResetBigLyricPosition: () -> Unit = {},
+    lyricEngineStyle: LyricEngineStyle = LyricEngineStyle.MODERN,
+    modernAnimationStyle: ModernLyricAnimationStyle = ModernLyricAnimationStyle.CINEMATIC,
+    modernWordMode: ModernLyricWordMode = ModernLyricWordMode.WORD_BY_WORD,
+    modernIntensity: Float = 1.0f,
+    modernSpeed: Float = 1.0f,
+    modernAnimationsEnabled: Boolean = true,
+    onSelectEngineStyle: (LyricEngineStyle) -> Unit = {},
+    onSelectModernAnimationStyle: (ModernLyricAnimationStyle) -> Unit = {},
+    onSelectModernWordMode: (ModernLyricWordMode) -> Unit = {},
+    onSetModernIntensity: (Float) -> Unit = {},
+    onSetModernSpeed: (Float) -> Unit = {},
+    onSetModernAnimationsEnabled: (Boolean) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -75,10 +91,175 @@ fun LyricsCustomizationSheet(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "Lyrics & Visualizer Overlay Settings",
+            text = "Lyrics Engine & Visuals",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Lyric Engine Style",
+                style = MaterialTheme.typography.labelLarge
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LyricEngineStyle.entries.forEach { engine ->
+                    FilterChip(
+                        selected = lyricEngineStyle == engine,
+                        onClick = { onSelectEngineStyle(engine) },
+                        label = {
+                            Text(
+                                if (engine == LyricEngineStyle.MODERN) "Modern Kinetic" else "Classic"
+                            )
+                        },
+                        modifier = Modifier.testTag("engine_style_chip_${engine.name}")
+                    )
+                }
+            }
+            Text(
+                text = if (lyricEngineStyle == LyricEngineStyle.MODERN) {
+                    "Cinematic 3D depth, word-by-word neon focus, and audio-reactive typography."
+                } else {
+                    "Legacy scrolling & big overlay lyric presets."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (lyricEngineStyle == LyricEngineStyle.MODERN) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Kinetic Animation Style",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ModernLyricAnimationStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = modernAnimationStyle == style,
+                            onClick = { onSelectModernAnimationStyle(style) },
+                            label = { Text(style.label) },
+                            modifier = Modifier.testTag("modern_style_chip_${style.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = modernAnimationStyle.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Synchronization Reveal",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ModernLyricWordMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = modernWordMode == mode,
+                            onClick = { onSelectModernWordMode(mode) },
+                            label = { Text(mode.label) },
+                            modifier = Modifier.testTag("modern_word_mode_chip_${mode.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = "Synced timestamps drive progressive highlight; plain lyrics use line-level transitions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Kinetic Animations",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "Disable for crisp static high-contrast lyrics",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = modernAnimationsEnabled,
+                    onCheckedChange = onSetModernAnimationsEnabled,
+                    modifier = Modifier.testTag("modern_anim_enabled_switch")
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clampedIntensity = modernIntensity.coerceIn(0.2f, 1.5f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Motion & Glow Intensity",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${(clampedIntensity * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("modern_intensity_value")
+                    )
+                }
+                Slider(
+                    value = clampedIntensity,
+                    onValueChange = { onSetModernIntensity(it.coerceIn(0.2f, 1.5f)) },
+                    valueRange = 0.2f..1.5f,
+                    enabled = modernAnimationsEnabled,
+                    modifier = Modifier.testTag("modern_intensity_slider")
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clampedSpeed = modernSpeed.coerceIn(0.5f, 1.8f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Transition Speed",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${"%.1f".format(Locale.US, clampedSpeed)}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("modern_speed_value")
+                    )
+                }
+                Slider(
+                    value = clampedSpeed,
+                    onValueChange = { onSetModernSpeed(it.coerceIn(0.5f, 1.8f)) },
+                    valueRange = 0.5f..1.8f,
+                    enabled = modernAnimationsEnabled,
+                    modifier = Modifier.testTag("modern_speed_slider")
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            return@Column
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

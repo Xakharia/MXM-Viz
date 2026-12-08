@@ -8,15 +8,20 @@ import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
+import com.example.model.LyricLine
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
+import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackStatus
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.service.MediaSessionBridge
+import com.example.ui.lyrics.buildTimedWordsForLine
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.resolveBigLyricColors
 import com.example.ui.theme.toComposeFontFamily
@@ -347,5 +352,68 @@ class ExampleUnitTest {
         assertEquals(0f, smoothed.leftLevel, 0.0001f)
         assertEquals(0f, smoothed.rightLevel, 0.0001f)
         assertEquals(-60f, smoothed.leftDb, 0.0001f)
+    }
+
+    @Test
+    fun modernKineticEngineIsDefaultAndCyclesStylesAndModesCleanly() {
+        val cfg = VisualizerConfig()
+        assertEquals(LyricEngineStyle.MODERN, cfg.lyricEngineStyle)
+        assertEquals(ModernLyricAnimationStyle.CINEMATIC, cfg.modernLyricAnimationStyle)
+        assertEquals(ModernLyricWordMode.WORD_BY_WORD, cfg.modernLyricWordMode)
+        assertEquals(1.0f, cfg.modernLyricIntensity, 0.001f)
+        assertEquals(1.0f, cfg.modernLyricSpeed, 0.001f)
+        assertTrue(cfg.modernLyricAnimationsEnabled)
+
+        assertEquals(
+            listOf(
+                ModernLyricAnimationStyle.CINEMATIC,
+                ModernLyricAnimationStyle.FLOW,
+                ModernLyricAnimationStyle.PULSE,
+                ModernLyricAnimationStyle.MINIMAL
+            ),
+            ModernLyricAnimationStyle.entries
+        )
+        assertEquals(ModernLyricAnimationStyle.FLOW, ModernLyricAnimationStyle.CINEMATIC.next())
+        assertEquals(ModernLyricAnimationStyle.PULSE, ModernLyricAnimationStyle.FLOW.next())
+        assertEquals(ModernLyricAnimationStyle.MINIMAL, ModernLyricAnimationStyle.PULSE.next())
+        assertEquals(ModernLyricAnimationStyle.CINEMATIC, ModernLyricAnimationStyle.MINIMAL.next())
+
+        assertEquals(ModernLyricWordMode.LINE_BY_LINE, ModernLyricWordMode.WORD_BY_WORD.next())
+        assertEquals(ModernLyricWordMode.WORD_BY_WORD, ModernLyricWordMode.LINE_BY_LINE.next())
+    }
+
+    @Test
+    fun enhancedLrcWordTimestampsAndBuildTimedWordsWorkWithoutFakeTimingForPlainLyrics() {
+        val elrc = """
+            [00:10.00]<00:10.00>Feel <00:10.45>the <00:10.90>THUNDER! <00:11.60>inside
+            [00:14.00]Standard line without inline tags
+        """.trimIndent()
+        val parsed = LrcParser.parse(elrc, null, 180)
+        assertEquals(2, parsed.size)
+
+        val elrcLine = parsed[0]
+        assertEquals("Feel the THUNDER! inside", elrcLine.text)
+        assertEquals(4, elrcLine.words.size)
+        assertEquals(10_000L, elrcLine.words[0].timeMs)
+        assertEquals(10_450L, elrcLine.words[1].timeMs)
+        assertFalse(elrcLine.words[1].isEmphasized)
+        assertEquals(10_900L, elrcLine.words[2].timeMs)
+        assertEquals("THUNDER!", elrcLine.words[2].text)
+        assertTrue(elrcLine.words[2].isEmphasized)
+
+        // Exact ELRC words returned directly
+        assertEquals(elrcLine.words, buildTimedWordsForLine(elrcLine, isSynced = true))
+
+        // Synced line without ELRC tags derives ordered slots inside [timeMs, endTimeMs]
+        val derived = buildTimedWordsForLine(parsed[1], isSynced = true)
+        assertEquals(5, derived.size)
+        assertTrue(derived.first().timeMs >= parsed[1].timeMs)
+        for (i in 1 until derived.size) {
+            assertTrue(derived[i].timeMs >= derived[i - 1].timeMs)
+        }
+
+        // Plain unsynced lyrics must never fabricate word-by-word timing
+        val plainLine = LyricLine(timeMs = 0L, text = "Plain unsynced line", endTimeMs = null)
+        assertTrue(buildTimedWordsForLine(plainLine, isSynced = false).isEmpty())
     }
 }
