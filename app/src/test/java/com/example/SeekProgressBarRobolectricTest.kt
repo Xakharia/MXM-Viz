@@ -44,6 +44,7 @@ import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.LyricsUiState
 import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
@@ -984,5 +985,112 @@ class SeekProgressBarRobolectricTest {
         lyricsState = lyricsState.copy(activeLineIndex = 1)
         settle(250)
         composeRule.onNodeWithTag("modern_kinetic_overlay_active_line").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `modern word zoom and smooth vs flicker neon controls toggle cleanly and lightning smoke visualizers render`() {
+        composeRule.mainClock.autoAdvance = false
+        var wordZoom by mutableStateOf(true)
+        var neonStyle by mutableStateOf(ModernLyricNeonStyle.SMOOTH)
+
+        fun settle(ms: Long = 140L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        val lyrics = LyricsUiState(
+            lyrics = SyncedLyrics(
+                trackTitle = "Thunder",
+                artistName = "Artist",
+                durationSec = 180,
+                lines = listOf(
+                    LyricLine(0L, "Electric thunder lights the dark", endTimeMs = 4000L)
+                ),
+                isSynced = true
+            ),
+            activeLineIndex = 0
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(title = "Thunder", artist = "Artist", isPlaying = true, positionMs = 1100L),
+                    lyricsState = lyrics,
+                    autoLyricsEnabled = true,
+                    lyricEngineStyle = LyricEngineStyle.MODERN,
+                    modernWordMode = ModernLyricWordMode.WORD_BY_WORD,
+                    modernWordZoomEnabled = wordZoom,
+                    modernNeonStyle = neonStyle,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onSetModernWordZoomEnabled = { wordZoom = it },
+                    onSelectModernNeonStyle = { neonStyle = it }
+                )
+            }
+        }
+        settle(160)
+
+        composeRule.onNodeWithTag("modern_word_zoom_quick").assertIsDisplayed().performClick()
+        settle(100)
+        assertTrue(!wordZoom)
+
+        composeRule.onNodeWithTag("modern_neon_style_quick").assertIsDisplayed().performClick()
+        settle(100)
+        assertEquals(ModernLyricNeonStyle.FLICKER, neonStyle)
+
+        composeRule.onNodeWithTag("lyrics_customize_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("modern_word_zoom_switch").fetchSemanticsNodes().isNotEmpty()
+        }
+        settle(200)
+        composeRule.onNodeWithTag("modern_word_zoom_switch").performClick()
+        settle(100)
+        assertTrue(wordZoom)
+
+        composeRule.onNodeWithTag("modern_neon_style_chip_SMOOTH").performClick()
+        settle(100)
+        assertEquals(ModernLyricNeonStyle.SMOOTH, neonStyle)
+    }
+
+    @Test
+    fun `storm lightning visualizers on bass max and nebula smoke render cleanly`() {
+        composeRule.mainClock.autoAdvance = false
+        val peaks = FloatArray(68)
+        val maxBassFrame = AudioAnalysisFrame(
+            bass = 0.94f,
+            mid = 0.65f,
+            treble = 0.55f,
+            rms = 0.78f,
+            beatIntensity = 0.92f
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 360.dp, height = 360.dp)) {
+                    listOf(
+                        VisualizerStyle.STORM_VIOLET_ROSE,
+                        VisualizerStyle.STORM_CYBER_BLUE,
+                        VisualizerStyle.STORM_EMERALD_VOLT,
+                        VisualizerStyle.STORM_MAGMA_PLASMA,
+                        VisualizerStyle.NEBULA_SMOKE
+                    ).forEach { style ->
+                        VisualizerCanvas(
+                            frame = maxBassFrame,
+                            config = VisualizerConfig(styleIndex = style.index),
+                            phase = 1.2f,
+                            peaks = peaks,
+                            modifier = Modifier.size(300.dp)
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
     }
 }

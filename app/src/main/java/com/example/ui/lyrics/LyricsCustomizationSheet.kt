@@ -43,6 +43,7 @@ import com.example.model.LyricFontSize
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.ui.theme.toComposeFontFamily
 import java.util.Locale
@@ -72,12 +73,16 @@ fun LyricsCustomizationSheet(
     lyricEngineStyle: LyricEngineStyle = LyricEngineStyle.MODERN,
     modernAnimationStyle: ModernLyricAnimationStyle = ModernLyricAnimationStyle.CINEMATIC,
     modernWordMode: ModernLyricWordMode = ModernLyricWordMode.WORD_BY_WORD,
+    modernWordZoomEnabled: Boolean = true,
+    modernNeonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
     modernIntensity: Float = 1.0f,
     modernSpeed: Float = 1.0f,
     modernAnimationsEnabled: Boolean = true,
     onSelectEngineStyle: (LyricEngineStyle) -> Unit = {},
     onSelectModernAnimationStyle: (ModernLyricAnimationStyle) -> Unit = {},
     onSelectModernWordMode: (ModernLyricWordMode) -> Unit = {},
+    onSetModernWordZoomEnabled: (Boolean) -> Unit = {},
+    onSelectModernNeonStyle: (ModernLyricNeonStyle) -> Unit = {},
     onSetModernIntensity: (Float) -> Unit = {},
     onSetModernSpeed: (Float) -> Unit = {},
     onSetModernAnimationsEnabled: (Boolean) -> Unit = {}
@@ -178,6 +183,62 @@ fun LyricsCustomizationSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (modernWordMode == ModernLyricWordMode.WORD_BY_WORD) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Word Zoom In / Out",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Zoom in active sung word bolder & clear; zoom out inactive words to 60% transparent unlit neon",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = modernWordZoomEnabled,
+                        onCheckedChange = onSetModernWordZoomEnabled,
+                        enabled = modernAnimationsEnabled,
+                        modifier = Modifier.testTag("modern_word_zoom_switch")
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Active Word Neon Light Effect",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ModernLyricNeonStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = modernNeonStyle == style,
+                                onClick = { onSelectModernNeonStyle(style) },
+                                enabled = modernAnimationsEnabled,
+                                label = { Text(style.label) },
+                                modifier = Modifier.testTag("modern_neon_style_chip_${style.name}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (modernNeonStyle == ModernLyricNeonStyle.FLICKER) {
+                            "Flickering electric neon tube glow on active word while inactive words stay unlit."
+                        } else {
+                            "Smooth continuous neon illumination on active word while inactive words stay unlit."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Row(

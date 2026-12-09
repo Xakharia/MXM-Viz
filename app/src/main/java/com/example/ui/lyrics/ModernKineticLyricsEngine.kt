@@ -69,12 +69,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.zIndex
 import com.example.data.remote.LrcParser
 import com.example.model.AudioAnalysisFrame
 import com.example.model.LyricLine
 import com.example.model.LyricWord
 import com.example.model.LyricsUiState
 import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackMetadata
 import com.example.ui.theme.OutfitFontFamily
@@ -108,6 +112,7 @@ class KineticAudioEnvelope {
     var energySmooth by mutableFloatStateOf(0f)
     var beatPulse by mutableFloatStateOf(0f)
     var ambientPhase by mutableFloatStateOf(0f)
+    var neonFlickerGain by mutableFloatStateOf(1f)
 }
 
 @Composable
@@ -153,6 +158,14 @@ fun rememberKineticAudioEnvelope(
                 lastBeatTrigger = rawBeat
                 envelope.beatPulse = (envelope.beatPulse - dt * 3.8f).coerceAtLeast(0f)
                 envelope.ambientPhase = (envelope.ambientPhase + dt * (0.22f + envelope.energySmooth * 0.28f)) % 1000f
+
+                val sec = nanos / 1_000_000_000.0
+                val hum = 0.90f + 0.10f * sin(sec * 29.0).toFloat()
+                val ripple = sin(sec * 67.0).toFloat() * sin(sec * 19.3).toFloat()
+                val burstGate = sin(sec * 5.8).toFloat()
+                val dip = if (burstGate > 0.68f && ripple > 0.18f) 0.42f else 1.0f
+                val surge = if (burstGate < -0.74f && ripple < -0.15f) 1.22f else 1.0f
+                envelope.neonFlickerGain = (hum * dip * surge).coerceIn(0.38f, 1.24f)
             }
         }
     }
@@ -248,6 +261,8 @@ fun ModernKineticLyricsStage(
     albumSecondary: Color?,
     isFullscreen: Boolean,
     modifier: Modifier = Modifier,
+    wordZoomEnabled: Boolean = true,
+    neonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
     onSeekToLine: ((Long) -> Unit)? = null
 ) {
     val envelope = rememberKineticAudioEnvelope(frame, playback.isPlaying, animationsEnabled)
@@ -370,6 +385,8 @@ fun ModernKineticLyricsStage(
                             envelope = envelope,
                             animationStyle = animationStyle,
                             wordMode = wordMode,
+                            wordZoomEnabled = wordZoomEnabled,
+                            neonStyle = neonStyle,
                             intensity = intensity,
                             speed = speed,
                             animationsEnabled = animationsEnabled,
@@ -446,7 +463,9 @@ fun ModernKineticLyricsOverlay(
     albumPrimary: Color?,
     albumSecondary: Color?,
     compact: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    wordZoomEnabled: Boolean = true,
+    neonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH
 ) {
     val envelope = rememberKineticAudioEnvelope(frame, playback.isPlaying, animationsEnabled)
     val clockProvider = rememberSyncedLyricClockMs(playback, lyricsState.syncOffsetMs)
@@ -543,6 +562,8 @@ fun ModernKineticLyricsOverlay(
                         envelope = envelope,
                         animationStyle = animationStyle,
                         wordMode = wordMode,
+                        wordZoomEnabled = wordZoomEnabled,
+                        neonStyle = neonStyle,
                         intensity = intensity,
                         speed = speed,
                         animationsEnabled = animationsEnabled,
@@ -640,6 +661,8 @@ private fun KineticAnimatedLineHost(
     envelope: KineticAudioEnvelope,
     animationStyle: ModernLyricAnimationStyle,
     wordMode: ModernLyricWordMode,
+    wordZoomEnabled: Boolean,
+    neonStyle: ModernLyricNeonStyle,
     intensity: Float,
     speed: Float,
     animationsEnabled: Boolean,
@@ -815,7 +838,10 @@ private fun KineticAnimatedLineHost(
                     clockProvider = clockProvider,
                     envelope = envelope,
                     animationStyle = animationStyle,
+                    wordZoomEnabled = wordZoomEnabled,
+                    neonStyle = neonStyle,
                     intensity = effectiveIntensity,
+                    speed = effectiveSpeed,
                     animationsEnabled = animationsEnabled,
                     fontSp = fontSp
                 )
@@ -834,6 +860,8 @@ private fun KineticAnimatedLineHost(
     }
 }
 
+private val TurnedOffNeonTubeColor = Color(0xFF838CA4)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KineticWordFlow(
@@ -842,7 +870,10 @@ private fun KineticWordFlow(
     clockProvider: () -> Long,
     envelope: KineticAudioEnvelope,
     animationStyle: ModernLyricAnimationStyle,
+    wordZoomEnabled: Boolean,
+    neonStyle: ModernLyricNeonStyle,
     intensity: Float,
+    speed: Float,
     animationsEnabled: Boolean,
     fontSp: Float
 ) {
@@ -871,47 +902,82 @@ private fun KineticWordFlow(
 
     val neonGradientBrush = remember {
         Brush.linearGradient(
-            colors = listOf(NeonWhite, NeonCyan, NeonViolet, NeonMagenta)
+            colors = listOf(Color.White, NeonCyan, Color(0xFFD0A8FF), NeonWhite)
         )
     }
+
+    val zoomOutScale = if (wordZoomEnabled && animationsEnabled) 0.92f else 1.0f
+    val zoomSpringStiffness = (240f * speed).coerceIn(110f, 520f)
+    val wordGapH = if (wordZoomEnabled) (fontSp * 0.36f).dp else (fontSp * 0.28f).dp
+    val wordGapV = if (wordZoomEnabled) 8.dp else 4.dp
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy((fontSp * 0.28f).dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+            horizontalArrangement = Arrangement.spacedBy(wordGapH, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(wordGapV, Alignment.CenterVertically)
         ) {
             words.forEachIndexed { idx, word ->
                 val isCurrentWord = idx == activeWordIndex
-                val isPastWord = activeWordIndex > idx
+
+                val targetZoom = when {
+                    !animationsEnabled -> 1.0f
+                    isCurrentWord && wordZoomEnabled -> {
+                        val emphasisZoom = if (word.isEmphasized) 0.06f else 0f
+                        val intensityZoom = (intensity - 0.5f).coerceIn(0f, 1f) * 0.08f
+                        (1.26f + intensityZoom + emphasisZoom).coerceIn(1.18f, 1.40f)
+                    }
+                    isCurrentWord -> 1.05f
+                    else -> zoomOutScale
+                }
+
+                val wordZoomScale by animateFloatAsState(
+                    targetValue = targetZoom,
+                    animationSpec = spring(
+                        dampingRatio = 0.72f,
+                        stiffness = zoomSpringStiffness
+                    ),
+                    label = "kineticWordZoom"
+                )
+
+                // All zoomed-out words have 60% transparency (alpha = 0.40f); zoomed-in word is crystal clear (alpha = 1f)
+                val targetAlpha = when {
+                    !animationsEnabled -> 1f
+                    isCurrentWord -> 1f
+                    else -> 0.40f
+                }
+                val wordAlpha by animateFloatAsState(
+                    targetValue = targetAlpha,
+                    animationSpec = tween(durationMillis = (200f / speed).toInt().coerceIn(90, 320), easing = FastOutSlowInEasing),
+                    label = "kineticWordAlpha"
+                )
+
                 val wordColor by animateColorAsState(
                     targetValue = when {
                         !animationsEnabled -> NeonWhite
                         isCurrentWord -> NeonWhite
-                        isPastWord -> NeonWhite.copy(alpha = 0.94f)
-                        else -> NeonWhite.copy(alpha = 0.36f)
+                        else -> TurnedOffNeonTubeColor
                     },
-                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     label = "kineticWordColor"
                 )
 
                 val wordShadow = when {
                     isCurrentWord && animationsEnabled -> Shadow(
-                        color = NeonCyan.copy(alpha = (0.48f * intensity).coerceIn(0.15f, 0.85f)),
+                        color = if (neonStyle == ModernLyricNeonStyle.FLICKER) {
+                            NeonMagenta.copy(alpha = (0.72f * intensity).coerceIn(0.28f, 0.95f))
+                        } else {
+                            NeonCyan.copy(alpha = (0.76f * intensity).coerceIn(0.30f, 0.96f))
+                        },
                         offset = Offset.Zero,
-                        blurRadius = 22f * intensity
-                    )
-                    word.isEmphasized && isPastWord && animationsEnabled -> Shadow(
-                        color = NeonMagenta.copy(alpha = 0.35f),
-                        offset = Offset.Zero,
-                        blurRadius = 14f
+                        blurRadius = (if (neonStyle == ModernLyricNeonStyle.FLICKER) 28f else 24f) * intensity
                     )
                     else -> Shadow(
-                        color = Color.Black.copy(alpha = 0.72f),
-                        offset = Offset(0f, 2f),
-                        blurRadius = 10f
+                        color = Color(0xFF05070E).copy(alpha = 0.55f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 3f
                     )
                 }
 
@@ -921,7 +987,7 @@ private fun KineticWordFlow(
                         fontFamily = SpaceGroteskFontFamily,
                         fontSize = fontSp.sp,
                         lineHeight = (fontSp * 1.24f).sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Black,
                         textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
                         shadow = wordShadow
                     )
@@ -931,7 +997,7 @@ private fun KineticWordFlow(
                         fontFamily = SpaceGroteskFontFamily,
                         fontSize = fontSp.sp,
                         lineHeight = (fontSp * 1.24f).sp,
-                        fontWeight = if (word.isEmphasized) FontWeight.ExtraBold else FontWeight.Bold,
+                        fontWeight = if (isCurrentWord) FontWeight.Black else FontWeight.SemiBold,
                         textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
                         shadow = wordShadow
                     )
@@ -940,41 +1006,60 @@ private fun KineticWordFlow(
                 Text(
                     text = word.text,
                     style = wordStyle,
-                    modifier = Modifier.graphicsLayer {
-                        if (!animationsEnabled) {
-                            alpha = 1f
-                            scaleX = 1f
-                            scaleY = 1f
-                            translationY = 0f
-                            return@graphicsLayer
-                        }
-                        val now = clockProvider()
-                        val span = (word.endTimeMs - word.timeMs).coerceAtLeast(140L).toFloat()
-                        val t = ((now - word.timeMs).toFloat() / span).coerceIn(0f, 1f)
-                        val isUpcoming = now < word.timeMs
-
-                        val emphasisBoost = if (word.isEmphasized && now >= word.timeMs) {
-                            when (animationStyle) {
-                                ModernLyricAnimationStyle.MINIMAL -> 0.02f
-                                else -> 0.065f * intensity
+                    modifier = Modifier
+                        .zIndex(if (isCurrentWord) 2f else 0f)
+                        .testTag("kinetic_word_$idx")
+                        .drawBehind {
+                            if (!isCurrentWord || !animationsEnabled) return@drawBehind
+                            val neonGain = if (neonStyle == ModernLyricNeonStyle.FLICKER) {
+                                envelope.neonFlickerGain
+                            } else {
+                                1.0f + envelope.beatPulse * 0.16f
                             }
-                        } else 0f
-
-                        val activeScale = when {
-                            isUpcoming -> 0.96f
-                            now in word.timeMs..word.endTimeMs -> {
-                                val settle = sin(t * PI).toFloat()
-                                val micro = if (animationStyle == ModernLyricAnimationStyle.MINIMAL) 0.01f else 0.042f * intensity
-                                1f + micro * settle + emphasisBoost + envelope.beatPulse * 0.025f * intensity
-                            }
-                            else -> 1f + emphasisBoost * 0.45f
+                            val radius = max(size.width * 0.72f, size.height * 0.95f) *
+                                (1.0f + (neonGain - 1f) * 0.18f)
+                            val primaryHalo = (0.34f * intensity * neonGain).coerceIn(0.10f, 0.72f)
+                            val secondaryHalo = (0.20f * intensity * neonGain).coerceIn(0.05f, 0.45f)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        NeonCyan.copy(alpha = primaryHalo),
+                                        NeonViolet.copy(alpha = secondaryHalo),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.5f, size.height * 0.52f),
+                                    radius = radius.coerceAtLeast(16f)
+                                ),
+                                radius = radius.coerceAtLeast(16f),
+                                center = Offset(size.width * 0.5f, size.height * 0.52f)
+                            )
                         }
+                        .graphicsLayer {
+                            if (!animationsEnabled) {
+                                alpha = 1f
+                                scaleX = 1f
+                                scaleY = 1f
+                                translationY = 0f
+                                return@graphicsLayer
+                            }
+                            val beatMicro = if (isCurrentWord) {
+                                val stylePulse = if (animationStyle == ModernLyricAnimationStyle.MINIMAL) 0.01f else 0.028f * intensity
+                                envelope.beatPulse * stylePulse
+                            } else 0f
 
-                        scaleX = activeScale
-                        scaleY = activeScale
-                        translationY = if (isUpcoming) 3.5f * density * intensity else 0f
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    }
+                            val finalWordScale = (wordZoomScale + beatMicro).coerceIn(0.85f, 1.48f)
+                            scaleX = finalWordScale
+                            scaleY = finalWordScale
+
+                            val flickerAlphaMod = if (isCurrentWord && neonStyle == ModernLyricNeonStyle.FLICKER) {
+                                (0.76f + 0.24f * (envelope.neonFlickerGain / 1.22f)).coerceIn(0.74f, 1.0f)
+                            } else {
+                                1.0f
+                            }
+                            alpha = (wordAlpha * flickerAlphaMod).coerceIn(0.35f, 1.0f)
+                            translationY = if (isCurrentWord) -1.5f * density else 0f
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        }
                 )
             }
         }

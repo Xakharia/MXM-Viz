@@ -201,6 +201,8 @@ internal fun CarAutoBottomDeck(
                         frame = frame,
                         animationStyle = config.modernLyricAnimationStyle,
                         wordMode = config.modernLyricWordMode,
+                        wordZoomEnabled = config.modernLyricWordZoomEnabled,
+                        neonStyle = config.modernLyricNeonStyle,
                         intensity = config.modernLyricIntensity,
                         speed = config.modernLyricSpeed,
                         animationsEnabled = config.modernLyricAnimationsEnabled,

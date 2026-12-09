@@ -15,6 +15,7 @@ import com.example.model.LyricLine
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackStatus
 import com.example.model.VisualizerColorScheme
@@ -39,24 +40,31 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas26UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas31UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(26, styles.size)
-        assertEquals(26, styles.map { it.index }.distinct().size)
+        assertEquals(31, styles.size)
+        assertEquals(31, styles.map { it.index }.distinct().size)
         assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[21])
         assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[22])
         assertEquals(VisualizerStyle.ANALOG_STEREO_VU, styles[23])
         assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[24])
         assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[25])
+        assertEquals(VisualizerStyle.STORM_VIOLET_ROSE, styles[26])
+        assertEquals(VisualizerStyle.STORM_CYBER_BLUE, styles[27])
+        assertEquals(VisualizerStyle.STORM_EMERALD_VOLT, styles[28])
+        assertEquals(VisualizerStyle.STORM_MAGMA_PLASMA, styles[29])
+        assertEquals(VisualizerStyle.NEBULA_SMOKE, styles[30])
+        assertTrue(VisualizerStyle.STORM_VIOLET_ROSE.isAtmosphericShaderStyle)
+        assertTrue(VisualizerStyle.NEBULA_SMOKE.isAtmosphericShaderStyle)
 
-        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 25), favoritesOnlyMode = false)
-        assertEquals(26, cfgAll.displayableStyles().size)
+        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 25, 30), favoritesOnlyMode = false)
+        assertEquals(31, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
-        assertEquals(listOf(2, 5, 25), cfgFavOnly.displayableStyles().map { it.index })
+        assertEquals(listOf(2, 5, 25, 30), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(26, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(31, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test
@@ -360,9 +368,14 @@ class ExampleUnitTest {
         assertEquals(LyricEngineStyle.MODERN, cfg.lyricEngineStyle)
         assertEquals(ModernLyricAnimationStyle.CINEMATIC, cfg.modernLyricAnimationStyle)
         assertEquals(ModernLyricWordMode.WORD_BY_WORD, cfg.modernLyricWordMode)
+        assertTrue(cfg.modernLyricWordZoomEnabled)
+        assertEquals(ModernLyricNeonStyle.SMOOTH, cfg.modernLyricNeonStyle)
         assertEquals(1.0f, cfg.modernLyricIntensity, 0.001f)
         assertEquals(1.0f, cfg.modernLyricSpeed, 0.001f)
         assertTrue(cfg.modernLyricAnimationsEnabled)
+
+        assertEquals(ModernLyricNeonStyle.FLICKER, ModernLyricNeonStyle.SMOOTH.next())
+        assertEquals(ModernLyricNeonStyle.SMOOTH, ModernLyricNeonStyle.FLICKER.next())
 
         assertEquals(
             listOf(

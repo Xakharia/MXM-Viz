@@ -110,6 +110,7 @@ import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.LyricsUiState
 import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackMetadata
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -151,6 +152,8 @@ fun LyricsScreen(
     lyricEngineStyle: LyricEngineStyle = LyricEngineStyle.MODERN,
     modernAnimationStyle: ModernLyricAnimationStyle = ModernLyricAnimationStyle.CINEMATIC,
     modernWordMode: ModernLyricWordMode = ModernLyricWordMode.WORD_BY_WORD,
+    modernWordZoomEnabled: Boolean = true,
+    modernNeonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
     modernIntensity: Float = 1.0f,
     modernSpeed: Float = 1.0f,
     modernAnimationsEnabled: Boolean = true,
@@ -160,6 +163,8 @@ fun LyricsScreen(
     onSelectModernAnimationStyle: (ModernLyricAnimationStyle) -> Unit = {},
     onCycleModernAnimationStyle: () -> Unit = {},
     onSelectModernWordMode: (ModernLyricWordMode) -> Unit = {},
+    onSetModernWordZoomEnabled: (Boolean) -> Unit = {},
+    onSelectModernNeonStyle: (ModernLyricNeonStyle) -> Unit = {},
     onSetModernIntensity: (Float) -> Unit = {},
     onSetModernSpeed: (Float) -> Unit = {},
     onSetModernAnimationsEnabled: (Boolean) -> Unit = {},
@@ -240,6 +245,8 @@ fun LyricsScreen(
                     frame = frame,
                     animationStyle = modernAnimationStyle,
                     wordMode = modernWordMode,
+                    wordZoomEnabled = modernWordZoomEnabled,
+                    neonStyle = modernNeonStyle,
                     intensity = modernIntensity,
                     speed = modernSpeed,
                     animationsEnabled = modernAnimationsEnabled,
@@ -481,6 +488,35 @@ fun LyricsScreen(
                                 modifier = Modifier.weight(1f).testTag("modern_tune_quick")
                             )
                         }
+                        if (modernWordMode == ModernLyricWordMode.WORD_BY_WORD) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CompactLyricControlTile(
+                                    icon = Icons.Default.CenterFocusStrong,
+                                    label = if (modernWordZoomEnabled) "Word Zoom: On" else "Word Zoom: Off",
+                                    selected = modernWordZoomEnabled,
+                                    onClick = {
+                                        val next = !modernWordZoomEnabled
+                                        onSetModernWordZoomEnabled(next)
+                                        feedbackBanner = if (next) "Word Zoom In/Out enabled" else "Word Zoom off"
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("modern_word_zoom_quick")
+                                )
+                                CompactLyricControlTile(
+                                    icon = Icons.Default.Bolt,
+                                    label = modernNeonStyle.label,
+                                    selected = modernNeonStyle == ModernLyricNeonStyle.FLICKER,
+                                    onClick = {
+                                        val next = modernNeonStyle.next()
+                                        onSelectModernNeonStyle(next)
+                                        feedbackBanner = "Active Word: ${next.label}"
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("modern_neon_style_quick")
+                                )
+                            }
+                        }
                     }
                 } else {
                     var showFxMenu by remember { mutableStateOf(false) }
@@ -607,6 +643,8 @@ fun LyricsScreen(
                         frame = frame,
                         animationStyle = modernAnimationStyle,
                         wordMode = modernWordMode,
+                        wordZoomEnabled = modernWordZoomEnabled,
+                        neonStyle = modernNeonStyle,
                         intensity = modernIntensity,
                         speed = modernSpeed,
                         animationsEnabled = modernAnimationsEnabled,
@@ -685,12 +723,16 @@ fun LyricsScreen(
                 lyricEngineStyle = lyricEngineStyle,
                 modernAnimationStyle = modernAnimationStyle,
                 modernWordMode = modernWordMode,
+                modernWordZoomEnabled = modernWordZoomEnabled,
+                modernNeonStyle = modernNeonStyle,
                 modernIntensity = modernIntensity,
                 modernSpeed = modernSpeed,
                 modernAnimationsEnabled = modernAnimationsEnabled,
                 onSelectEngineStyle = onSelectEngineStyle,
                 onSelectModernAnimationStyle = onSelectModernAnimationStyle,
                 onSelectModernWordMode = onSelectModernWordMode,
+                onSetModernWordZoomEnabled = onSetModernWordZoomEnabled,
+                onSelectModernNeonStyle = onSelectModernNeonStyle,
                 onSetModernIntensity = onSetModernIntensity,
                 onSetModernSpeed = onSetModernSpeed,
                 onSetModernAnimationsEnabled = onSetModernAnimationsEnabled

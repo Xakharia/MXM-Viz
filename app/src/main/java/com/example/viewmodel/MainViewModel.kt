@@ -25,6 +25,7 @@ import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.LyricsUiState
 import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
@@ -456,6 +457,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setModernLyricAnimationsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repo.updateVisualizerConfig { it.copy(modernLyricAnimationsEnabled = enabled) }
+        }
+    }
+
+    fun setModernLyricWordZoomEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricWordZoomEnabled = enabled) }
+        }
+    }
+
+    fun setModernLyricNeonStyle(style: ModernLyricNeonStyle) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricNeonStyle = style) }
         }
     }
 }

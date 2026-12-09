@@ -43,7 +43,12 @@ enum class VisualizerStyle(
     STEREO_LED_HORIZONTAL(22, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
     ANALOG_STEREO_VU(23, "Analog Stereo VU", VisualizerCategory.RETRO, "Warm backlit twin analog level meters with swinging needles"),
     VFD_STEREO_VU(24, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
-    GOLD_WATTS_VU(25, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)");
+    GOLD_WATTS_VU(25, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
+    STORM_VIOLET_ROSE(26, "Violet-Rose Lightning", VisualizerCategory.PSYCHEDELIC, "Deep indigo thunderclouds with crimson-rose lightning strikes on bass peaks"),
+    STORM_CYBER_BLUE(27, "Abyssal Cyan Storm", VisualizerCategory.PSYCHEDELIC, "Dark storm banks lit by electric cyan spider-web arcs on bass peaks"),
+    STORM_EMERALD_VOLT(28, "Emerald Volt Storm", VisualizerCategory.PSYCHEDELIC, "Jade thunderheads crackling with neon green lightning bolts on bass peaks"),
+    STORM_MAGMA_PLASMA(29, "Crimson Plasma Storm", VisualizerCategory.PSYCHEDELIC, "Turbulent violet-crimson nebula torn by blazing magma lightning on bass peaks"),
+    NEBULA_SMOKE(30, "Nebula Smoke", VisualizerCategory.PSYCHEDELIC, "Drifting volumetric purple and magenta smoke billowing out of darkness");
 
     val isStereoMeter: Boolean
         get() = this == STEREO_LED_VERTICAL ||
@@ -51,6 +56,13 @@ enum class VisualizerStyle(
             this == ANALOG_STEREO_VU ||
             this == VFD_STEREO_VU ||
             this == GOLD_WATTS_VU
+
+    val isAtmosphericShaderStyle: Boolean
+        get() = this == STORM_VIOLET_ROSE ||
+            this == STORM_CYBER_BLUE ||
+            this == STORM_EMERALD_VOLT ||
+            this == STORM_MAGMA_PLASMA ||
+            this == NEBULA_SMOKE
 }
 
 enum class VisualizerColorScheme(val label: String) {
@@ -161,6 +173,13 @@ enum class ModernLyricWordMode(val label: String) {
     fun next(): ModernLyricWordMode = entries[(ordinal + 1) % entries.size]
 }
 
+enum class ModernLyricNeonStyle(val label: String) {
+    SMOOTH("Smooth Neon"),
+    FLICKER("Flickering Neon");
+
+    fun next(): ModernLyricNeonStyle = entries[(ordinal + 1) % entries.size]
+}
+
 val ALLOWED_FPS_OPTIONS = listOf(30, 60, 90)
 
 @Immutable
@@ -184,6 +203,8 @@ data class VisualizerConfig(
     val lyricEngineStyle: LyricEngineStyle = LyricEngineStyle.MODERN,
     val modernLyricAnimationStyle: ModernLyricAnimationStyle = ModernLyricAnimationStyle.CINEMATIC,
     val modernLyricWordMode: ModernLyricWordMode = ModernLyricWordMode.WORD_BY_WORD,
+    val modernLyricWordZoomEnabled: Boolean = true,
+    val modernLyricNeonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
     val modernLyricIntensity: Float = 1.0f,
     val modernLyricSpeed: Float = 1.0f,
     val modernLyricAnimationsEnabled: Boolean = true,

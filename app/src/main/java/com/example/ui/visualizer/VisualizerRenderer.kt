@@ -98,8 +98,8 @@ fun VisualizerCanvas(
                 )
             }
         }
-        val isStereo = config.activeStyle.isStereoMeter
-        val mainCanvasModifier = if (isStereo) {
+        val useCrispForeground = config.activeStyle.isStereoMeter || config.activeStyle.isAtmosphericShaderStyle
+        val mainCanvasModifier = if (useCrispForeground) {
             Modifier.fillMaxSize()
         } else {
             val crispSoftBlur = (0.8f + glow * 1.1f).dp
@@ -409,7 +409,7 @@ fun DrawScope.renderVisualizerFrame(
         }
     }
 
-    if (glow > 0.05f && isGlowPass) {
+    if (glow > 0.05f && isGlowPass && !config.activeStyle.isAtmosphericShaderStyle) {
         // Soft ambient beat-reactive bloom halo behind the active visualizer
         val center = Offset(size.width * 0.5f, size.height * 0.52f)
         val bloomRadius = min(size.width, size.height) * (0.55f + frame.bass * 0.22f + frame.beatIntensity * 0.14f)
@@ -473,6 +473,27 @@ fun DrawScope.renderVisualizerFrame(
             intensity = intensity,
             isGlowPass = isGlowPass,
             glow = glow
+        )
+        VisualizerStyle.STORM_VIOLET_ROSE,
+        VisualizerStyle.STORM_CYBER_BLUE,
+        VisualizerStyle.STORM_EMERALD_VOLT,
+        VisualizerStyle.STORM_MAGMA_PLASMA -> drawLightningStormVisualizer(
+            style = config.activeStyle,
+            frame = frame,
+            config = config,
+            palette = palette,
+            phase = phase,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass
+        )
+        VisualizerStyle.NEBULA_SMOKE -> drawNebulaSmokeVisualizer(
+            frame = frame,
+            config = config,
+            palette = palette,
+            phase = phase,
+            intensity = intensity,
+            isGlowPass = isGlowPass
         )
     }
 }

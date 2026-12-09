@@ -22,6 +22,7 @@ import com.example.model.LyricFontSize
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.ModernLyricAnimationStyle
+import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
@@ -69,6 +70,8 @@ class UserPreferencesRepository(private val context: Context) {
         val LYRIC_ENGINE_STYLE = stringPreferencesKey("lyric_engine_style")
         val MODERN_LYRIC_ANIM_STYLE = stringPreferencesKey("modern_lyric_anim_style")
         val MODERN_LYRIC_WORD_MODE = stringPreferencesKey("modern_lyric_word_mode")
+        val MODERN_LYRIC_WORD_ZOOM_ENABLED = booleanPreferencesKey("modern_lyric_word_zoom_enabled")
+        val MODERN_LYRIC_NEON_STYLE = stringPreferencesKey("modern_lyric_neon_style")
         val MODERN_LYRIC_INTENSITY = floatPreferencesKey("modern_lyric_intensity")
         val MODERN_LYRIC_SPEED = floatPreferencesKey("modern_lyric_speed")
         val MODERN_LYRIC_ANIM_ENABLED = booleanPreferencesKey("modern_lyric_anim_enabled")
@@ -121,6 +124,10 @@ class UserPreferencesRepository(private val context: Context) {
             modernLyricWordMode = prefs[Keys.MODERN_LYRIC_WORD_MODE]?.let {
                 runCatching { ModernLyricWordMode.valueOf(it) }.getOrNull()
             } ?: ModernLyricWordMode.WORD_BY_WORD,
+            modernLyricWordZoomEnabled = prefs[Keys.MODERN_LYRIC_WORD_ZOOM_ENABLED] ?: true,
+            modernLyricNeonStyle = prefs[Keys.MODERN_LYRIC_NEON_STYLE]?.let {
+                runCatching { ModernLyricNeonStyle.valueOf(it) }.getOrNull()
+            } ?: ModernLyricNeonStyle.SMOOTH,
             modernLyricIntensity = (prefs[Keys.MODERN_LYRIC_INTENSITY] ?: 1.0f).coerceIn(0.2f, 1.5f),
             modernLyricSpeed = (prefs[Keys.MODERN_LYRIC_SPEED] ?: 1.0f).coerceIn(0.5f, 1.8f),
             modernLyricAnimationsEnabled = prefs[Keys.MODERN_LYRIC_ANIM_ENABLED] ?: true,
@@ -184,6 +191,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.LYRIC_ENGINE_STYLE] = updated.lyricEngineStyle.name
             prefs[Keys.MODERN_LYRIC_ANIM_STYLE] = updated.modernLyricAnimationStyle.name
             prefs[Keys.MODERN_LYRIC_WORD_MODE] = updated.modernLyricWordMode.name
+            prefs[Keys.MODERN_LYRIC_WORD_ZOOM_ENABLED] = updated.modernLyricWordZoomEnabled
+            prefs[Keys.MODERN_LYRIC_NEON_STYLE] = updated.modernLyricNeonStyle.name
             prefs[Keys.MODERN_LYRIC_INTENSITY] = updated.modernLyricIntensity.coerceIn(0.2f, 1.5f)
             prefs[Keys.MODERN_LYRIC_SPEED] = updated.modernLyricSpeed.coerceIn(0.5f, 1.8f)
             prefs[Keys.MODERN_LYRIC_ANIM_ENABLED] = updated.modernLyricAnimationsEnabled
