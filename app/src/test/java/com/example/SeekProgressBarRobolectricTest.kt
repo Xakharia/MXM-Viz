@@ -973,9 +973,9 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("modern_kinetic_lyrics_overlay").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_banner_interactive").assertDoesNotExist()
 
-        // Double-tap center cycles Modern Kinetic styles: CINEMATIC -> FLOW -> PULSE
-        composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
-            doubleClick(Offset(width * 0.5f, height * 0.5f))
+        // Double-tap on the lyric itself cycles Modern Kinetic styles: CINEMATIC -> FLOW
+        composeRule.onNodeWithTag("modern_kinetic_lyric_interactive_container").performTouchInput {
+            doubleClick()
         }
         settle(200)
         assertEquals(ModernLyricAnimationStyle.FLOW, config.modernLyricAnimationStyle)
@@ -989,10 +989,12 @@ class SeekProgressBarRobolectricTest {
 
     @Test
     @Config(qualifiers = "w480dp-h800dp")
-    fun `modern word zoom and smooth vs flicker neon controls toggle cleanly and lightning smoke visualizers render`() {
+    fun `modern word zoom, neon styles, and drag double-tap menu switches toggle cleanly`() {
         composeRule.mainClock.autoAdvance = false
         var wordZoom by mutableStateOf(true)
         var neonStyle by mutableStateOf(ModernLyricNeonStyle.SMOOTH)
+        var dragEnabled by mutableStateOf(true)
+        var doubleTapEnabled by mutableStateOf(true)
 
         fun settle(ms: Long = 140L) {
             composeRule.waitForIdle()
@@ -1023,11 +1025,15 @@ class SeekProgressBarRobolectricTest {
                     modernWordMode = ModernLyricWordMode.WORD_BY_WORD,
                     modernWordZoomEnabled = wordZoom,
                     modernNeonStyle = neonStyle,
+                    modernDragEnabled = dragEnabled,
+                    modernDoubleTapStyleEnabled = doubleTapEnabled,
                     onSetAutoLyrics = {},
                     onRefreshLyrics = { _, _, _ -> },
                     onAdjustOffset = {},
                     onSetModernWordZoomEnabled = { wordZoom = it },
-                    onSelectModernNeonStyle = { neonStyle = it }
+                    onSelectModernNeonStyle = { neonStyle = it },
+                    onSetModernDragEnabled = { dragEnabled = it },
+                    onSetModernDoubleTapStyleEnabled = { doubleTapEnabled = it }
                 )
             }
         }
@@ -1054,38 +1060,38 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("modern_neon_style_chip_SMOOTH").performClick()
         settle(100)
         assertEquals(ModernLyricNeonStyle.SMOOTH, neonStyle)
+
+        composeRule.onNodeWithTag("modern_drag_switch").performScrollTo().performClick()
+        settle(100)
+        assertTrue(!dragEnabled)
+
+        composeRule.onNodeWithTag("modern_double_tap_style_switch").performScrollTo().performClick()
+        settle(100)
+        assertTrue(!doubleTapEnabled)
     }
 
     @Test
-    fun `storm lightning visualizers on bass max and nebula smoke render cleanly`() {
+    fun `video background visualizer style renders cleanly without shader or canvas errors`() {
         composeRule.mainClock.autoAdvance = false
         val peaks = FloatArray(68)
-        val maxBassFrame = AudioAnalysisFrame(
-            bass = 0.94f,
-            mid = 0.65f,
-            treble = 0.55f,
-            rms = 0.78f,
-            beatIntensity = 0.92f
+        val bassFrame = AudioAnalysisFrame(
+            bass = 0.9f,
+            mid = 0.6f,
+            treble = 0.5f,
+            rms = 0.75f,
+            beatIntensity = 0.88f
         )
 
         composeRule.setContent {
             AAVisualizerTheme {
                 Box(modifier = Modifier.size(width = 360.dp, height = 360.dp)) {
-                    listOf(
-                        VisualizerStyle.STORM_VIOLET_ROSE,
-                        VisualizerStyle.STORM_CYBER_BLUE,
-                        VisualizerStyle.STORM_EMERALD_VOLT,
-                        VisualizerStyle.STORM_MAGMA_PLASMA,
-                        VisualizerStyle.NEBULA_SMOKE
-                    ).forEach { style ->
-                        VisualizerCanvas(
-                            frame = maxBassFrame,
-                            config = VisualizerConfig(styleIndex = style.index),
-                            phase = 1.2f,
-                            peaks = peaks,
-                            modifier = Modifier.size(300.dp)
-                        )
-                    }
+                    VisualizerCanvas(
+                        frame = bassFrame,
+                        config = VisualizerConfig(styleIndex = VisualizerStyle.VIDEO_BACKGROUND.index),
+                        phase = 1.0f,
+                        peaks = peaks,
+                        modifier = Modifier.size(300.dp)
+                    )
                 }
             }
         }

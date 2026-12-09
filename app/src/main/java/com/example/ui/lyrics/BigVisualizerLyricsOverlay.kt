@@ -162,8 +162,6 @@ fun resolveBigLyricColors(
 
     val effectiveBackdrop = when {
         config.activeStyle == VisualizerStyle.GOLD_WATTS_VU -> styleSurfaceColor
-        sampledAlbumCenter != null && config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU ->
-            lerp(baseBg, sampledAlbumCenter, 0.55f)
         sampledAlbumCenter != null -> lerp(baseBg, sampledAlbumCenter, 0.35f)
         else -> styleSurfaceColor
     }

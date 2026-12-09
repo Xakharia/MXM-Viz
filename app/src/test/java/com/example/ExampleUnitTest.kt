@@ -6,6 +6,7 @@ import com.example.data.remote.LrcParser
 import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
+import com.example.model.BUNDLED_VISUALIZER_VIDEOS
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
 import com.example.model.LyricEngineStyle
@@ -18,14 +19,19 @@ import com.example.model.ModernLyricAnimationStyle
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackStatus
+import com.example.model.VisualizerCategory
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.model.VisualizerVideoItem
+import com.example.model.decodeUserVideoItems
+import com.example.model.encodeUserVideoItems
 import com.example.service.MediaSessionBridge
 import com.example.ui.lyrics.buildTimedWordsForLine
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.resolveBigLyricColors
 import com.example.ui.theme.toComposeFontFamily
+import com.example.ui.visualizer.computeVideoFillTransform
 import com.example.ui.visualizer.smoothAudioFrame
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -40,31 +46,97 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas31UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas20UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(31, styles.size)
-        assertEquals(31, styles.map { it.index }.distinct().size)
-        assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[21])
-        assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[22])
-        assertEquals(VisualizerStyle.ANALOG_STEREO_VU, styles[23])
-        assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[24])
-        assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[25])
-        assertEquals(VisualizerStyle.STORM_VIOLET_ROSE, styles[26])
-        assertEquals(VisualizerStyle.STORM_CYBER_BLUE, styles[27])
-        assertEquals(VisualizerStyle.STORM_EMERALD_VOLT, styles[28])
-        assertEquals(VisualizerStyle.STORM_MAGMA_PLASMA, styles[29])
-        assertEquals(VisualizerStyle.NEBULA_SMOKE, styles[30])
-        assertTrue(VisualizerStyle.STORM_VIOLET_ROSE.isAtmosphericShaderStyle)
-        assertTrue(VisualizerStyle.NEBULA_SMOKE.isAtmosphericShaderStyle)
+        assertEquals(20, styles.size)
+        assertEquals(20, styles.map { it.index }.distinct().size)
+        assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[15])
+        assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[16])
+        assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[17])
+        assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[18])
+        assertEquals(VisualizerStyle.VIDEO_BACKGROUND, styles[19])
+        assertEquals(VisualizerCategory.VIDEO, VisualizerStyle.VIDEO_BACKGROUND.category)
+        assertTrue(VisualizerStyle.VIDEO_BACKGROUND.isVideoBackground)
 
-        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 25, 30), favoritesOnlyMode = false)
-        assertEquals(31, cfgAll.displayableStyles().size)
+        val removedNames = setOf(
+            "STORM_VIOLET_ROSE",
+            "STORM_CYBER_BLUE",
+            "STORM_EMERALD_VOLT",
+            "STORM_MAGMA_PLASMA",
+            "NEBULA_SMOKE",
+            "ANALOG_STEREO_VU",
+            "RADIAL_SUNBURST",
+            "TERRAIN_GRID",
+            "EMBER_VORTEX",
+            "LAVA_AURORA",
+            "SOLAR_HALO",
+            "ORBITAL_GYRO"
+        )
+        assertTrue(styles.none { it.name in removedNames })
+
+        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 18, 19), favoritesOnlyMode = false)
+        assertEquals(20, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
-        assertEquals(listOf(2, 5, 25, 30), cfgFavOnly.displayableStyles().map { it.index })
+        assertEquals(listOf(2, 5, 18, 19), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(31, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(20, cfgEmptyFavFallback.displayableStyles().size)
+    }
+
+    @Test
+    fun videoBackgroundTransformAutoRotatesMismatchingOrientationsAndFillsScreen() {
+        // 16:9 landscape video in portrait screen -> rotates 90 degrees
+        val landscapeInPortrait = computeVideoFillTransform(
+            viewWidth = 1080f,
+            viewHeight = 2400f,
+            videoWidth = 1920f,
+            videoHeight = 1080f
+        )
+        assertEquals(90f, landscapeInPortrait.rotationDegrees, 0.01f)
+        assertTrue(landscapeInPortrait.scaleX > 0f && landscapeInPortrait.scaleY > 0f)
+
+        // 9:16 portrait video in landscape screen -> rotates 90 degrees
+        val portraitInLandscape = computeVideoFillTransform(
+            viewWidth = 2400f,
+            viewHeight = 1080f,
+            videoWidth = 1080f,
+            videoHeight = 1920f
+        )
+        assertEquals(90f, portraitInLandscape.rotationDegrees, 0.01f)
+        assertTrue(portraitInLandscape.scaleX > 0f && portraitInLandscape.scaleY > 0f)
+
+        // Same orientation -> no rotation
+        val sameLandscape = computeVideoFillTransform(
+            viewWidth = 2400f,
+            viewHeight = 1080f,
+            videoWidth = 1920f,
+            videoHeight = 1080f
+        )
+        assertEquals(0f, sameLandscape.rotationDegrees, 0.01f)
+    }
+
+    @Test
+    fun bundledAndUserVideoItemsSerializeAndResolveProperly() {
+        assertEquals(2, BUNDLED_VISUALIZER_VIDEOS.size)
+        val userItems = listOf(
+            VisualizerVideoItem(
+                id = "user_1",
+                title = "My Neon Loop",
+                isBundled = false,
+                filePath = "/data/user/0/com.example/files/visualizer_videos/loop.mp4",
+                durationMs = 12_500L
+            )
+        )
+        val decoded = decodeUserVideoItems(encodeUserVideoItems(userItems))
+        assertEquals(userItems, decoded)
+
+        val cfg = VisualizerConfig(userVideos = decoded, selectedVideoId = "user_1")
+        assertEquals(3, cfg.allAvailableVideos().size)
+        assertEquals("My Neon Loop", cfg.activeVideo().title)
+
+        val fallbackCfg = cfg.copy(selectedVideoId = "missing_id")
+        assertEquals(BUNDLED_VISUALIZER_VIDEOS.first().id, fallbackCfg.activeVideo().id)
     }
 
     @Test
@@ -373,6 +445,10 @@ class ExampleUnitTest {
         assertEquals(1.0f, cfg.modernLyricIntensity, 0.001f)
         assertEquals(1.0f, cfg.modernLyricSpeed, 0.001f)
         assertTrue(cfg.modernLyricAnimationsEnabled)
+        assertTrue(cfg.modernLyricDragEnabled)
+        assertTrue(cfg.modernLyricDoubleTapStyleEnabled)
+        assertEquals(0f, cfg.modernLyricOffsetX, 0.0001f)
+        assertEquals(0f, cfg.modernLyricOffsetY, 0.0001f)
 
         assertEquals(ModernLyricNeonStyle.FLICKER, ModernLyricNeonStyle.SMOOTH.next())
         assertEquals(ModernLyricNeonStyle.SMOOTH, ModernLyricNeonStyle.FLICKER.next())

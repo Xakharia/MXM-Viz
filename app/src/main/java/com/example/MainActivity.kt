@@ -170,6 +170,7 @@ fun AAVisualizerRoot(
     val mediaVolumePercent by viewModel.mediaVolumePercent.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
     val isVizFullscreen by viewModel.isVizFullscreen.collectAsStateWithLifecycle()
+    val isLyricsFullscreen by viewModel.isLyricsFullscreen.collectAsStateWithLifecycle()
 
     var permCheckNonce by androidx.compose.runtime.remember { mutableIntStateOf(0) }
     val checkTrigger = resumeTick + permCheckNonce
@@ -250,7 +251,8 @@ fun AAVisualizerRoot(
     val frame by viewModel.analysisFrame.collectAsStateWithLifecycle()
 
     val hideChrome = (isFullscreen && currentRoute == ROUTE_VISUALIZER) ||
-        (isVizFullscreen && currentRoute == ROUTE_CAR_DASHBOARD)
+        (isVizFullscreen && currentRoute == ROUTE_CAR_DASHBOARD) ||
+        (isLyricsFullscreen && currentRoute == ROUTE_LYRICS)
 
     fun navigateTab(route: String) {
         navController.navigate(route) {
@@ -337,7 +339,8 @@ fun AAVisualizerRoot(
                             onSetBigVisualizerLyrics = viewModel::setBigVisualizerLyrics,
                             onCycleBigLyricAnimation = viewModel::cycleBigLyricAnimation,
                             onSetBigLyricPosition = viewModel::setBigLyricPosition,
-                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle
+                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle,
+                            onSetModernLyricPosition = viewModel::setModernLyricPosition
                         )
                     }
                     composable(ROUTE_VISUALIZER) {
@@ -352,6 +355,7 @@ fun AAVisualizerRoot(
                             engineStatus = engineStatus,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { viewModel.setFullscreen(!isFullscreen) },
+                            onEnterFullscreen = { viewModel.setFullscreen(true) },
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onMediaProjectionResult = viewModel::startPlaybackCaptureWithProjection,
                             onSelectStyle = viewModel::selectVisualizerStyle,
@@ -365,7 +369,11 @@ fun AAVisualizerRoot(
                             onSetBigVisualizerLyrics = viewModel::setBigVisualizerLyrics,
                             onCycleBigLyricAnimation = viewModel::cycleBigLyricAnimation,
                             onSetBigLyricPosition = viewModel::setBigLyricPosition,
-                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle
+                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle,
+                            onSetModernLyricPosition = viewModel::setModernLyricPosition,
+                            onSelectVideo = viewModel::selectVisualizerVideo,
+                            onImportVideo = viewModel::importUserVisualizerVideo,
+                            onDeleteVideo = viewModel::deleteUserVisualizerVideo
                         )
                     }
                     composable(ROUTE_LYRICS) {
@@ -410,6 +418,12 @@ fun AAVisualizerRoot(
                             modernIntensity = config.modernLyricIntensity,
                             modernSpeed = config.modernLyricSpeed,
                             modernAnimationsEnabled = config.modernLyricAnimationsEnabled,
+                            modernOffsetX = config.modernLyricOffsetX,
+                            modernOffsetY = config.modernLyricOffsetY,
+                            modernDragEnabled = config.modernLyricDragEnabled,
+                            modernDoubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
+                            isFullscreen = isLyricsFullscreen,
+                            onSetFullscreen = viewModel::setLyricsFullscreen,
                             frame = frame,
                             albumColors = albumColors,
                             onSelectEngineStyle = viewModel::setLyricEngineStyle,
@@ -421,6 +435,10 @@ fun AAVisualizerRoot(
                             onSetModernIntensity = viewModel::setModernLyricIntensity,
                             onSetModernSpeed = viewModel::setModernLyricSpeed,
                             onSetModernAnimationsEnabled = viewModel::setModernLyricAnimationsEnabled,
+                            onSetModernPosition = viewModel::setModernLyricPosition,
+                            onResetModernPosition = viewModel::resetModernLyricPosition,
+                            onSetModernDragEnabled = viewModel::setModernLyricDragEnabled,
+                            onSetModernDoubleTapStyleEnabled = viewModel::setModernLyricDoubleTapStyleEnabled,
                             onSeekTo = viewModel::seekTo
                         )
                     }

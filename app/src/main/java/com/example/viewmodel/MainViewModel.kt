@@ -16,6 +16,7 @@ import com.example.audio.LocalAudioLibrary
 import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
+import com.example.model.BUNDLED_VISUALIZER_VIDEOS
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
 import com.example.model.LyricEngineStyle
@@ -34,6 +35,7 @@ import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.service.AudioMonitorService
 import com.example.service.MediaSessionBridge
+import com.example.ui.visualizer.VideoLibraryManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -75,6 +77,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isVizFullscreen = MutableStateFlow(true)
     val isVizFullscreen: StateFlow<Boolean> = _isVizFullscreen.asStateFlow()
 
+    private val _isLyricsFullscreen = MutableStateFlow(false)
+    val isLyricsFullscreen: StateFlow<Boolean> = _isLyricsFullscreen.asStateFlow()
+
     private val _mediaVolumePercent = MutableStateFlow(readMediaVolumePercent())
     val mediaVolumePercent: StateFlow<Int> = _mediaVolumePercent.asStateFlow()
 
@@ -84,6 +89,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setVizFullscreen(fullscreen: Boolean) {
         _isVizFullscreen.value = fullscreen
+    }
+
+    fun setLyricsFullscreen(fullscreen: Boolean) {
+        _isLyricsFullscreen.value = fullscreen
     }
 
     fun refreshSystemStatus() {
@@ -469,6 +478,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setModernLyricNeonStyle(style: ModernLyricNeonStyle) {
         viewModelScope.launch {
             repo.updateVisualizerConfig { it.copy(modernLyricNeonStyle = style) }
+        }
+    }
+
+    fun setModernLyricPosition(offsetX: Float, offsetY: Float) {
+        val clampedX = offsetX.coerceIn(-0.42f, 0.42f)
+        val clampedY = offsetY.coerceIn(-0.42f, 0.42f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig {
+                it.copy(modernLyricOffsetX = clampedX, modernLyricOffsetY = clampedY)
+            }
+        }
+    }
+
+    fun resetModernLyricPosition() {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig {
+                it.copy(modernLyricOffsetX = 0f, modernLyricOffsetY = 0f)
+            }
+        }
+    }
+
+    fun setModernLyricDragEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricDragEnabled = enabled) }
+        }
+    }
+
+    fun setModernLyricDoubleTapStyleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(modernLyricDoubleTapStyleEnabled = enabled) }
+        }
+    }
+
+    fun selectVisualizerVideo(videoId: String) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig {
+                it.copy(
+                    selectedVideoId = videoId,
+                    styleIndex = VisualizerStyle.VIDEO_BACKGROUND.index
+                )
+            }
+        }
+    }
+
+    fun importUserVisualizerVideo(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val imported = VideoLibraryManager.importUserVideo(app, uri) ?: return@launch
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(
+                    userVideos = cfg.userVideos + imported,
+                    selectedVideoId = imported.id,
+                    styleIndex = VisualizerStyle.VIDEO_BACKGROUND.index
+                )
+            }
+        }
+    }
+
+    fun deleteUserVisualizerVideo(videoId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val target = visualizerConfig.value.userVideos.firstOrNull { it.id == videoId }
+            if (target != null) {
+                VideoLibraryManager.deleteUserVideo(target)
+            }
+            repo.updateVisualizerConfig { cfg ->
+                val remaining = cfg.userVideos.filterNot { it.id == videoId }
+                val fallbackId = if (cfg.selectedVideoId == videoId) {
+                    remaining.firstOrNull()?.id ?: BUNDLED_VISUALIZER_VIDEOS.first().id
+                } else {
+                    cfg.selectedVideoId
+                }
+                cfg.copy(
+                    userVideos = remaining,
+                    selectedVideoId = fallbackId
+                )
+            }
         }
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +86,14 @@ fun LyricsCustomizationSheet(
     onSelectModernNeonStyle: (ModernLyricNeonStyle) -> Unit = {},
     onSetModernIntensity: (Float) -> Unit = {},
     onSetModernSpeed: (Float) -> Unit = {},
-    onSetModernAnimationsEnabled: (Boolean) -> Unit = {}
+    onSetModernAnimationsEnabled: (Boolean) -> Unit = {},
+    hasCustomModernLyricPosition: Boolean = false,
+    onResetModernLyricPosition: () -> Unit = {},
+    modernDragEnabled: Boolean = true,
+    onSetModernDragEnabled: (Boolean) -> Unit = {},
+    modernDoubleTapStyleEnabled: Boolean = true,
+    onSetModernDoubleTapStyleEnabled: (Boolean) -> Unit = {},
+    onEnterFullscreen: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -316,6 +324,101 @@ fun LyricsCustomizationSheet(
                     enabled = modernAnimationsEnabled,
                     modifier = Modifier.testTag("modern_speed_slider")
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Drag & Drop Lyric Position",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "Drag lyrics anywhere on the stage or lyrics screen to move them",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = modernDragEnabled,
+                    onCheckedChange = onSetModernDragEnabled,
+                    modifier = Modifier.testTag("modern_drag_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Lyric Position",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = if (hasCustomModernLyricPosition) {
+                            "Custom dragged position active"
+                        } else {
+                            "Centered (0, 0)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = onResetModernLyricPosition,
+                    modifier = Modifier.testTag("reset_modern_lyric_position_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CenterFocusStrong,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(" Reset", maxLines = 1)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Double-Tap Lyric Changes Style",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "Double-tap the lyric text to cycle Cinematic, Flow, Pulse & Minimal",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = modernDoubleTapStyleEnabled,
+                    onCheckedChange = onSetModernDoubleTapStyleEnabled,
+                    modifier = Modifier.testTag("modern_double_tap_style_switch")
+                )
+            }
+
+            if (onEnterFullscreen != null) {
+                OutlinedButton(
+                    onClick = onEnterFullscreen,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("modern_fullscreen_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(" Fullscreen Lyrics Mode", maxLines = 1)
+                }
             }
 
             Spacer(Modifier.height(16.dp))

@@ -87,6 +87,7 @@ import com.example.ui.lyrics.BigVisualizerLyricsOverlay
 import com.example.ui.lyrics.ModernKineticLyricsOverlay
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.visualizer.LoopedVideoBackgroundSurface
 import com.example.ui.visualizer.VisualizerCanvas
 import com.example.ui.visualizer.smoothAudioFrame
 import kotlinx.coroutines.delay
@@ -137,6 +138,9 @@ fun CarDashboardScreen(
         val next = config.modernLyricAnimationStyle.next()
         onUpdateConfig { it.copy(modernLyricAnimationStyle = it.modernLyricAnimationStyle.next()) }
         next
+    },
+    onSetModernLyricPosition: (Float, Float) -> Unit = { x, y ->
+        onUpdateConfig { it.copy(modernLyricOffsetX = x, modernLyricOffsetY = y) }
     },
     modifier: Modifier = Modifier
 ) {
@@ -349,10 +353,7 @@ fun CarDashboardScreen(
                                         onDoubleTap = { offset ->
                                             val inCenter = offset.x in (size.width * 0.18f)..(size.width * 0.82f) &&
                                                 offset.y in (size.height * 0.16f)..(size.height * 0.84f)
-                                            if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && inCenter) {
-                                                val nextStyle = onCycleModernAnimationStyle()
-                                                bigLyricBannerLabel = "Kinetic: ${nextStyle.label}"
-                                            } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
+                                            if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
                                                 config.showBigVisualizerLyrics &&
                                                 config.showLyricsOverlay &&
                                                 inCenter
@@ -375,31 +376,37 @@ fun CarDashboardScreen(
                                     )
                                 }
                         ) {
-                            if (config.showAlbumArtBg &&
-                                albumBitmap != null &&
-                                !config.useOledBlackBg &&
-                                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU &&
-                                config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
-                                config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
-                            ) {
-                                Image(
-                                    bitmap = albumBitmap.asImageBitmap(),
-                                    contentDescription = "Album artwork backdrop",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().alpha(0.22f)
+                            if (config.activeStyle.isVideoBackground) {
+                                LoopedVideoBackgroundSurface(
+                                    video = config.activeVideo(),
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                if (config.showAlbumArtBg &&
+                                    albumBitmap != null &&
+                                    !config.useOledBlackBg &&
+                                    config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
+                                    config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
+                                ) {
+                                    Image(
+                                        bitmap = albumBitmap.asImageBitmap(),
+                                        contentDescription = "Album artwork backdrop",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().alpha(0.22f)
+                                    )
+                                }
+
+                                VisualizerCanvas(
+                                    frameProvider = { renderedFrameState.value },
+                                    config = config,
+                                    phaseProvider = { phaseState.floatValue },
+                                    peaks = peaks,
+                                    albumPrimary = albumColors.first,
+                                    albumSecondary = albumColors.second,
+                                    albumBitmap = albumBitmap,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
-
-                            VisualizerCanvas(
-                                frameProvider = { renderedFrameState.value },
-                                config = config,
-                                phaseProvider = { phaseState.floatValue },
-                                peaks = peaks,
-                                albumPrimary = albumColors.first,
-                                albumSecondary = albumColors.second,
-                                albumBitmap = albumBitmap,
-                                modifier = Modifier.fillMaxSize()
-                            )
 
                             if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
                                 config.showBigVisualizerLyrics &&
@@ -421,7 +428,6 @@ fun CarDashboardScreen(
 
                             val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
                                 config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
-                                config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU ||
                                 config.activeStyle == VisualizerStyle.VFD_STEREO_VU ||
                                 config.activeStyle == VisualizerStyle.GOLD_WATTS_VU
                             if (showHud &&
@@ -567,6 +573,56 @@ fun CarDashboardScreen(
                         Box(modifier = Modifier.fillMaxSize()) {
                             visualizerTouchBox(Modifier.fillMaxSize())
 
+                            if (config.showLyricsOverlay && lyricsState.lyrics != null) {
+                                if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
+                                    ModernKineticLyricsOverlay(
+                                        lyricsState = lyricsState,
+                                        playback = playback,
+                                        frame = renderedFrameState.value,
+                                        animationStyle = config.modernLyricAnimationStyle,
+                                        wordMode = config.modernLyricWordMode,
+                                        wordZoomEnabled = config.modernLyricWordZoomEnabled,
+                                        neonStyle = config.modernLyricNeonStyle,
+                                        intensity = config.modernLyricIntensity,
+                                        speed = config.modernLyricSpeed,
+                                        animationsEnabled = config.modernLyricAnimationsEnabled,
+                                        albumPrimary = albumColors.first,
+                                        albumSecondary = albumColors.second,
+                                        compact = false,
+                                        offsetXFrac = config.modernLyricOffsetX,
+                                        offsetYFrac = config.modernLyricOffsetY,
+                                        dragEnabled = config.modernLyricDragEnabled,
+                                        onUpdatePosition = onSetModernLyricPosition,
+                                        doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
+                                        onDoubleTapLyric = {
+                                            val nextStyle = onCycleModernAnimationStyle()
+                                            bigLyricBannerLabel = "Kinetic: ${nextStyle.label}"
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else if (showHud && !config.showBigVisualizerLyrics) {
+                                    TimedLyricBannerHost(
+                                        lyricText = currentLyric,
+                                        previousLyric = previousLyric,
+                                        nextLyric = nextLyric,
+                                        fontSize = config.lyricFontSize,
+                                        fontFamily = config.lyricFontFamily,
+                                        transitionEffect = config.lyricTransitionEffect,
+                                        visualEffect = config.lyricVisualEffect,
+                                        onCycleFontSize = onCycleLyricFontSize,
+                                        onCycleTransitionEffect = onCycleLyricTransitionEffect,
+                                        onLongClickBanner = {
+                                            onSetBigVisualizerLyrics(true)
+                                            bigLyricBannerLabel = "Big Lyrics: ${config.bigLyricAnimation.label}"
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = if (showTopBar) 62.dp else 12.dp, start = 16.dp, end = 16.dp)
+                                            .widthIn(max = (this@BoxWithConstraints.maxWidth * 0.64f).coerceAtLeast(240.dp))
+                                    )
+                                }
+                            }
+
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = showHud && showTopBar,
                                 enter = fadeIn() + expandVertically(),
@@ -590,50 +646,6 @@ fun CarDashboardScreen(
                                     },
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
-                            }
-
-                            if (config.showLyricsOverlay && lyricsState.lyrics != null) {
-                                if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
-                                    ModernKineticLyricsOverlay(
-                                        lyricsState = lyricsState,
-                                        playback = playback,
-                                        frame = renderedFrameState.value,
-                                        animationStyle = config.modernLyricAnimationStyle,
-                                        wordMode = config.modernLyricWordMode,
-                                        wordZoomEnabled = config.modernLyricWordZoomEnabled,
-                                        neonStyle = config.modernLyricNeonStyle,
-                                        intensity = config.modernLyricIntensity,
-                                        speed = config.modernLyricSpeed,
-                                        animationsEnabled = config.modernLyricAnimationsEnabled,
-                                        albumPrimary = albumColors.first,
-                                        albumSecondary = albumColors.second,
-                                        compact = false,
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(top = if (showHud && showTopBar) 62.dp else 20.dp, start = 20.dp, end = 20.dp)
-                                            .widthIn(max = (this@BoxWithConstraints.maxWidth * 0.72f).coerceAtLeast(260.dp))
-                                    )
-                                } else if (showHud && !config.showBigVisualizerLyrics) {
-                                    TimedLyricBannerHost(
-                                        lyricText = currentLyric,
-                                        previousLyric = previousLyric,
-                                        nextLyric = nextLyric,
-                                        fontSize = config.lyricFontSize,
-                                        fontFamily = config.lyricFontFamily,
-                                        transitionEffect = config.lyricTransitionEffect,
-                                        visualEffect = config.lyricVisualEffect,
-                                        onCycleFontSize = onCycleLyricFontSize,
-                                        onCycleTransitionEffect = onCycleLyricTransitionEffect,
-                                        onLongClickBanner = {
-                                            onSetBigVisualizerLyrics(true)
-                                            bigLyricBannerLabel = "Big Lyrics: ${config.bigLyricAnimation.label}"
-                                        },
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(top = if (showTopBar) 62.dp else 12.dp, start = 16.dp, end = 16.dp)
-                                            .widthIn(max = (this@BoxWithConstraints.maxWidth * 0.64f).coerceAtLeast(240.dp))
-                                    )
-                                }
                             }
 
                             androidx.compose.animation.AnimatedVisibility(
@@ -689,7 +701,44 @@ fun CarDashboardScreen(
                                 )
                             }
 
-                            visualizerTouchBox(Modifier.weight(1f))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                visualizerTouchBox(Modifier.fillMaxSize())
+
+                                if (config.lyricEngineStyle == LyricEngineStyle.MODERN &&
+                                    config.showLyricsOverlay &&
+                                    lyricsState.lyrics != null
+                                ) {
+                                    ModernKineticLyricsOverlay(
+                                        lyricsState = lyricsState,
+                                        playback = playback,
+                                        frame = renderedFrameState.value,
+                                        animationStyle = config.modernLyricAnimationStyle,
+                                        wordMode = config.modernLyricWordMode,
+                                        wordZoomEnabled = config.modernLyricWordZoomEnabled,
+                                        neonStyle = config.modernLyricNeonStyle,
+                                        intensity = config.modernLyricIntensity,
+                                        speed = config.modernLyricSpeed,
+                                        animationsEnabled = config.modernLyricAnimationsEnabled,
+                                        albumPrimary = albumColors.first,
+                                        albumSecondary = albumColors.second,
+                                        compact = false,
+                                        offsetXFrac = config.modernLyricOffsetX,
+                                        offsetYFrac = config.modernLyricOffsetY,
+                                        dragEnabled = config.modernLyricDragEnabled,
+                                        onUpdatePosition = onSetModernLyricPosition,
+                                        doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
+                                        onDoubleTapLyric = {
+                                            val nextStyle = onCycleModernAnimationStyle()
+                                            bigLyricBannerLabel = "Kinetic: ${nextStyle.label}"
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
 
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = showHud,
@@ -719,9 +768,6 @@ fun CarDashboardScreen(
                                         onSetBigVisualizerLyrics(true)
                                         bigLyricBannerLabel = "Big Lyrics: ${config.bigLyricAnimation.label}"
                                     },
-                                    frame = renderedFrameState.value,
-                                    lyricsState = lyricsState,
-                                    albumColors = albumColors,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                 )
                             }

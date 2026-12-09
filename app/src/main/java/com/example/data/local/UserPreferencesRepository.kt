@@ -26,6 +26,8 @@ import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
+import com.example.model.decodeUserVideoItems
+import com.example.model.encodeUserVideoItems
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -54,6 +56,8 @@ class UserPreferencesRepository(private val context: Context) {
         val ACCENT_HEX = longPreferencesKey("accent_hex")
         val FAVORITE_STYLES = stringSetPreferencesKey("favorite_styles")
         val FAVORITES_ONLY = booleanPreferencesKey("favorites_only")
+        val SELECTED_VIDEO_ID = stringPreferencesKey("selected_video_id")
+        val USER_VIDEOS_SERIALIZED = stringPreferencesKey("user_videos_serialized")
         val AUDIO_INPUT_SOURCE = stringPreferencesKey("audio_input_source")
         val AUTO_LYRICS_FETCH = booleanPreferencesKey("auto_lyrics_fetch")
         val FIRST_RUN_PERMISSIONS_PROMPTED = booleanPreferencesKey("first_run_permissions_prompted")
@@ -75,6 +79,10 @@ class UserPreferencesRepository(private val context: Context) {
         val MODERN_LYRIC_INTENSITY = floatPreferencesKey("modern_lyric_intensity")
         val MODERN_LYRIC_SPEED = floatPreferencesKey("modern_lyric_speed")
         val MODERN_LYRIC_ANIM_ENABLED = booleanPreferencesKey("modern_lyric_anim_enabled")
+        val MODERN_LYRIC_OFFSET_X = floatPreferencesKey("modern_lyric_offset_x")
+        val MODERN_LYRIC_OFFSET_Y = floatPreferencesKey("modern_lyric_offset_y")
+        val MODERN_LYRIC_DRAG_ENABLED = booleanPreferencesKey("modern_lyric_drag_enabled")
+        val MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED = booleanPreferencesKey("modern_lyric_double_tap_style_enabled")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -131,6 +139,10 @@ class UserPreferencesRepository(private val context: Context) {
             modernLyricIntensity = (prefs[Keys.MODERN_LYRIC_INTENSITY] ?: 1.0f).coerceIn(0.2f, 1.5f),
             modernLyricSpeed = (prefs[Keys.MODERN_LYRIC_SPEED] ?: 1.0f).coerceIn(0.5f, 1.8f),
             modernLyricAnimationsEnabled = prefs[Keys.MODERN_LYRIC_ANIM_ENABLED] ?: true,
+            modernLyricOffsetX = (prefs[Keys.MODERN_LYRIC_OFFSET_X] ?: 0f).coerceIn(-0.42f, 0.42f),
+            modernLyricOffsetY = (prefs[Keys.MODERN_LYRIC_OFFSET_Y] ?: 0f).coerceIn(-0.42f, 0.42f),
+            modernLyricDragEnabled = prefs[Keys.MODERN_LYRIC_DRAG_ENABLED] ?: true,
+            modernLyricDoubleTapStyleEnabled = prefs[Keys.MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED] ?: true,
             lyricFontSize = prefs[Keys.LYRIC_FONT_SIZE]?.let {
                 runCatching { LyricFontSize.valueOf(it) }.getOrNull()
             } ?: LyricFontSize.NORMAL,
@@ -163,7 +175,9 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: AppThemeStyle.DARK_STUDIO,
             customAccentHex = prefs[Keys.ACCENT_HEX] ?: 0xFF00E5FF,
             favoriteStyleIndices = favSet,
-            favoritesOnlyMode = prefs[Keys.FAVORITES_ONLY] ?: false
+            favoritesOnlyMode = prefs[Keys.FAVORITES_ONLY] ?: false,
+            selectedVideoId = prefs[Keys.SELECTED_VIDEO_ID]?.takeIf { it.isNotBlank() } ?: "bundled_storm_blue",
+            userVideos = decodeUserVideoItems(prefs[Keys.USER_VIDEOS_SERIALIZED])
         )
     }
 
@@ -196,6 +210,10 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.MODERN_LYRIC_INTENSITY] = updated.modernLyricIntensity.coerceIn(0.2f, 1.5f)
             prefs[Keys.MODERN_LYRIC_SPEED] = updated.modernLyricSpeed.coerceIn(0.5f, 1.8f)
             prefs[Keys.MODERN_LYRIC_ANIM_ENABLED] = updated.modernLyricAnimationsEnabled
+            prefs[Keys.MODERN_LYRIC_OFFSET_X] = updated.modernLyricOffsetX.coerceIn(-0.42f, 0.42f)
+            prefs[Keys.MODERN_LYRIC_OFFSET_Y] = updated.modernLyricOffsetY.coerceIn(-0.42f, 0.42f)
+            prefs[Keys.MODERN_LYRIC_DRAG_ENABLED] = updated.modernLyricDragEnabled
+            prefs[Keys.MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED] = updated.modernLyricDoubleTapStyleEnabled
             prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
             prefs[Keys.LYRIC_FONT_FAMILY] = updated.lyricFontFamily.name
             prefs[Keys.LYRIC_TRANSITION_EFFECT] = updated.lyricTransitionEffect.name
@@ -210,6 +228,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.ACCENT_HEX] = updated.customAccentHex
             prefs[Keys.FAVORITE_STYLES] = updated.favoriteStyleIndices.map { it.toString() }.toSet()
             prefs[Keys.FAVORITES_ONLY] = updated.favoritesOnlyMode
+            prefs[Keys.SELECTED_VIDEO_ID] = updated.selectedVideoId
+            prefs[Keys.USER_VIDEOS_SERIALIZED] = encodeUserVideoItems(updated.userVideos)
         }
     }
 

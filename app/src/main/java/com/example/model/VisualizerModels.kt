@@ -2,6 +2,9 @@ package com.example.model
 
 import androidx.compose.runtime.Immutable
 
+import java.net.URLDecoder
+import java.net.URLEncoder
+
 enum class VisualizerCategory(val label: String) {
     SPECTRUM("Spectrum"),
     RADIAL("Radial & Halo"),
@@ -9,7 +12,8 @@ enum class VisualizerCategory(val label: String) {
     PARTICLES("Particles"),
     GEOMETRIC("Geometric"),
     PSYCHEDELIC("Psychedelic"),
-    RETRO("Retro 2000s")
+    RETRO("Retro 2000s"),
+    VIDEO("Video")
 }
 
 enum class VisualizerStyle(
@@ -23,46 +27,88 @@ enum class VisualizerStyle(
     LIQUID_CONTOUR(2, "Liquid Contour", VisualizerCategory.SPECTRUM, "Smooth cubic-bezier frequency curve"),
     CIRCULAR_SPECTRUM(3, "Circular Ring", VisualizerCategory.RADIAL, "360-degree radial spectrum bars"),
     DUAL_RING(4, "Dual Counter-Ring", VisualizerCategory.RADIAL, "Inner bass ring and outer treble corona"),
-    RADIAL_SUNBURST(5, "Radial Sunburst", VisualizerCategory.RADIAL, "Beat-reactive star rays and energy core"),
-    OSCILLOSCOPE(6, "Neon Oscilloscope", VisualizerCategory.WAVEFORM, "Crisp multi-trace time-domain scope"),
-    RIBBON_FLOW(7, "Harmonic Ribbons", VisualizerCategory.WAVEFORM, "Layered sine-modulated silk waves"),
-    TERRAIN_GRID(8, "Synthwave Terrain", VisualizerCategory.WAVEFORM, "3D perspective horizon grid wave"),
-    PARTICLE_CONSTELLATION(9, "Constellation", VisualizerCategory.PARTICLES, "Connected nodes reacting to beat transients"),
-    EMBER_VORTEX(10, "Ember Vortex", VisualizerCategory.PARTICLES, "Swirling orbital particles driven by mids"),
-    KALEIDOSCOPE(11, "Prism Kaleidoscope", VisualizerCategory.GEOMETRIC, "Symmetric crystalline shards pulsing to audio"),
-    HEX_MATRIX(12, "Hexagon Matrix", VisualizerCategory.GEOMETRIC, "Honeycomb audio-reactive cell grid"),
-    PSYCHEDELIC_PLASMA(13, "Chroma Plasma", VisualizerCategory.PSYCHEDELIC, "Organic interference rings and hue shifts"),
-    LAVA_AURORA(14, "Lava Aurora", VisualizerCategory.PSYCHEDELIC, "Fluid morphing chromatic energy fields"),
-    WINAMP_PEAK(15, "2000s Peak Meter", VisualizerCategory.RETRO, "Retro green-amber-red segmented VU analyzer"),
-    CRT_PHOSPHOR(16, "CRT Phosphor XY", VisualizerCategory.RETRO, "Vintage Lissajous phase & scanline scope"),
-    PIXEL_MATRIX(17, "Dot Matrix VU", VisualizerCategory.RETRO, "Retro 16x12 hardware LED matrix display"),
-    SOLAR_HALO(18, "Solar Halo", VisualizerCategory.RADIAL, "Luminous breathing aura expanding on bass"),
-    ORBITAL_GYRO(19, "Orbital Gyro", VisualizerCategory.RADIAL, "Tilted 3D gyroscopic rings per frequency band"),
-    AUTO_MINIMAL(20, "Auto Horizon", VisualizerCategory.RADIAL, "Low-distraction automotive pulse & horizon"),
-    STEREO_LED_VERTICAL(21, "Stereo LED (Vertical)", VisualizerCategory.RETRO, "Vertical stereo blue LED meter with top 2 red peak LEDs"),
-    STEREO_LED_HORIZONTAL(22, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
-    ANALOG_STEREO_VU(23, "Analog Stereo VU", VisualizerCategory.RETRO, "Warm backlit twin analog level meters with swinging needles"),
-    VFD_STEREO_VU(24, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
-    GOLD_WATTS_VU(25, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
-    STORM_VIOLET_ROSE(26, "Violet-Rose Lightning", VisualizerCategory.PSYCHEDELIC, "Deep indigo thunderclouds with crimson-rose lightning strikes on bass peaks"),
-    STORM_CYBER_BLUE(27, "Abyssal Cyan Storm", VisualizerCategory.PSYCHEDELIC, "Dark storm banks lit by electric cyan spider-web arcs on bass peaks"),
-    STORM_EMERALD_VOLT(28, "Emerald Volt Storm", VisualizerCategory.PSYCHEDELIC, "Jade thunderheads crackling with neon green lightning bolts on bass peaks"),
-    STORM_MAGMA_PLASMA(29, "Crimson Plasma Storm", VisualizerCategory.PSYCHEDELIC, "Turbulent violet-crimson nebula torn by blazing magma lightning on bass peaks"),
-    NEBULA_SMOKE(30, "Nebula Smoke", VisualizerCategory.PSYCHEDELIC, "Drifting volumetric purple and magenta smoke billowing out of darkness");
+    OSCILLOSCOPE(5, "Neon Oscilloscope", VisualizerCategory.WAVEFORM, "Crisp multi-trace time-domain scope"),
+    RIBBON_FLOW(6, "Harmonic Ribbons", VisualizerCategory.WAVEFORM, "Layered sine-modulated silk waves"),
+    PARTICLE_CONSTELLATION(7, "Constellation", VisualizerCategory.PARTICLES, "Connected nodes reacting to beat transients"),
+    KALEIDOSCOPE(8, "Prism Kaleidoscope", VisualizerCategory.GEOMETRIC, "Symmetric crystalline shards pulsing to audio"),
+    HEX_MATRIX(9, "Hexagon Matrix", VisualizerCategory.GEOMETRIC, "Honeycomb audio-reactive cell grid"),
+    PSYCHEDELIC_PLASMA(10, "Chroma Plasma", VisualizerCategory.PSYCHEDELIC, "Organic interference rings and hue shifts"),
+    WINAMP_PEAK(11, "2000s Peak Meter", VisualizerCategory.RETRO, "Retro green-amber-red segmented VU analyzer"),
+    CRT_PHOSPHOR(12, "CRT Phosphor XY", VisualizerCategory.RETRO, "Vintage Lissajous phase & scanline scope"),
+    PIXEL_MATRIX(13, "Dot Matrix VU", VisualizerCategory.RETRO, "Retro 16x12 hardware LED matrix display"),
+    AUTO_MINIMAL(14, "Auto Horizon", VisualizerCategory.RADIAL, "Low-distraction automotive pulse & horizon"),
+    STEREO_LED_VERTICAL(15, "Stereo LED (Vertical)", VisualizerCategory.RETRO, "Vertical stereo blue LED meter with top 2 red peak LEDs"),
+    STEREO_LED_HORIZONTAL(16, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
+    VFD_STEREO_VU(17, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
+    GOLD_WATTS_VU(18, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
+    VIDEO_BACKGROUND(19, "Video Background", VisualizerCategory.VIDEO, "Fullscreen seamless looped video background");
 
     val isStereoMeter: Boolean
         get() = this == STEREO_LED_VERTICAL ||
             this == STEREO_LED_HORIZONTAL ||
-            this == ANALOG_STEREO_VU ||
             this == VFD_STEREO_VU ||
             this == GOLD_WATTS_VU
 
-    val isAtmosphericShaderStyle: Boolean
-        get() = this == STORM_VIOLET_ROSE ||
-            this == STORM_CYBER_BLUE ||
-            this == STORM_EMERALD_VOLT ||
-            this == STORM_MAGMA_PLASMA ||
-            this == NEBULA_SMOKE
+    val isVideoBackground: Boolean
+        get() = this == VIDEO_BACKGROUND
+}
+
+@Immutable
+data class VisualizerVideoItem(
+    val id: String,
+    val title: String,
+    val isBundled: Boolean,
+    val rawResName: String? = null,
+    val filePath: String? = null,
+    val durationMs: Long = 0L
+)
+
+val BUNDLED_VISUALIZER_VIDEOS: List<VisualizerVideoItem> = listOf(
+    VisualizerVideoItem(
+        id = "bundled_storm_blue",
+        title = "Blue Storm Loop",
+        isBundled = true,
+        rawResName = "video_storm_blue",
+        durationMs = 7000L
+    ),
+    VisualizerVideoItem(
+        id = "bundled_plasma_red",
+        title = "Magma Plasma Loop",
+        isBundled = true,
+        rawResName = "video_plasma_red",
+        durationMs = 6000L
+    )
+)
+
+fun encodeUserVideoItems(items: List<VisualizerVideoItem>): String {
+    if (items.isEmpty()) return ""
+    return items.joinToString("\n") { item ->
+        listOf(
+            URLEncoder.encode(item.id, "UTF-8"),
+            URLEncoder.encode(item.title, "UTF-8"),
+            URLEncoder.encode(item.filePath.orEmpty(), "UTF-8"),
+            item.durationMs.toString()
+        ).joinToString("|")
+    }
+}
+
+fun decodeUserVideoItems(raw: String?): List<VisualizerVideoItem> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.lineSequence().mapNotNull { line ->
+        val parts = line.split("|")
+        if (parts.size < 4) return@mapNotNull null
+        val id = runCatching { URLDecoder.decode(parts[0], "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val title = runCatching { URLDecoder.decode(parts[1], "UTF-8") }.getOrNull().orEmpty().ifBlank { "Custom Video" }
+        val filePath = runCatching { URLDecoder.decode(parts[2], "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val durationMs = parts[3].toLongOrNull() ?: 0L
+        VisualizerVideoItem(
+            id = id,
+            title = title,
+            isBundled = false,
+            filePath = filePath,
+            durationMs = durationMs
+        )
+    }.toList()
 }
 
 enum class VisualizerColorScheme(val label: String) {
@@ -208,6 +254,10 @@ data class VisualizerConfig(
     val modernLyricIntensity: Float = 1.0f,
     val modernLyricSpeed: Float = 1.0f,
     val modernLyricAnimationsEnabled: Boolean = true,
+    val modernLyricOffsetX: Float = 0f,
+    val modernLyricOffsetY: Float = 0f,
+    val modernLyricDragEnabled: Boolean = true,
+    val modernLyricDoubleTapStyleEnabled: Boolean = true,
     val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
     val lyricFontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,
     val lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.FLOW,
@@ -221,7 +271,9 @@ data class VisualizerConfig(
     val themeStyle: AppThemeStyle = AppThemeStyle.DARK_STUDIO,
     val customAccentHex: Long = 0xFF00E5FF,
     val favoriteStyleIndices: Set<Int> = emptySet(),
-    val favoritesOnlyMode: Boolean = false
+    val favoritesOnlyMode: Boolean = false,
+    val selectedVideoId: String = "bundled_storm_blue",
+    val userVideos: List<VisualizerVideoItem> = emptyList()
 ) {
     val activeStyle: VisualizerStyle
         get() = VisualizerStyle.entries.getOrElse(styleIndex) { VisualizerStyle.CLASSIC_BARS }
@@ -234,4 +286,9 @@ data class VisualizerConfig(
             VisualizerStyle.entries
         }
     }
+
+    fun allAvailableVideos(): List<VisualizerVideoItem> = BUNDLED_VISUALIZER_VIDEOS + userVideos
+
+    fun activeVideo(): VisualizerVideoItem =
+        allAvailableVideos().firstOrNull { it.id == selectedVideoId } ?: BUNDLED_VISUALIZER_VIDEOS.first()
 }

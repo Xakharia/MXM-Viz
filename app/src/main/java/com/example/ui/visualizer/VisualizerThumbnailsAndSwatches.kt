@@ -18,11 +18,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -228,6 +236,49 @@ fun VisualizerStyleThumbnail(
     albumColors: Pair<Color?, Color?>,
     modifier: Modifier = Modifier
 ) {
+    if (style == VisualizerStyle.VIDEO_BACKGROUND) {
+        val context = LocalContext.current
+        val activeVideo = remember(config.selectedVideoId, config.userVideos) { config.activeVideo() }
+        val videoFrame by produceState<Bitmap?>(initialValue = null, activeVideo.id, activeVideo.filePath) {
+            value = withContext(Dispatchers.IO) {
+                VideoLibraryManager.loadVideoThumbnail(context, activeVideo)
+            }
+        }
+        Box(
+            modifier = modifier.background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF0A1424), Color(0xFF150E24))
+                )
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            val bmp = videoFrame
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = style.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.58f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (bmp != null) Icons.Default.PlayCircleOutline else Icons.Default.Videocam,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        return
+    }
+
     val density = LocalDensity.current
     val thumbnail = remember(
         style.index,

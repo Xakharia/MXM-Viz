@@ -7,9 +7,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -25,13 +27,17 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -39,15 +45,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -55,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -66,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -100,12 +113,15 @@ import com.example.model.VisualizerCategory
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.model.VisualizerVideoItem
 import com.example.ui.lyrics.BigVisualizerLyricsOverlay
 import com.example.ui.lyrics.ModernKineticLyricsOverlay
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,6 +139,7 @@ fun VisualizerScreen(
     engineStatus: String,
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
+    onEnterFullscreen: () -> Unit = onToggleFullscreen,
     onTogglePlayPause: () -> Unit,
     onMediaProjectionResult: (Int, Intent) -> Unit = { _, _ -> },
     onSelectStyle: (Int) -> Unit,
@@ -149,6 +166,12 @@ fun VisualizerScreen(
         onUpdateConfig { it.copy(modernLyricAnimationStyle = it.modernLyricAnimationStyle.next()) }
         next
     },
+    onSetModernLyricPosition: (Float, Float) -> Unit = { x, y ->
+        onUpdateConfig { it.copy(modernLyricOffsetX = x, modernLyricOffsetY = y) }
+    },
+    onSelectVideo: (String) -> Unit = {},
+    onImportVideo: (Uri) -> Unit = {},
+    onDeleteVideo: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -159,6 +182,15 @@ fun VisualizerScreen(
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<VisualizerCategory?>(null) }
     var dismissedStereoCapturePrompt by remember { mutableStateOf(false) }
+
+    val pickVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                onImportVideo(uri)
+            }
+        }
+    )
 
     val projectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -243,7 +275,8 @@ fun VisualizerScreen(
             onSetBigVisualizerLyrics = onSetBigVisualizerLyrics,
             onCycleBigLyricAnimation = onCycleBigLyricAnimation,
             onSetBigLyricPosition = onSetBigLyricPosition,
-            onCycleModernAnimationStyle = onCycleModernAnimationStyle
+            onCycleModernAnimationStyle = onCycleModernAnimationStyle,
+            onSetModernLyricPosition = onSetModernLyricPosition
         )
         return
     }
@@ -295,6 +328,7 @@ fun VisualizerScreen(
                     onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
                     onSetBigLyricPosition = onSetBigLyricPosition,
                     onCycleModernAnimationStyle = onCycleModernAnimationStyle,
+                    onSetModernLyricPosition = onSetModernLyricPosition,
                     modifier = Modifier
                         .weight(1.2f)
                         .fillMaxHeight()
@@ -306,6 +340,23 @@ fun VisualizerScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (selectedCategory == VisualizerCategory.VIDEO || config.activeStyle.isVideoBackground) {
+                        VideoBackgroundLibraryCard(
+                            videos = config.allAvailableVideos(),
+                            selectedVideoId = config.selectedVideoId,
+                            onSelectVideo = { id ->
+                                onSelectStyle(VisualizerStyle.VIDEO_BACKGROUND.index)
+                                onSelectVideo(id)
+                                onEnterFullscreen()
+                            },
+                            onAddVideo = {
+                                pickVideoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            onDeleteVideo = onDeleteVideo
+                        )
+                    }
                     StyleSelectorSection(
                         styles = filteredStyles,
                         config = config,
@@ -353,6 +404,7 @@ fun VisualizerScreen(
                     onCycleLyricTransitionEffect = onCycleLyricTransitionEffect,
                     onSetBigLyricPosition = onSetBigLyricPosition,
                     onCycleModernAnimationStyle = onCycleModernAnimationStyle,
+                    onSetModernLyricPosition = onSetModernLyricPosition,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(270.dp)
@@ -360,7 +412,6 @@ fun VisualizerScreen(
 
                 val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
                     config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
-                    config.activeStyle == VisualizerStyle.ANALOG_STEREO_VU ||
                     config.activeStyle == VisualizerStyle.VFD_STEREO_VU ||
                     config.activeStyle == VisualizerStyle.GOLD_WATTS_VU
                 if (isStereoStyle &&
@@ -397,6 +448,24 @@ fun VisualizerScreen(
                             }
                         }
                     }
+                }
+
+                if (selectedCategory == VisualizerCategory.VIDEO || config.activeStyle.isVideoBackground) {
+                    VideoBackgroundLibraryCard(
+                        videos = config.allAvailableVideos(),
+                        selectedVideoId = config.selectedVideoId,
+                        onSelectVideo = { id ->
+                            onSelectStyle(VisualizerStyle.VIDEO_BACKGROUND.index)
+                            onSelectVideo(id)
+                            onEnterFullscreen()
+                        },
+                        onAddVideo = {
+                            pickVideoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        onDeleteVideo = onDeleteVideo
+                    )
                 }
 
                 StyleSelectorSection(
@@ -453,8 +522,10 @@ private fun VisualizerStageCard(
     onCycleBigLyricAnimation: () -> BigLyricAnimation,
     onSetBigLyricPosition: (Float, Float) -> Unit,
     onCycleModernAnimationStyle: () -> ModernLyricAnimationStyle,
+    onSetModernLyricPosition: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val bgColor = if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex)
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
     var bigLyricFeedback by remember { mutableStateOf<String?>(null) }
@@ -463,6 +534,18 @@ private fun VisualizerStageCard(
             delay(1600)
             bigLyricFeedback = null
         }
+    }
+
+    val activeVideo = config.activeVideo()
+    val videoPreviewThumb by produceState<Bitmap?>(
+        initialValue = null,
+        activeVideo.id,
+        activeVideo.filePath,
+        config.activeStyle
+    ) {
+        value = if (config.activeStyle.isVideoBackground) {
+            withContext(Dispatchers.IO) { VideoLibraryManager.loadVideoThumbnail(context, activeVideo) }
+        } else null
     }
 
     Surface(
@@ -482,17 +565,13 @@ private fun VisualizerStageCard(
                 config.lyricEngineStyle,
                 config.showBigVisualizerLyrics,
                 config.showLyricsOverlay,
-                config.bigLyricAnimation,
-                config.modernLyricAnimationStyle
+                config.bigLyricAnimation
             ) {
                 detectTapGestures(
                     onDoubleTap = { offset ->
                         val inCenter = offset.x in (size.width * 0.18f)..(size.width * 0.82f) &&
                             offset.y in (size.height * 0.16f)..(size.height * 0.84f)
-                        if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && inCenter) {
-                            val nextStyle = onCycleModernAnimationStyle()
-                            bigLyricFeedback = "Kinetic: ${nextStyle.label}"
-                        } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
+                        if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
                             config.showBigVisualizerLyrics &&
                             config.showLyricsOverlay &&
                             inCenter
@@ -518,35 +597,88 @@ private fun VisualizerStageCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (config.showAlbumArtBg &&
-                albumBitmap != null &&
-                !config.useOledBlackBg &&
-                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU &&
-                config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
-                config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
-            ) {
-                Image(
-                    bitmap = albumBitmap.asImageBitmap(),
-                    contentDescription = "Album artwork backdrop",
-                    contentScale = ContentScale.Crop,
+            if (config.activeStyle.isVideoBackground) {
+                if (videoPreviewThumb != null) {
+                    Image(
+                        bitmap = videoPreviewThumb!!.asImageBitmap(),
+                        contentDescription = activeVideo.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().alpha(0.75f)
+                    )
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(0.2f)
+                        .background(Color.Black.copy(alpha = 0.35f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (config.lyricEngineStyle != LyricEngineStyle.MODERN || !config.showLyricsOverlay || lyricsState.lyrics == null) {
+                        FilledTonalButton(
+                            onClick = onToggleFullscreen,
+                            modifier = Modifier.testTag("play_fullscreen_video_button")
+                        ) {
+                            Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Play Fullscreen Video: ${activeVideo.title}")
+                        }
+                    }
+                }
+            } else {
+                if (config.showAlbumArtBg &&
+                    albumBitmap != null &&
+                    !config.useOledBlackBg &&
+                    config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
+                    config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
+                ) {
+                    Image(
+                        bitmap = albumBitmap.asImageBitmap(),
+                        contentDescription = "Album artwork backdrop",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.2f)
+                    )
+                }
+
+                VisualizerCanvas(
+                    frameProvider = frameProvider,
+                    config = config,
+                    phaseProvider = phaseProvider,
+                    peaks = peaks,
+                    albumPrimary = albumColors.first,
+                    albumSecondary = albumColors.second,
+                    albumBitmap = albumBitmap,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
-            VisualizerCanvas(
-                frameProvider = frameProvider,
-                config = config,
-                phaseProvider = phaseProvider,
-                peaks = peaks,
-                albumPrimary = albumColors.first,
-                albumSecondary = albumColors.second,
-                albumBitmap = albumBitmap,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && config.showLyricsOverlay) {
+            if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && lyricsState.lyrics != null) {
+                ModernKineticLyricsOverlay(
+                    lyricsState = lyricsState,
+                    playback = playback,
+                    frame = frameProvider(),
+                    animationStyle = config.modernLyricAnimationStyle,
+                    wordMode = config.modernLyricWordMode,
+                    wordZoomEnabled = config.modernLyricWordZoomEnabled,
+                    neonStyle = config.modernLyricNeonStyle,
+                    intensity = config.modernLyricIntensity,
+                    speed = config.modernLyricSpeed,
+                    animationsEnabled = config.modernLyricAnimationsEnabled,
+                    albumPrimary = albumColors.first,
+                    albumSecondary = albumColors.second,
+                    compact = true,
+                    offsetXFrac = config.modernLyricOffsetX,
+                    offsetYFrac = config.modernLyricOffsetY,
+                    dragEnabled = config.modernLyricDragEnabled,
+                    onUpdatePosition = onSetModernLyricPosition,
+                    doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
+                    onDoubleTapLyric = {
+                        val nextStyle = onCycleModernAnimationStyle()
+                        bigLyricFeedback = "Kinetic: ${nextStyle.label}"
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && config.showLyricsOverlay) {
                 BigVisualizerLyricsOverlay(
                     lyricText = activeLyric.orEmpty(),
                     previousLyric = previousLyric,
@@ -592,7 +724,11 @@ private fun VisualizerStageCard(
                     color = Color.Black.copy(alpha = 0.55f)
                 ) {
                     Text(
-                        text = "${config.activeStyle.title} • ${peakDb.toInt()} dB",
+                        text = if (config.activeStyle.isVideoBackground) {
+                            "Video • ${activeVideo.title}"
+                        } else {
+                            "${config.activeStyle.title} • ${peakDb.toInt()} dB"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -635,44 +771,23 @@ private fun VisualizerStageCard(
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
             ) {
-                if (config.showLyricsOverlay) {
-                    if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
-                        if (lyricsState.lyrics != null) {
-                            ModernKineticLyricsOverlay(
-                                lyricsState = lyricsState,
-                                playback = playback,
-                                frame = frameProvider(),
-                                animationStyle = config.modernLyricAnimationStyle,
-                                wordMode = config.modernLyricWordMode,
-                                wordZoomEnabled = config.modernLyricWordZoomEnabled,
-                                neonStyle = config.modernLyricNeonStyle,
-                                intensity = config.modernLyricIntensity,
-                                speed = config.modernLyricSpeed,
-                                animationsEnabled = config.modernLyricAnimationsEnabled,
-                                albumPrimary = albumColors.first,
-                                albumSecondary = albumColors.second,
-                                compact = true,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
-                        }
-                    } else if (!config.showBigVisualizerLyrics) {
-                        TimedLyricBannerHost(
-                            lyricText = activeLyric,
-                            previousLyric = previousLyric,
-                            nextLyric = nextLyric,
-                            fontSize = config.lyricFontSize,
-                            transitionEffect = config.lyricTransitionEffect,
-                            visualEffect = config.lyricVisualEffect,
-                            onCycleFontSize = onCycleLyricFontSize,
-                            onCycleTransitionEffect = onCycleLyricTransitionEffect,
-                            fontFamily = config.lyricFontFamily,
-                            onLongClickBanner = {
-                                onSetBigVisualizerLyrics(true)
-                                bigLyricFeedback = "Big Lyrics: ${config.bigLyricAnimation.label}"
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
+                if (config.showLyricsOverlay && config.lyricEngineStyle == LyricEngineStyle.CLASSIC && !config.showBigVisualizerLyrics) {
+                    TimedLyricBannerHost(
+                        lyricText = activeLyric,
+                        previousLyric = previousLyric,
+                        nextLyric = nextLyric,
+                        fontSize = config.lyricFontSize,
+                        transitionEffect = config.lyricTransitionEffect,
+                        visualEffect = config.lyricVisualEffect,
+                        onCycleFontSize = onCycleLyricFontSize,
+                        onCycleTransitionEffect = onCycleLyricTransitionEffect,
+                        fontFamily = config.lyricFontFamily,
+                        onLongClickBanner = {
+                            onSetBigVisualizerLyrics(true)
+                            bigLyricFeedback = "Big Lyrics: ${config.bigLyricAnimation.label}"
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                 }
 
                 Row(
@@ -945,6 +1060,171 @@ private fun SliderParam(label: String, value: Float, range: ClosedFloatingPointR
 }
 
 @Composable
+private fun VideoBackgroundLibraryCard(
+    videos: List<VisualizerVideoItem>,
+    selectedVideoId: String,
+    onSelectVideo: (String) -> Unit,
+    onAddVideo: () -> Unit,
+    onDeleteVideo: (String) -> Unit
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("video_background_library_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VideoLibrary,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Looped Video Backgrounds",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onAddVideo,
+                    modifier = Modifier.testTag("add_video_visualizer_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Video")
+                }
+            }
+            Text(
+                text = "Plays fullscreen & muted. Landscape (16:9) or portrait (9:16) videos auto-rotate 90° to fill your screen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            videos.forEach { item ->
+                val isSelected = item.id == selectedVideoId
+                val thumbBitmap by produceState<Bitmap?>(
+                    initialValue = null,
+                    item.id,
+                    item.filePath
+                ) {
+                    value = withContext(Dispatchers.IO) {
+                        VideoLibraryManager.loadVideoThumbnail(context, item)
+                    }
+                }
+                Surface(
+                    onClick = { onSelectVideo(item.id) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("video_item_${item.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 64.dp, height = 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (thumbBitmap != null) {
+                                Image(
+                                    bitmap = thumbBitmap!!.asImageBitmap(),
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Movie,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.7f)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val durSec = (item.durationMs / 1000L).coerceAtLeast(0L)
+                            Text(
+                                text = buildString {
+                                    append(if (item.isBundled) "Built-in Loop" else "Custom Video")
+                                    if (durSec > 0L) append(" • ${durSec}s")
+                                    append(" • Tap for Fullscreen")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Active video",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (!item.isBundled) {
+                            IconButton(
+                                onClick = { onDeleteVideo(item.id) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("delete_video_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Delete ${item.title}",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FullscreenVisualizerStage(
     frameProvider: () -> AudioAnalysisFrame,
     config: VisualizerConfig,
@@ -963,7 +1243,8 @@ private fun FullscreenVisualizerStage(
     onSetBigVisualizerLyrics: (Boolean) -> Unit,
     onCycleBigLyricAnimation: () -> BigLyricAnimation,
     onSetBigLyricPosition: (Float, Float) -> Unit,
-    onCycleModernAnimationStyle: () -> ModernLyricAnimationStyle
+    onCycleModernAnimationStyle: () -> ModernLyricAnimationStyle,
+    onSetModernLyricPosition: (Float, Float) -> Unit
 ) {
     var showHud by remember { mutableStateOf(true) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -991,51 +1272,15 @@ private fun FullscreenVisualizerStage(
         lyricsState.lyrics?.lines?.getOrNull(activeIdx + 1)?.text?.takeIf { it.isNotBlank() }
     } else null
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (config.useOledBlackBg) Color.Black else Color(config.backgroundHex))
+            .background(if (config.useOledBlackBg || config.activeStyle.isVideoBackground) Color.Black else Color(config.backgroundHex))
+            .clipToBounds()
     ) {
-        AnimatedVisibility(visible = showHud) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconButton(
-                        onClick = onTogglePlayPause,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .background(Color.Black, CircleShape)
-                            .border(1.5.dp, Color(0xFF2196F3), CircleShape)
-                    ) {
-                        Icon(
-                            if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play or pause",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(
-                        onClick = onExitFullscreen,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                            .testTag("exit_fullscreen_button")
-                    ) {
-                        Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
-                    }
-                }
-            }
-        }
-
         Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds()
+                .fillMaxSize()
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccum = 0f },
@@ -1051,18 +1296,14 @@ private fun FullscreenVisualizerStage(
                     config.lyricEngineStyle,
                     config.showBigVisualizerLyrics,
                     config.showLyricsOverlay,
-                    config.bigLyricAnimation,
-                    config.modernLyricAnimationStyle
+                    config.bigLyricAnimation
                 ) {
                     detectTapGestures(
                         onTap = { showHud = !showHud },
                         onDoubleTap = { offset ->
                             val inCenter = offset.x in (size.width * 0.18f)..(size.width * 0.82f) &&
                                 offset.y in (size.height * 0.16f)..(size.height * 0.84f)
-                            if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && inCenter) {
-                                val nextStyle = onCycleModernAnimationStyle()
-                                bigLyricFeedback = "Kinetic: ${nextStyle.label}"
-                            } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
+                            if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
                                 config.showBigVisualizerLyrics &&
                                 config.showLyricsOverlay &&
                                 inCenter
@@ -1084,84 +1325,144 @@ private fun FullscreenVisualizerStage(
                     )
                 }
         ) {
-            if (config.showAlbumArtBg &&
-                albumBitmap != null &&
-                !config.useOledBlackBg &&
-                config.activeStyle != VisualizerStyle.ANALOG_STEREO_VU &&
-                config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
-                config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
-            ) {
-                Image(
-                    bitmap = albumBitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().alpha(0.18f)
+            if (config.activeStyle.isVideoBackground) {
+                LoopedVideoBackgroundSurface(
+                    video = config.activeVideo(),
+                    modifier = Modifier.fillMaxSize()
                 )
-            }
-            VisualizerCanvas(
-                frameProvider = frameProvider,
-                config = config,
-                phaseProvider = phaseProvider,
-                peaks = peaks,
-                albumPrimary = albumColors.first,
-                albumSecondary = albumColors.second,
-                albumBitmap = albumBitmap,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (config.showLyricsOverlay && lyricsState.lyrics != null) {
-                if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
-                    ModernKineticLyricsOverlay(
-                        lyricsState = lyricsState,
-                        playback = playback,
-                        frame = frameProvider(),
-                        animationStyle = config.modernLyricAnimationStyle,
-                        wordMode = config.modernLyricWordMode,
-                        wordZoomEnabled = config.modernLyricWordZoomEnabled,
-                        neonStyle = config.modernLyricNeonStyle,
-                        intensity = config.modernLyricIntensity,
-                        speed = config.modernLyricSpeed,
-                        animationsEnabled = config.modernLyricAnimationsEnabled,
-                        albumPrimary = albumColors.first,
-                        albumSecondary = albumColors.second,
-                        compact = false,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 24.dp, vertical = 16.dp)
-                    )
-                } else if (config.showBigVisualizerLyrics) {
-                    BigVisualizerLyricsOverlay(
-                        lyricText = activeLyric.orEmpty(),
-                        previousLyric = previousLyric,
-                        nextLyric = nextLyric,
-                        config = config,
-                        albumBitmap = albumBitmap,
-                        albumPrimary = albumColors.first,
-                        albumSecondary = albumColors.second,
-                        onUpdatePosition = onSetBigLyricPosition,
-                        modifier = Modifier.fillMaxSize()
+            } else {
+                if (config.showAlbumArtBg &&
+                    albumBitmap != null &&
+                    !config.useOledBlackBg &&
+                    config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
+                    config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
+                ) {
+                    Image(
+                        bitmap = albumBitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().alpha(0.18f)
                     )
                 }
+                VisualizerCanvas(
+                    frameProvider = frameProvider,
+                    config = config,
+                    phaseProvider = phaseProvider,
+                    peaks = peaks,
+                    albumPrimary = albumColors.first,
+                    albumSecondary = albumColors.second,
+                    albumBitmap = albumBitmap,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = bigLyricFeedback != null,
-                modifier = Modifier.align(Alignment.Center)
+        }
+
+        if (config.showLyricsOverlay && lyricsState.lyrics != null) {
+            if (config.lyricEngineStyle == LyricEngineStyle.MODERN) {
+                ModernKineticLyricsOverlay(
+                    lyricsState = lyricsState,
+                    playback = playback,
+                    frame = frameProvider(),
+                    animationStyle = config.modernLyricAnimationStyle,
+                    wordMode = config.modernLyricWordMode,
+                    wordZoomEnabled = config.modernLyricWordZoomEnabled,
+                    neonStyle = config.modernLyricNeonStyle,
+                    intensity = config.modernLyricIntensity,
+                    speed = config.modernLyricSpeed,
+                    animationsEnabled = config.modernLyricAnimationsEnabled,
+                    albumPrimary = albumColors.first,
+                    albumSecondary = albumColors.second,
+                    compact = false,
+                    offsetXFrac = config.modernLyricOffsetX,
+                    offsetYFrac = config.modernLyricOffsetY,
+                    dragEnabled = config.modernLyricDragEnabled,
+                    onUpdatePosition = onSetModernLyricPosition,
+                    doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
+                    onDoubleTapLyric = {
+                        val nextStyle = onCycleModernAnimationStyle()
+                        bigLyricFeedback = "Kinetic: ${nextStyle.label}"
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                )
+            } else if (config.showBigVisualizerLyrics) {
+                BigVisualizerLyricsOverlay(
+                    lyricText = activeLyric.orEmpty(),
+                    previousLyric = previousLyric,
+                    nextLyric = nextLyric,
+                    config = config,
+                    albumBitmap = albumBitmap,
+                    albumPrimary = albumColors.first,
+                    albumSecondary = albumColors.second,
+                    onUpdatePosition = onSetBigLyricPosition,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                )
+            }
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = bigLyricFeedback != null,
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.82f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Black.copy(alpha = 0.82f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                Text(
+                    text = bigLyricFeedback.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showHud,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .background(Color.Black, CircleShape)
+                        .border(1.5.dp, Color(0xFF2196F3), CircleShape)
                 ) {
-                    Text(
-                        text = bigLyricFeedback.orEmpty(),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    Icon(
+                        if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play or pause",
+                        tint = Color.White
                     )
+                }
+                IconButton(
+                    onClick = onExitFullscreen,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                        .testTag("exit_fullscreen_button")
+                ) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
                 }
             }
         }
 
-        AnimatedVisibility(visible = showHud) {
+        AnimatedVisibility(
+            visible = showHud,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

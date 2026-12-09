@@ -16,8 +16,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
@@ -59,6 +57,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -94,7 +94,6 @@ private val NeonWhite = Color(0xFFF8FAFF)
 private val NeonCyan = Color(0xFF38F2FF)
 private val NeonViolet = Color(0xFFA76BFF)
 private val NeonMagenta = Color(0xFFFF4DA6)
-private val ObsidianNight = Color(0xFF05060D)
 
 private val CinematicEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val CinematicExitEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
@@ -263,6 +262,12 @@ fun ModernKineticLyricsStage(
     modifier: Modifier = Modifier,
     wordZoomEnabled: Boolean = true,
     neonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
+    offsetXFrac: Float = 0f,
+    offsetYFrac: Float = 0f,
+    dragEnabled: Boolean = true,
+    onUpdatePosition: ((Float, Float) -> Unit)? = null,
+    doubleTapStyleEnabled: Boolean = true,
+    onDoubleTapLyric: (() -> Unit)? = null,
     onSeekToLine: ((Long) -> Unit)? = null
 ) {
     val envelope = rememberKineticAudioEnvelope(frame, playback.isPlaying, animationsEnabled)
@@ -276,12 +281,21 @@ fun ModernKineticLyricsStage(
     val nextLine1 = if (activeIdx >= 0) lines.getOrNull(activeIdx + 1) else lines.firstOrNull()
     val nextLine2 = if (activeIdx >= 0) lines.getOrNull(activeIdx + 2) else lines.getOrNull(1)
 
+    var dragFracX by remember { mutableFloatStateOf(offsetXFrac.coerceIn(-0.42f, 0.42f)) }
+    var dragFracY by remember { mutableFloatStateOf(offsetYFrac.coerceIn(-0.42f, 0.42f)) }
+    LaunchedEffect(offsetXFrac, offsetYFrac) {
+        dragFracX = offsetXFrac.coerceIn(-0.42f, 0.42f)
+        dragFracY = offsetYFrac.coerceIn(-0.42f, 0.42f)
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianNight)
             .testTag("modern_kinetic_lyrics_stage")
     ) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val compactHeight = maxHeight < 340.dp
         val focalSp = when {
             isFullscreen && maxWidth > 620.dp -> 34f
@@ -291,15 +305,8 @@ fun ModernKineticLyricsStage(
         }
         val contextSp = (focalSp * 0.62f).coerceIn(13f, 20f)
 
-        ModernCinematicBackdrop(
-            envelope = envelope,
-            animationStyle = animationStyle,
-            intensity = intensity,
-            animationsEnabled = animationsEnabled,
-            albumPrimary = albumPrimary,
-            albumSecondary = albumSecondary,
-            modifier = Modifier.fillMaxSize()
-        )
+        val currentOnDoubleTap by rememberUpdatedState(onDoubleTapLyric)
+        val currentOnUpdatePosition by rememberUpdatedState(onUpdatePosition)
 
         when {
             lyricsState.isLoading -> {
@@ -336,10 +343,43 @@ fun ModernKineticLyricsStage(
                 }
             }
             else -> {
+                val dragModifier = if (dragEnabled) {
+                    Modifier.pointerInput(widthPx, heightPx, dragEnabled) {
+                        detectDragGestures(
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragFracX = (dragFracX + dragAmount.x / widthPx).coerceIn(-0.42f, 0.42f)
+                                dragFracY = (dragFracY + dragAmount.y / heightPx).coerceIn(-0.42f, 0.42f)
+                            },
+                            onDragEnd = {
+                                currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
+                            },
+                            onDragCancel = {
+                                currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
+                            }
+                        )
+                    }
+                } else Modifier
+
+                val tapModifier = if (doubleTapStyleEnabled && onDoubleTapLyric != null) {
+                    Modifier.pointerInput(doubleTapStyleEnabled) {
+                        detectTapGestures(
+                            onDoubleTap = { currentOnDoubleTap?.invoke() }
+                        )
+                    }
+                } else Modifier
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = if (isFullscreen) 32.dp else 22.dp, vertical = 20.dp),
+                        .padding(horizontal = if (isFullscreen) 32.dp else 22.dp, vertical = 20.dp)
+                        .graphicsLayer {
+                            translationX = dragFracX * widthPx
+                            translationY = dragFracY * heightPx
+                        }
+                        .then(dragModifier)
+                        .then(tapModifier)
+                        .testTag("modern_kinetic_lyrics_content"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -449,6 +489,7 @@ fun ModernKineticLyricsStage(
 
 /**
  * Reusable stage overlay for Car Dashboard & Visualizer screens when Modern mode is active.
+ * Background-free transparent typography supporting drag-and-drop positioning and double-tap style switching.
  */
 @Composable
 fun ModernKineticLyricsOverlay(
@@ -465,7 +506,13 @@ fun ModernKineticLyricsOverlay(
     compact: Boolean,
     modifier: Modifier = Modifier,
     wordZoomEnabled: Boolean = true,
-    neonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH
+    neonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
+    offsetXFrac: Float = 0f,
+    offsetYFrac: Float = 0f,
+    dragEnabled: Boolean = true,
+    onUpdatePosition: ((Float, Float) -> Unit)? = null,
+    doubleTapStyleEnabled: Boolean = true,
+    onDoubleTapLyric: (() -> Unit)? = null
 ) {
     val envelope = rememberKineticAudioEnvelope(frame, playback.isPlaying, animationsEnabled)
     val clockProvider = rememberSyncedLyricClockMs(playback, lyricsState.syncOffsetMs)
@@ -477,12 +524,23 @@ fun ModernKineticLyricsOverlay(
     val prevLine = if (activeIdx > 0) lines.getOrNull(activeIdx - 1) else null
     val nextLine = if (activeIdx >= 0) lines.getOrNull(activeIdx + 1) else null
 
+    var dragFracX by remember { mutableFloatStateOf(offsetXFrac.coerceIn(-0.42f, 0.42f)) }
+    var dragFracY by remember { mutableFloatStateOf(offsetYFrac.coerceIn(-0.42f, 0.42f)) }
+    LaunchedEffect(offsetXFrac, offsetYFrac) {
+        dragFracX = offsetXFrac.coerceIn(-0.42f, 0.42f)
+        dragFracY = offsetYFrac.coerceIn(-0.42f, 0.42f)
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .testTag("modern_kinetic_lyrics_overlay"),
         contentAlignment = Alignment.Center
     ) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(with(density) { 120.dp.toPx() })
+
         val focalSp = if (compact) {
             (maxWidth.value * 0.052f).coerceIn(17f, 24f)
         } else {
@@ -490,8 +548,34 @@ fun ModernKineticLyricsOverlay(
         }
         val contextSp = (focalSp * 0.62f).coerceIn(12f, 18f)
 
-        val backdropPrimary = albumPrimary ?: NeonCyan
-        val backdropSecondary = albumSecondary ?: NeonViolet
+        val currentOnDoubleTap by rememberUpdatedState(onDoubleTapLyric)
+        val currentOnUpdatePosition by rememberUpdatedState(onUpdatePosition)
+
+        val dragModifier = if (dragEnabled) {
+            Modifier.pointerInput(widthPx, heightPx, dragEnabled) {
+                detectDragGestures(
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragFracX = (dragFracX + dragAmount.x / widthPx).coerceIn(-0.42f, 0.42f)
+                        dragFracY = (dragFracY + dragAmount.y / heightPx).coerceIn(-0.42f, 0.42f)
+                    },
+                    onDragEnd = {
+                        currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
+                    },
+                    onDragCancel = {
+                        currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
+                    }
+                )
+            }
+        } else Modifier
+
+        val tapModifier = if (doubleTapStyleEnabled && onDoubleTapLyric != null) {
+            Modifier.pointerInput(doubleTapStyleEnabled) {
+                detectTapGestures(
+                    onDoubleTap = { currentOnDoubleTap?.invoke() }
+                )
+            }
+        } else Modifier
 
         AnimatedVisibility(
             visible = activeLine != null,
@@ -501,17 +585,14 @@ fun ModernKineticLyricsOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFF070914).copy(alpha = if (compact) 0.78f else 0.62f),
-                                Color(0xFF05060D).copy(alpha = if (compact) 0.52f else 0.24f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .padding(horizontal = 18.dp, vertical = if (compact) 12.dp else 20.dp),
+                    .graphicsLayer {
+                        translationX = dragFracX * widthPx
+                        translationY = dragFracY * heightPx
+                    }
+                    .then(dragModifier)
+                    .then(tapModifier)
+                    .padding(horizontal = 18.dp, vertical = if (compact) 8.dp else 16.dp)
+                    .testTag("modern_kinetic_lyric_interactive_container"),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)
             ) {
@@ -519,8 +600,8 @@ fun ModernKineticLyricsOverlay(
                     KineticContextLine(
                         text = prevLine.text,
                         fontSp = contextSp,
-                        alpha = 0.34f,
-                        blurPx = if (animationsEnabled) 1.8f else 0f
+                        alpha = 0.42f,
+                        blurPx = if (animationsEnabled) 1.5f else 0f
                     )
                 }
 
@@ -536,26 +617,6 @@ fun ModernKineticLyricsOverlay(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    // Subtle atmospheric cyan/magenta glow aura behind focal overlay line
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        if (!animationsEnabled) return@Canvas
-                        val pulseAlpha = (0.14f + envelope.bassSmooth * 0.14f + envelope.beatPulse * 0.16f) *
-                            intensity.coerceIn(0.2f, 1.4f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    backdropPrimary.copy(alpha = (pulseAlpha * 0.7f).coerceIn(0f, 0.42f)),
-                                    backdropSecondary.copy(alpha = (pulseAlpha * 0.45f).coerceIn(0f, 0.30f)),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.5f, size.height * 0.5f),
-                                radius = (size.width * 0.48f).coerceAtLeast(40f)
-                            ),
-                            radius = (size.width * 0.48f).coerceAtLeast(40f),
-                            center = Offset(size.width * 0.5f, size.height * 0.5f)
-                        )
-                    }
-
                     KineticAnimatedLineHost(
                         target = activeLine?.let { KineticLineTarget(activeIdx, it, isSynced) },
                         clockProvider = clockProvider,
@@ -577,80 +638,12 @@ fun ModernKineticLyricsOverlay(
                     KineticContextLine(
                         text = nextLine.text,
                         fontSp = contextSp,
-                        alpha = 0.36f,
-                        blurPx = if (animationsEnabled) 1.5f else 0f
+                        alpha = 0.44f,
+                        blurPx = if (animationsEnabled) 1.2f else 0f
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ModernCinematicBackdrop(
-    envelope: KineticAudioEnvelope,
-    animationStyle: ModernLyricAnimationStyle,
-    intensity: Float,
-    animationsEnabled: Boolean,
-    albumPrimary: Color?,
-    albumSecondary: Color?,
-    modifier: Modifier = Modifier
-) {
-    val c1 = albumPrimary ?: NeonCyan
-    val c2 = albumSecondary ?: NeonViolet
-    Canvas(modifier = modifier) {
-        drawRect(color = ObsidianNight)
-        val w = size.width
-        val h = size.height
-        if (w <= 2f || h <= 2f) return@Canvas
-
-        val t = if (animationsEnabled) envelope.ambientPhase else 0f
-        val styleBoost = when (animationStyle) {
-            ModernLyricAnimationStyle.CINEMATIC -> 1.1f
-            ModernLyricAnimationStyle.FLOW -> 0.95f
-            ModernLyricAnimationStyle.PULSE -> 1.25f
-            ModernLyricAnimationStyle.MINIMAL -> 0.45f
-        }
-        val audioBoost = if (animationsEnabled) {
-            (0.18f + envelope.bassSmooth * 0.16f + envelope.beatPulse * 0.20f) * intensity * styleBoost
-        } else {
-            0.14f
-        }
-
-        val cx1 = w * (0.28f + 0.14f * sin(t * 0.7f))
-        val cy1 = h * (0.34f + 0.10f * cos(t * 0.5f))
-        val r1 = max(w, h) * (0.58f + envelope.bassSmooth * 0.12f * intensity)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    NeonCyan.copy(alpha = (audioBoost * 0.55f).coerceIn(0.04f, 0.32f)),
-                    c1.copy(alpha = (audioBoost * 0.35f).coerceIn(0.02f, 0.22f)),
-                    Color.Transparent
-                ),
-                center = Offset(cx1, cy1),
-                radius = r1
-            ),
-            radius = r1,
-            center = Offset(cx1, cy1)
-        )
-
-        val cx2 = w * (0.72f + 0.12f * cos(t * 0.6f))
-        val cy2 = h * (0.64f + 0.12f * sin(t * 0.45f))
-        val r2 = max(w, h) * (0.62f + envelope.energySmooth * 0.10f * intensity)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    NeonViolet.copy(alpha = (audioBoost * 0.50f).coerceIn(0.04f, 0.30f)),
-                    NeonMagenta.copy(alpha = (audioBoost * 0.28f).coerceIn(0.02f, 0.18f)),
-                    c2.copy(alpha = (audioBoost * 0.18f).coerceIn(0.01f, 0.12f)),
-                    Color.Transparent
-                ),
-                center = Offset(cx2, cy2),
-                radius = r2
-            ),
-            radius = r2,
-            center = Offset(cx2, cy2)
-        )
     }
 }
 
@@ -1164,7 +1157,12 @@ private fun KineticContextLine(
                 lineHeight = (fontSp * 1.22f).sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
-                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content
+                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    offset = Offset(0f, 2f),
+                    blurRadius = 8f
+                )
             ),
             color = NeonWhite.copy(alpha = alpha),
             maxLines = 1,

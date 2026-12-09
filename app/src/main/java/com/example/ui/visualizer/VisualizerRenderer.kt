@@ -75,6 +75,10 @@ fun VisualizerCanvas(
     albumBitmap: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
+    if (config.activeStyle.isVideoBackground) {
+        Box(modifier = modifier)
+        return
+    }
     val glow = config.glowBlur.coerceIn(0f, 1f)
     val albumImageBitmap = remember(albumBitmap) { albumBitmap?.asImageBitmap() }
     Box(modifier = modifier) {
@@ -98,7 +102,7 @@ fun VisualizerCanvas(
                 )
             }
         }
-        val useCrispForeground = config.activeStyle.isStereoMeter || config.activeStyle.isAtmosphericShaderStyle
+        val useCrispForeground = config.activeStyle.isStereoMeter
         val mainCanvasModifier = if (useCrispForeground) {
             Modifier.fillMaxSize()
         } else {
@@ -409,7 +413,7 @@ fun DrawScope.renderVisualizerFrame(
         }
     }
 
-    if (glow > 0.05f && isGlowPass && !config.activeStyle.isAtmosphericShaderStyle) {
+    if (glow > 0.05f && isGlowPass && !config.activeStyle.isVideoBackground) {
         // Soft ambient beat-reactive bloom halo behind the active visualizer
         val center = Offset(size.width * 0.5f, size.height * 0.52f)
         val bloomRadius = min(size.width, size.height) * (0.55f + frame.bass * 0.22f + frame.beatIntensity * 0.14f)
@@ -434,32 +438,18 @@ fun DrawScope.renderVisualizerFrame(
         VisualizerStyle.LIQUID_CONTOUR -> drawLiquidContour(spec, palette, intensity, phase)
         VisualizerStyle.CIRCULAR_SPECTRUM -> drawCircularSpectrum(spec, palette, intensity, phase, frame.beatIntensity)
         VisualizerStyle.DUAL_RING -> drawDualRing(spec, palette, intensity, phase, frame.bass, frame.treble)
-        VisualizerStyle.RADIAL_SUNBURST -> drawRadialSunburst(spec, palette, intensity, phase, frame.beatIntensity)
         VisualizerStyle.OSCILLOSCOPE -> drawOscilloscope(frame.waveform, palette, intensity, frame.beatIntensity)
         VisualizerStyle.RIBBON_FLOW -> drawRibbonFlow(spec, frame.waveform, palette, intensity, phase)
-        VisualizerStyle.TERRAIN_GRID -> drawTerrainGrid(spec, palette, intensity, phase, frame.beatIntensity)
         VisualizerStyle.PARTICLE_CONSTELLATION -> drawParticleConstellation(spec, palette, intensity, phase, frame.beatIntensity)
-        VisualizerStyle.EMBER_VORTEX -> drawEmberVortex(spec, palette, intensity, phase, frame.mid)
         VisualizerStyle.KALEIDOSCOPE -> drawKaleidoscope(spec, palette, intensity, phase, frame.rms)
         VisualizerStyle.HEX_MATRIX -> drawHexMatrix(spec, palette, intensity, phase)
         VisualizerStyle.PSYCHEDELIC_PLASMA -> drawPsychedelicPlasma(spec, palette, intensity, phase, frame.bass)
-        VisualizerStyle.LAVA_AURORA -> drawLavaAurora(spec, palette, intensity, phase, frame.rms)
         VisualizerStyle.WINAMP_PEAK -> drawWinampPeak(spec, peaks, palette, intensity)
         VisualizerStyle.CRT_PHOSPHOR -> drawCrtPhosphor(frame.waveform, palette, intensity, phase)
         VisualizerStyle.PIXEL_MATRIX -> drawPixelMatrix(spec, palette, intensity)
-        VisualizerStyle.SOLAR_HALO -> drawSolarHalo(spec, palette, intensity, phase, frame.bass, frame.beatIntensity)
-        VisualizerStyle.ORBITAL_GYRO -> drawOrbitalGyro(frame, palette, intensity, phase)
         VisualizerStyle.AUTO_MINIMAL -> drawAutoMinimal(frame, palette, intensity, phase)
         VisualizerStyle.STEREO_LED_VERTICAL -> drawStereoLedVertical(frame, peaks, intensity, isGlowPass, glow)
         VisualizerStyle.STEREO_LED_HORIZONTAL -> drawStereoLedHorizontal(frame, peaks, intensity, isGlowPass, glow)
-        VisualizerStyle.ANALOG_STEREO_VU -> drawAnalogStereoVu(
-            frame = frame,
-            peaks = peaks,
-            intensity = intensity,
-            isGlowPass = isGlowPass,
-            glow = glow,
-            albumImageBitmap = if (config.showAlbumArtBg && !config.useOledBlackBg) albumImageBitmap else null
-        )
         VisualizerStyle.VFD_STEREO_VU -> drawVfdStereoVu(
             frame = frame,
             peaks = peaks,
@@ -474,27 +464,7 @@ fun DrawScope.renderVisualizerFrame(
             isGlowPass = isGlowPass,
             glow = glow
         )
-        VisualizerStyle.STORM_VIOLET_ROSE,
-        VisualizerStyle.STORM_CYBER_BLUE,
-        VisualizerStyle.STORM_EMERALD_VOLT,
-        VisualizerStyle.STORM_MAGMA_PLASMA -> drawLightningStormVisualizer(
-            style = config.activeStyle,
-            frame = frame,
-            config = config,
-            palette = palette,
-            phase = phase,
-            peaks = peaks,
-            intensity = intensity,
-            isGlowPass = isGlowPass
-        )
-        VisualizerStyle.NEBULA_SMOKE -> drawNebulaSmokeVisualizer(
-            frame = frame,
-            config = config,
-            palette = palette,
-            phase = phase,
-            intensity = intensity,
-            isGlowPass = isGlowPass
-        )
+        VisualizerStyle.VIDEO_BACKGROUND -> Unit
     }
 }
 
@@ -704,43 +674,6 @@ private fun DrawScope.drawDualRing(
     }
 }
 
-private fun DrawScope.drawRadialSunburst(
-    spec: FloatArray,
-    palette: VisualizerPalette,
-    intensity: Float,
-    phase: Float,
-    beat: Float
-) {
-    val center = Offset(size.width / 2f, size.height / 2f)
-    val maxR = min(size.width, size.height) * 0.47f
-    val rays = 36
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(palette.primary.copy(alpha = 0.45f + beat * 0.4f), Color.Transparent),
-            center = center,
-            radius = maxR * 0.78f
-        ),
-        radius = maxR * 0.78f,
-        center = center
-    )
-    for (i in 0 until rays) {
-        val ang = (i.toFloat() / rays) * 2f * PI.toFloat() + phase * 0.25f
-        val mag = (spec[(i * 2) % spec.size] * intensity).coerceIn(0.08f, 1f)
-        val r = maxR * (0.25f + mag * 0.75f)
-        drawLine(
-            brush = Brush.linearGradient(
-                listOf(palette.highlight, lerp(palette.primary, palette.tertiary, i.toFloat() / rays)),
-                start = center,
-                end = Offset(center.x + cos(ang) * r, center.y + sin(ang) * r)
-            ),
-            start = center,
-            end = Offset(center.x + cos(ang) * r, center.y + sin(ang) * r),
-            strokeWidth = 3.5f + mag * 5f,
-            cap = StrokeCap.Round
-        )
-    }
-}
-
 private fun DrawScope.drawOscilloscope(
     waveform: FloatArray,
     palette: VisualizerPalette,
@@ -829,57 +762,6 @@ private fun DrawScope.drawRibbonFlow(
     }
 }
 
-private fun DrawScope.drawTerrainGrid(
-    spec: FloatArray,
-    palette: VisualizerPalette,
-    intensity: Float,
-    phase: Float,
-    beat: Float
-) {
-    val horizonY = size.height * 0.36f
-    val rows = 10
-    val cols = 16
-    for (r in 0 until rows) {
-        val depth = (r.toFloat() / rows)
-        val yBase = horizonY + depth * depth * (size.height - horizonY)
-        val path = Path()
-        var prevX = 0f
-        var prevY = yBase
-        for (c in 0..cols) {
-            val nx = c.toFloat() / cols
-            val perspectiveX = size.width * 0.5f + (nx - 0.5f) * size.width * (0.35f + depth * 0.9f)
-            val mag = spec[((c + r * 3) % spec.size)] * intensity
-            val elevation = mag * (45f * depth + 10f) * (1f + beat * 0.3f)
-            val y = yBase - elevation
-            if (c == 0) {
-                path.moveTo(perspectiveX, y)
-            } else {
-                path.quadraticTo(prevX, prevY, (prevX + perspectiveX) * 0.5f, (prevY + y) * 0.5f)
-            }
-            prevX = perspectiveX
-            prevY = y
-        }
-        path.lineTo(prevX, prevY)
-        drawPath(
-            path,
-            color = lerp(palette.secondary, palette.primary, depth).copy(alpha = 0.42f + depth * 0.52f),
-            style = Stroke(width = 2.2f + depth * 2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
-    // Soft sun disc with outer bloom
-    val sunR = min(size.width, size.height) * (0.13f + beat * 0.02f)
-    val sunCenter = Offset(size.width * 0.5f, horizonY - sunR * 0.35f + sin(phase) * 3f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(palette.tertiary.copy(alpha = 0.85f), palette.secondary.copy(alpha = 0.38f), Color.Transparent),
-            center = sunCenter,
-            radius = sunR * 1.45f
-        ),
-        radius = sunR * 1.45f,
-        center = sunCenter
-    )
-}
-
 private fun DrawScope.drawParticleConstellation(
     spec: FloatArray,
     palette: VisualizerPalette,
@@ -915,36 +797,6 @@ private fun DrawScope.drawParticleConstellation(
             ),
             radius = r * 1.45f,
             center = pts[i]
-        )
-    }
-}
-
-private fun DrawScope.drawEmberVortex(
-    spec: FloatArray,
-    palette: VisualizerPalette,
-    intensity: Float,
-    phase: Float,
-    mid: Float
-) {
-    val center = Offset(size.width / 2f, size.height / 2f)
-    val maxR = min(size.width, size.height) * 0.45f
-    val particles = 56
-    for (i in 0 until particles) {
-        val t = i.toFloat() / particles
-        val angle = t * 14f + phase * (1.2f + mid * 1.4f)
-        val mag = spec[i % spec.size] * intensity
-        val r = maxR * (0.1f + t * 0.85f) + mag * 18f
-        val pos = Offset(center.x + cos(angle) * r, center.y + sin(angle) * r)
-        val orbR = (4.5f + mag * 11f).coerceAtLeast(3f)
-        val c = lerp(palette.tertiary, palette.primary, t)
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(c.copy(alpha = 0.95f), c.copy(alpha = 0.40f), Color.Transparent),
-                center = pos,
-                radius = orbR * 1.45f
-            ),
-            radius = orbR * 1.45f,
-            center = pos
         )
     }
 }

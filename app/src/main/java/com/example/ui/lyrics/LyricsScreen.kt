@@ -21,11 +21,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -157,6 +160,12 @@ fun LyricsScreen(
     modernIntensity: Float = 1.0f,
     modernSpeed: Float = 1.0f,
     modernAnimationsEnabled: Boolean = true,
+    modernOffsetX: Float = 0f,
+    modernOffsetY: Float = 0f,
+    modernDragEnabled: Boolean = true,
+    modernDoubleTapStyleEnabled: Boolean = true,
+    isFullscreen: Boolean? = null,
+    onSetFullscreen: ((Boolean) -> Unit)? = null,
     frame: AudioAnalysisFrame = AudioAnalysisFrame(),
     albumColors: Pair<Color?, Color?> = null to null,
     onSelectEngineStyle: (LyricEngineStyle) -> Unit = {},
@@ -168,10 +177,19 @@ fun LyricsScreen(
     onSetModernIntensity: (Float) -> Unit = {},
     onSetModernSpeed: (Float) -> Unit = {},
     onSetModernAnimationsEnabled: (Boolean) -> Unit = {},
+    onSetModernPosition: (Float, Float) -> Unit = { _, _ -> },
+    onResetModernPosition: () -> Unit = {},
+    onSetModernDragEnabled: (Boolean) -> Unit = {},
+    onSetModernDoubleTapStyleEnabled: (Boolean) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var fullscreenLyrics by remember { mutableStateOf(false) }
+    var localFullscreenLyrics by remember { mutableStateOf(false) }
+    val fullscreenLyrics = isFullscreen ?: localFullscreenLyrics
+    val setFullscreen: (Boolean) -> Unit = { value ->
+        localFullscreenLyrics = value
+        onSetFullscreen?.invoke(value)
+    }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var showModernFullList by remember { mutableStateOf(false) }
@@ -231,12 +249,13 @@ fun LyricsScreen(
     }
 
     if (fullscreenLyrics) {
-        BackHandler { fullscreenLyrics = false }
+        BackHandler { setFullscreen(false) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (lyricEngineStyle == LyricEngineStyle.MODERN) Color(0xFF05060D) else Color.Black)
+                .background(if (lyricEngineStyle == LyricEngineStyle.MODERN) MaterialTheme.colorScheme.background else Color.Black)
                 .then(if (lyricEngineStyle == LyricEngineStyle.MODERN) Modifier else Modifier.padding(24.dp))
+                .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
             if (lyricEngineStyle == LyricEngineStyle.MODERN) {
                 ModernKineticLyricsStage(
@@ -253,6 +272,12 @@ fun LyricsScreen(
                     albumPrimary = albumColors.first,
                     albumSecondary = albumColors.second,
                     isFullscreen = true,
+                    offsetXFrac = modernOffsetX,
+                    offsetYFrac = modernOffsetY,
+                    dragEnabled = modernDragEnabled,
+                    onUpdatePosition = onSetModernPosition,
+                    doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
+                    onDoubleTapLyric = { onCycleModernAnimationStyle() },
                     onSeekToLine = onSeekTo,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -271,13 +296,18 @@ fun LyricsScreen(
                 )
             }
             IconButton(
-                onClick = { fullscreenLyrics = false },
+                onClick = { setFullscreen(false) },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(if (lyricEngineStyle == LyricEngineStyle.MODERN) 16.dp else 0.dp)
                     .minimumInteractiveComponentSize()
+                    .testTag("exit_fullscreen_lyrics_button")
             ) {
-                Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen lyrics", tint = Color.White)
+                Icon(
+                    Icons.Default.FullscreenExit,
+                    contentDescription = "Exit fullscreen lyrics",
+                    tint = if (lyricEngineStyle == LyricEngineStyle.MODERN) MaterialTheme.colorScheme.onBackground else Color.White
+                )
             }
             AnimatedVisibility(
                 visible = feedbackBanner != null,
@@ -350,7 +380,7 @@ fun LyricsScreen(
                             Icon(Icons.Default.Tune, contentDescription = "Lyric overlay & animation settings")
                         }
                         IconButton(
-                            onClick = { fullscreenLyrics = true },
+                            onClick = { setFullscreen(true) },
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("fullscreen_lyrics_button")
                         ) {
                             Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen lyrics")
@@ -488,14 +518,14 @@ fun LyricsScreen(
                                 modifier = Modifier.weight(1f).testTag("modern_tune_quick")
                             )
                         }
-                        if (modernWordMode == ModernLyricWordMode.WORD_BY_WORD) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (modernWordMode == ModernLyricWordMode.WORD_BY_WORD) {
                                 CompactLyricControlTile(
                                     icon = Icons.Default.CenterFocusStrong,
-                                    label = if (modernWordZoomEnabled) "Word Zoom: On" else "Word Zoom: Off",
+                                    label = if (modernWordZoomEnabled) "Zoom: On" else "Zoom: Off",
                                     selected = modernWordZoomEnabled,
                                     onClick = {
                                         val next = !modernWordZoomEnabled
@@ -516,6 +546,16 @@ fun LyricsScreen(
                                     modifier = Modifier.weight(1f).testTag("modern_neon_style_quick")
                                 )
                             }
+                            CompactLyricControlTile(
+                                icon = Icons.Default.CenterFocusStrong,
+                                label = "Reset Pos",
+                                selected = modernOffsetX != 0f || modernOffsetY != 0f,
+                                onClick = {
+                                    onResetModernPosition()
+                                    feedbackBanner = "Lyric position reset to center"
+                                },
+                                modifier = Modifier.weight(1f).testTag("reset_modern_lyric_position_chip")
+                            )
                         }
                     }
                 } else {
@@ -627,11 +667,7 @@ fun LyricsScreen(
         // Synchronized Lyrics Body
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = if (lyricEngineStyle == LyricEngineStyle.MODERN && !showModernFullList) {
-                Color(0xFF05060D)
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
@@ -651,6 +687,12 @@ fun LyricsScreen(
                         albumPrimary = albumColors.first,
                         albumSecondary = albumColors.second,
                         isFullscreen = false,
+                        offsetXFrac = modernOffsetX,
+                        offsetYFrac = modernOffsetY,
+                        dragEnabled = modernDragEnabled,
+                        onUpdatePosition = onSetModernPosition,
+                        doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
+                        onDoubleTapLyric = { onCycleModernAnimationStyle() },
                         onSeekToLine = onSeekTo,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -735,7 +777,20 @@ fun LyricsScreen(
                 onSelectModernNeonStyle = onSelectModernNeonStyle,
                 onSetModernIntensity = onSetModernIntensity,
                 onSetModernSpeed = onSetModernSpeed,
-                onSetModernAnimationsEnabled = onSetModernAnimationsEnabled
+                onSetModernAnimationsEnabled = onSetModernAnimationsEnabled,
+                hasCustomModernLyricPosition = modernOffsetX != 0f || modernOffsetY != 0f,
+                onResetModernLyricPosition = {
+                    onResetModernPosition()
+                    feedbackBanner = "Lyric position reset to center"
+                },
+                modernDragEnabled = modernDragEnabled,
+                onSetModernDragEnabled = onSetModernDragEnabled,
+                modernDoubleTapStyleEnabled = modernDoubleTapStyleEnabled,
+                onSetModernDoubleTapStyleEnabled = onSetModernDoubleTapStyleEnabled,
+                onEnterFullscreen = {
+                    showCustomizeSheet = false
+                    setFullscreen(true)
+                }
             )
         }
     }
