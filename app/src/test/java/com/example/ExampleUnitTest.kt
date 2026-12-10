@@ -27,7 +27,9 @@ import com.example.model.VisualizerVideoItem
 import com.example.model.decodeUserVideoItems
 import com.example.model.encodeUserVideoItems
 import com.example.service.MediaSessionBridge
+import com.example.ui.lyrics.buildTimedWordPairsForLine
 import com.example.ui.lyrics.buildTimedWordsForLine
+import com.example.ui.lyrics.computeFittedSingleLineFontSp
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.resolveBigLyricColors
 import com.example.ui.theme.toComposeFontFamily
@@ -440,6 +442,7 @@ class ExampleUnitTest {
         assertEquals(LyricEngineStyle.MODERN, cfg.lyricEngineStyle)
         assertEquals(ModernLyricAnimationStyle.CINEMATIC, cfg.modernLyricAnimationStyle)
         assertEquals(ModernLyricWordMode.WORD_BY_WORD, cfg.modernLyricWordMode)
+        assertEquals(ModernLyricWordMode.LINE_BY_LINE, cfg.classicWordMode)
         assertTrue(cfg.modernLyricWordZoomEnabled)
         assertEquals(ModernLyricNeonStyle.SMOOTH, cfg.modernLyricNeonStyle)
         assertEquals(1.0f, cfg.modernLyricIntensity, 0.001f)
@@ -457,14 +460,14 @@ class ExampleUnitTest {
             listOf(
                 ModernLyricAnimationStyle.CINEMATIC,
                 ModernLyricAnimationStyle.FLOW,
-                ModernLyricAnimationStyle.PULSE,
+                ModernLyricAnimationStyle.PIXELATE,
                 ModernLyricAnimationStyle.MINIMAL
             ),
             ModernLyricAnimationStyle.entries
         )
         assertEquals(ModernLyricAnimationStyle.FLOW, ModernLyricAnimationStyle.CINEMATIC.next())
-        assertEquals(ModernLyricAnimationStyle.PULSE, ModernLyricAnimationStyle.FLOW.next())
-        assertEquals(ModernLyricAnimationStyle.MINIMAL, ModernLyricAnimationStyle.PULSE.next())
+        assertEquals(ModernLyricAnimationStyle.PIXELATE, ModernLyricAnimationStyle.FLOW.next())
+        assertEquals(ModernLyricAnimationStyle.MINIMAL, ModernLyricAnimationStyle.PIXELATE.next())
         assertEquals(ModernLyricAnimationStyle.CINEMATIC, ModernLyricAnimationStyle.MINIMAL.next())
 
         assertEquals(ModernLyricWordMode.LINE_BY_LINE, ModernLyricWordMode.WORD_BY_WORD.next())
@@ -504,5 +507,47 @@ class ExampleUnitTest {
         // Plain unsynced lyrics must never fabricate word-by-word timing
         val plainLine = LyricLine(timeMs = 0L, text = "Plain unsynced line", endTimeMs = null)
         assertTrue(buildTimedWordsForLine(plainLine, isSynced = false).isEmpty())
+    }
+
+    @Test
+    fun twoWordCoupleGroupingUsesEvenAverageTimeAndSingleLineFitOnlyDecreases() {
+        val line = LyricLine(timeMs = 1000L, text = "Dancing through neon lights tonight", endTimeMs = 7000L)
+        val pairs = buildTimedWordPairsForLine(line, isSynced = true)
+        assertEquals(3, pairs.size)
+        assertEquals("Dancing through", pairs[0].text)
+        assertEquals("neon lights", pairs[1].text)
+        assertEquals("tonight", pairs[2].text)
+
+        // 6000ms split evenly across 3 couples => 2000ms each
+        assertEquals(1000L, pairs[0].timeMs)
+        assertEquals(3000L, pairs[0].endTimeMs)
+        assertEquals(3000L, pairs[1].timeMs)
+        assertEquals(5000L, pairs[1].endTimeMs)
+        assertEquals(5000L, pairs[2].timeMs)
+        assertEquals(7000L, pairs[2].endTimeMs)
+
+        assertTrue(buildTimedWordPairsForLine(line, isSynced = false).isEmpty())
+
+        // Pre-run single-line font fit: decreases to fit widest line, never increases above targetBaseSp
+        val longAndShort = listOf("Hi", "This is a much longer lyric line that needs scaling down cleanly")
+        val fittedSmallScreen = computeFittedSingleLineFontSp(
+            allTexts = longAndShort,
+            maxWidthPx = 420f,
+            maxHeightPx = 120f,
+            targetBaseSp = 32f,
+            zoomHeadroom = 1.18f
+        ) { txt, sp -> (txt.length * sp * 0.58f) to (sp * 1.25f) }
+        assertTrue("Expected fitted size < 32f, got $fittedSmallScreen", fittedSmallScreen < 32f)
+        val longestWidthWithZoom = (longAndShort[1].length * fittedSmallScreen * 0.58f) * 1.18f
+        assertTrue("Expected widest line + zoom ($longestWidthWithZoom) <= 420f", longestWidthWithZoom <= 422f)
+
+        val fittedHugeScreen = computeFittedSingleLineFontSp(
+            allTexts = listOf("Short line"),
+            maxWidthPx = 2000f,
+            maxHeightPx = 500f,
+            targetBaseSp = 26f,
+            zoomHeadroom = 1.18f
+        ) { txt, sp -> (txt.length * sp * 0.58f) to (sp * 1.25f) }
+        assertEquals(26f, fittedHugeScreen, 0.01f)
     }
 }

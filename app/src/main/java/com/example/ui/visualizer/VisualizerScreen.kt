@@ -681,12 +681,15 @@ private fun VisualizerStageCard(
             } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && config.showLyricsOverlay) {
                 BigVisualizerLyricsOverlay(
                     lyricText = activeLyric.orEmpty(),
-                    previousLyric = previousLyric,
-                    nextLyric = nextLyric,
                     config = config,
                     albumBitmap = albumBitmap,
                     albumPrimary = albumColors.first,
                     albumSecondary = albumColors.second,
+                    activeLine = lyricsState.lyrics?.lines?.getOrNull(lyricsState.activeLineIndex),
+                    allLines = lyricsState.lyrics?.lines.orEmpty(),
+                    playback = playback,
+                    syncOffsetMs = lyricsState.syncOffsetMs,
+                    isSyncedLyrics = lyricsState.lyrics?.isSynced == true,
                     onUpdatePosition = onSetBigLyricPosition,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -774,11 +777,15 @@ private fun VisualizerStageCard(
                 if (config.showLyricsOverlay && config.lyricEngineStyle == LyricEngineStyle.CLASSIC && !config.showBigVisualizerLyrics) {
                     TimedLyricBannerHost(
                         lyricText = activeLyric,
-                        previousLyric = previousLyric,
-                        nextLyric = nextLyric,
                         fontSize = config.lyricFontSize,
                         transitionEffect = config.lyricTransitionEffect,
                         visualEffect = config.lyricVisualEffect,
+                        wordMode = config.classicWordMode,
+                        activeLine = lyricsState.lyrics?.lines?.getOrNull(lyricsState.activeLineIndex),
+                        allLines = lyricsState.lyrics?.lines.orEmpty(),
+                        playback = playback,
+                        syncOffsetMs = lyricsState.syncOffsetMs,
+                        isSyncedLyrics = lyricsState.lyrics?.isSynced == true,
                         onCycleFontSize = onCycleLyricFontSize,
                         onCycleTransitionEffect = onCycleLyricTransitionEffect,
                         fontFamily = config.lyricFontFamily,
@@ -1389,12 +1396,15 @@ private fun FullscreenVisualizerStage(
             } else if (config.showBigVisualizerLyrics) {
                 BigVisualizerLyricsOverlay(
                     lyricText = activeLyric.orEmpty(),
-                    previousLyric = previousLyric,
-                    nextLyric = nextLyric,
                     config = config,
                     albumBitmap = albumBitmap,
                     albumPrimary = albumColors.first,
                     albumSecondary = albumColors.second,
+                    activeLine = lyricsState.lyrics.lines.getOrNull(lyricsState.activeLineIndex),
+                    allLines = lyricsState.lyrics.lines,
+                    playback = playback,
+                    syncOffsetMs = lyricsState.syncOffsetMs,
+                    isSyncedLyrics = lyricsState.lyrics.isSynced,
                     onUpdatePosition = onSetBigLyricPosition,
                     modifier = Modifier
                         .fillMaxSize()
@@ -1483,11 +1493,15 @@ private fun FullscreenVisualizerStage(
                 ) {
                     TimedLyricBannerHost(
                         lyricText = activeLyric,
-                        previousLyric = previousLyric,
-                        nextLyric = nextLyric,
                         fontSize = config.lyricFontSize,
                         transitionEffect = config.lyricTransitionEffect,
                         visualEffect = config.lyricVisualEffect,
+                        wordMode = config.classicWordMode,
+                        activeLine = lyricsState.lyrics.lines.getOrNull(lyricsState.activeLineIndex),
+                        allLines = lyricsState.lyrics.lines,
+                        playback = playback,
+                        syncOffsetMs = lyricsState.syncOffsetMs,
+                        isSyncedLyrics = lyricsState.lyrics.isSynced,
                         onCycleFontSize = onCycleLyricFontSize,
                         onCycleTransitionEffect = onCycleLyricTransitionEffect,
                         fontFamily = config.lyricFontFamily,

@@ -1,35 +1,30 @@
 package com.example.ui.lyrics
 
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Build
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,17 +33,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
@@ -56,21 +52,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.zIndex
 import com.example.data.remote.LrcParser
 import com.example.model.AudioAnalysisFrame
@@ -84,92 +85,29 @@ import com.example.model.PlaybackMetadata
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 import kotlinx.coroutines.isActive
-import kotlin.math.PI
-import kotlin.math.cos
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 private val NeonWhite = Color(0xFFF8FAFF)
 private val NeonCyan = Color(0xFF38F2FF)
 private val NeonViolet = Color(0xFFA76BFF)
 private val NeonMagenta = Color(0xFFFF4DA6)
+private val TurnedOffNeonTubeColor = Color(0xFF8C95AD)
 
-private val CinematicEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-private val CinematicExitEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+private val CinematicEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val PixelExitEase = CubicBezierEasing(0.32f, 0f, 0.24f, 1f)
 
 @Immutable
-data class KineticLineTarget(
-    val index: Int,
-    val line: LyricLine,
-    val isSynced: Boolean
+private data class PixelExitSnapshot(
+    val id: Int,
+    val text: String,
+    val fontSp: Float
 )
-
-@Stable
-class KineticAudioEnvelope {
-    var bassSmooth by mutableFloatStateOf(0f)
-    var energySmooth by mutableFloatStateOf(0f)
-    var beatPulse by mutableFloatStateOf(0f)
-    var ambientPhase by mutableFloatStateOf(0f)
-    var neonFlickerGain by mutableFloatStateOf(1f)
-}
-
-@Composable
-fun rememberKineticAudioEnvelope(
-    frame: AudioAnalysisFrame,
-    isPlaying: Boolean,
-    animationsEnabled: Boolean
-): KineticAudioEnvelope {
-    val envelope = remember { KineticAudioEnvelope() }
-    val latestFrame by rememberUpdatedState(frame)
-    val playingState by rememberUpdatedState(isPlaying)
-    val enabledState by rememberUpdatedState(animationsEnabled)
-
-    LaunchedEffect(Unit) {
-        var lastNanos = 0L
-        var lastBeatTrigger = 0f
-        while (isActive) {
-            withFrameNanos { nanos ->
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                lastNanos = nanos
-                if (!enabledState) {
-                    envelope.bassSmooth = 0f
-                    envelope.energySmooth = 0f
-                    envelope.beatPulse = 0f
-                    return@withFrameNanos
-                }
-                val f = latestFrame
-                val targetBass = if (playingState || f.bass > 0.04f) f.bass.coerceIn(0f, 1f) else 0f
-                val targetRms = if (playingState || f.rms > 0.03f) f.rms.coerceIn(0f, 1f) else 0f
-
-                val attackAlpha = (dt * 14f).coerceIn(0.08f, 0.55f)
-                val decayAlpha = (dt * 5.5f).coerceIn(0.04f, 0.30f)
-
-                envelope.bassSmooth += (targetBass - envelope.bassSmooth) *
-                    if (targetBass > envelope.bassSmooth) attackAlpha else decayAlpha
-                envelope.energySmooth += (targetRms - envelope.energySmooth) *
-                    if (targetRms > envelope.energySmooth) attackAlpha else decayAlpha
-
-                val rawBeat = f.beatIntensity.coerceIn(0f, 1f)
-                if (rawBeat > 0.56f && rawBeat > lastBeatTrigger + 0.08f) {
-                    envelope.beatPulse = max(envelope.beatPulse, rawBeat)
-                }
-                lastBeatTrigger = rawBeat
-                envelope.beatPulse = (envelope.beatPulse - dt * 3.8f).coerceAtLeast(0f)
-                envelope.ambientPhase = (envelope.ambientPhase + dt * (0.22f + envelope.energySmooth * 0.28f)) % 1000f
-
-                val sec = nanos / 1_000_000_000.0
-                val hum = 0.90f + 0.10f * sin(sec * 29.0).toFloat()
-                val ripple = sin(sec * 67.0).toFloat() * sin(sec * 19.3).toFloat()
-                val burstGate = sin(sec * 5.8).toFloat()
-                val dip = if (burstGate > 0.68f && ripple > 0.18f) 0.42f else 1.0f
-                val surge = if (burstGate < -0.74f && ripple < -0.15f) 1.22f else 1.0f
-                envelope.neonFlickerGain = (hum * dip * surge).coerceIn(0.38f, 1.24f)
-            }
-        }
-    }
-    return envelope
-}
 
 /**
  * Tracks real playback timestamps smoothly at display refresh rate between 250ms session polls.
@@ -217,7 +155,6 @@ fun buildTimedWordsForLine(line: LyricLine, isSynced: Boolean): List<LyricWord> 
     val startMs = line.timeMs
     val lineEndMs = (line.endTimeMs ?: (startMs + 4200L)).coerceAtLeast(startMs + 600L)
     val totalSpanMs = (lineEndMs - startMs).coerceAtLeast(500L)
-    // Complete progressive reveal by ~86% of the line window so the final word shines before exit.
     val revealSpanMs = (totalSpanMs * 0.86f).toLong().coerceAtLeast(350L)
 
     val weights = tokens.map { token ->
@@ -246,6 +183,137 @@ fun buildTimedWordsForLine(line: LyricLine, isSynced: Boolean): List<LyricWord> 
     }
 }
 
+/**
+ * Groups consecutive words into 2-word couples ("couple of words") and divides the
+ * synced line duration evenly ("average time") across all couples so zoom transitions
+ * stay rhythmic and balanced with the song.
+ */
+fun buildTimedWordPairsForLine(line: LyricLine, isSynced: Boolean): List<LyricWord> {
+    if (!isSynced || line.text.isBlank()) return emptyList()
+
+    val tokens = line.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return emptyList()
+
+    val pairs = tokens.chunked(2).map { it.joinToString(" ") }
+    val count = pairs.size
+    val startMs = line.timeMs
+    val lineEndMs = (line.endTimeMs ?: (startMs + 4000L)).coerceAtLeast(startMs + 600L)
+    val totalSpanMs = (lineEndMs - startMs).coerceAtLeast(500L)
+
+    return pairs.mapIndexed { idx, pairText ->
+        val pairStart = startMs + (totalSpanMs * idx) / count
+        val pairEnd = if (idx == pairs.lastIndex) {
+            lineEndMs
+        } else {
+            startMs + (totalSpanMs * (idx + 1)) / count
+        }
+        LyricWord(
+            timeMs = pairStart,
+            endTimeMs = max(pairStart + 120L, pairEnd),
+            text = pairText,
+            isEmphasized = false
+        )
+    }
+}
+
+/**
+ * Determines the font size (in sp) such that the widest/longest lyric line in the song
+ * fits cleanly on ONE single line inside [maxWidthPx] and [maxHeightPx] (reserving [zoomHeadroom]
+ * so active 2-word zoom never wraps or clips). Only decreases from [targetBaseSp] — never increases.
+ */
+fun computeFittedSingleLineFontSp(
+    allTexts: List<String>,
+    maxWidthPx: Float,
+    maxHeightPx: Float,
+    targetBaseSp: Float,
+    zoomHeadroom: Float = 1.18f,
+    minSp: Float = 9f,
+    measureText: (text: String, fontSizeSp: Float) -> Pair<Float, Float>
+): Float {
+    val nonBlank = allTexts.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+    if (nonBlank.isEmpty() || maxWidthPx <= 12f || maxHeightPx <= 12f) {
+        return targetBaseSp.coerceAtLeast(minSp)
+    }
+
+    val safeHeadroom = zoomHeadroom.coerceAtLeast(1f)
+    val allowedWidth = (maxWidthPx / safeHeadroom).coerceAtLeast(8f)
+    val allowedHeight = (maxHeightPx / safeHeadroom).coerceAtLeast(8f)
+
+    fun allFitAt(sp: Float): Boolean {
+        for (line in nonBlank) {
+            val (w, h) = measureText(line, sp)
+            if (w > allowedWidth || h > allowedHeight) return false
+        }
+        return true
+    }
+
+    val upper = targetBaseSp.coerceAtLeast(minSp)
+    if (allFitAt(upper)) return upper
+
+    var lo = minSp.coerceAtMost(upper)
+    var hi = upper
+    repeat(12) {
+        val mid = (lo + hi) * 0.5f
+        if (allFitAt(mid)) {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    return lo.coerceIn(minSp.coerceAtMost(upper), upper)
+}
+
+@Composable
+fun rememberFittedSingleLineFontSp(
+    allLines: List<LyricLine>,
+    fallbackText: String = "",
+    maxWidthPx: Float,
+    maxHeightPx: Float,
+    targetBaseSp: Float,
+    fontFamily: FontFamily,
+    fontWeight: FontWeight = FontWeight.ExtraBold,
+    zoomHeadroom: Float = 1.18f,
+    minSp: Float = 9f
+): Float {
+    val textMeasurer = rememberTextMeasurer()
+    val widthBucket = (maxWidthPx / 4f).roundToInt()
+    val heightBucket = (maxHeightPx / 4f).roundToInt()
+
+    val candidateTexts = remember(allLines, fallbackText) {
+        val list = ArrayList<String>(allLines.size + 1)
+        allLines.forEach { if (it.text.isNotBlank()) list.add(it.text.trim()) }
+        if (fallbackText.isNotBlank()) list.add(fallbackText.trim())
+        list
+    }
+
+    return remember(candidateTexts, widthBucket, heightBucket, targetBaseSp, fontFamily, fontWeight, zoomHeadroom, minSp) {
+        computeFittedSingleLineFontSp(
+            allTexts = candidateTexts,
+            maxWidthPx = maxWidthPx,
+            maxHeightPx = maxHeightPx,
+            targetBaseSp = targetBaseSp,
+            zoomHeadroom = zoomHeadroom,
+            minSp = minSp
+        ) { sampleText, candidateSp ->
+            val result = textMeasurer.measure(
+                text = AnnotatedString(sampleText),
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontSize = candidateSp.sp,
+                    lineHeight = (candidateSp * 1.22f).sp,
+                    fontWeight = fontWeight
+                ),
+                softWrap = false,
+                maxLines = 1
+            )
+            // Add tiny spacing margin per 2-word couple separator so Row gaps also fit cleanly
+            val coupleCount = (sampleText.split(Regex("\\s+")).size + 1) / 2
+            val extraGapPx = (coupleCount - 1).coerceAtLeast(0) * candidateSp * 0.25f
+            (result.size.width.toFloat() + extraGapPx) to result.size.height.toFloat()
+        }
+    }
+}
+
 @Composable
 fun ModernKineticLyricsStage(
     lyricsState: LyricsUiState,
@@ -270,16 +338,10 @@ fun ModernKineticLyricsStage(
     onDoubleTapLyric: (() -> Unit)? = null,
     onSeekToLine: ((Long) -> Unit)? = null
 ) {
-    val envelope = rememberKineticAudioEnvelope(frame, playback.isPlaying, animationsEnabled)
     val clockProvider = rememberSyncedLyricClockMs(playback, lyricsState.syncOffsetMs)
-
     val lines = lyricsState.lyrics?.lines.orEmpty()
     val isSynced = lyricsState.lyrics?.isSynced == true
     val activeIdx = lyricsState.activeLineIndex
-    val activeLine = lines.getOrNull(activeIdx)
-    val prevLine = if (activeIdx > 0) lines.getOrNull(activeIdx - 1) else null
-    val nextLine1 = if (activeIdx >= 0) lines.getOrNull(activeIdx + 1) else lines.firstOrNull()
-    val nextLine2 = if (activeIdx >= 0) lines.getOrNull(activeIdx + 2) else lines.getOrNull(1)
 
     var dragFracX by remember { mutableFloatStateOf(offsetXFrac.coerceIn(-0.42f, 0.42f)) }
     var dragFracY by remember { mutableFloatStateOf(offsetYFrac.coerceIn(-0.42f, 0.42f)) }
@@ -291,19 +353,33 @@ fun ModernKineticLyricsStage(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .clipToBounds()
             .testTag("modern_kinetic_lyrics_stage")
     ) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val compactHeight = maxHeight < 340.dp
-        val focalSp = when {
-            isFullscreen && maxWidth > 620.dp -> 34f
-            isFullscreen -> 28f
-            compactHeight -> 22f
-            else -> 26f
+        val isLandscape = maxWidth > maxHeight
+        val targetBaseSp = when {
+            isFullscreen && isLandscape -> 36f
+            isFullscreen -> 32f
+            isLandscape -> 28f
+            else -> 28f
         }
-        val contextSp = (focalSp * 0.62f).coerceIn(13f, 20f)
+        val lineHorizontalPadDp = if (isFullscreen) 24.dp else 16.dp
+        val availLineWidthPx = (widthPx - with(density) { (lineHorizontalPadDp * 2).toPx() }).coerceAtLeast(24f)
+        val availSingleLineHeightPx = (heightPx * 0.30f).coerceAtLeast(24f)
+        val zoomHeadroom = if (wordMode == ModernLyricWordMode.WORD_BY_WORD && wordZoomEnabled && animationsEnabled) 1.20f else 1.04f
+
+        val fittedFontSp = rememberFittedSingleLineFontSp(
+            allLines = lines,
+            maxWidthPx = availLineWidthPx,
+            maxHeightPx = availSingleLineHeightPx,
+            targetBaseSp = targetBaseSp,
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.ExtraBold,
+            zoomHeadroom = zoomHeadroom
+        )
 
         val currentOnDoubleTap by rememberUpdatedState(onDoubleTapLyric)
         val currentOnUpdatePosition by rememberUpdatedState(onUpdatePosition)
@@ -351,28 +427,22 @@ fun ModernKineticLyricsStage(
                                 dragFracX = (dragFracX + dragAmount.x / widthPx).coerceIn(-0.42f, 0.42f)
                                 dragFracY = (dragFracY + dragAmount.y / heightPx).coerceIn(-0.42f, 0.42f)
                             },
-                            onDragEnd = {
-                                currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
-                            },
-                            onDragCancel = {
-                                currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
-                            }
+                            onDragEnd = { currentOnUpdatePosition?.invoke(dragFracX, dragFracY) },
+                            onDragCancel = { currentOnUpdatePosition?.invoke(dragFracX, dragFracY) }
                         )
                     }
                 } else Modifier
 
                 val tapModifier = if (doubleTapStyleEnabled && onDoubleTapLyric != null) {
                     Modifier.pointerInput(doubleTapStyleEnabled) {
-                        detectTapGestures(
-                            onDoubleTap = { currentOnDoubleTap?.invoke() }
-                        )
+                        detectTapGestures(onDoubleTap = { currentOnDoubleTap?.invoke() })
                     }
                 } else Modifier
 
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = if (isFullscreen) 32.dp else 22.dp, vertical = 20.dp)
+                        .padding(horizontal = lineHorizontalPadDp, vertical = 12.dp)
                         .graphicsLayer {
                             translationX = dragFracX * widthPx
                             translationY = dragFracY * heightPx
@@ -380,107 +450,26 @@ fun ModernKineticLyricsStage(
                         .then(dragModifier)
                         .then(tapModifier)
                         .testTag("modern_kinetic_lyrics_content"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Previous receding context line
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (compactHeight) 34.dp else 48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = prevLine != null,
-                            enter = fadeIn(tween(340)),
-                            exit = fadeOut(tween(280))
-                        ) {
-                            prevLine?.let { pLine ->
-                                KineticContextLine(
-                                    text = pLine.text,
-                                    fontSp = contextSp,
-                                    alpha = 0.34f,
-                                    blurPx = if (animationsEnabled) 2.2f else 0f,
-                                    onClick = if (isSynced && onSeekToLine != null) {
-                                        { onSeekToLine(pLine.timeMs) }
-                                    } else null
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(if (compactHeight) 10.dp else 18.dp))
-
-                    // Focal Kinetic Lyric Centerpiece
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .widthIn(max = 760.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        KineticAnimatedLineHost(
-                            target = activeLine?.let { KineticLineTarget(activeIdx, it, isSynced) },
-                            clockProvider = clockProvider,
-                            envelope = envelope,
-                            animationStyle = animationStyle,
-                            wordMode = wordMode,
-                            wordZoomEnabled = wordZoomEnabled,
-                            neonStyle = neonStyle,
-                            intensity = intensity,
-                            speed = speed,
-                            animationsEnabled = animationsEnabled,
-                            fontSp = focalSp,
-                            maxLines = 4,
-                            testTagName = "modern_kinetic_active_line"
-                        )
-                    }
-
-                    Spacer(Modifier.height(if (compactHeight) 10.dp else 18.dp))
-
-                    // Upcoming context lines
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (compactHeight) 32.dp else 42.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            nextLine1?.let { n1 ->
-                                KineticContextLine(
-                                    text = n1.text,
-                                    fontSp = contextSp,
-                                    alpha = 0.38f,
-                                    blurPx = if (animationsEnabled) 1.5f else 0f,
-                                    onClick = if (isSynced && onSeekToLine != null) {
-                                        { onSeekToLine(n1.timeMs) }
-                                    } else null
-                                )
-                            }
-                        }
-                        if (!compactHeight && nextLine2 != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(34.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                KineticContextLine(
-                                    text = nextLine2.text,
-                                    fontSp = (contextSp * 0.9f),
-                                    alpha = 0.20f,
-                                    blurPx = if (animationsEnabled) 3.0f else 0f,
-                                    onClick = if (isSynced && onSeekToLine != null) {
-                                        { onSeekToLine(nextLine2.timeMs) }
-                                    } else null
-                                )
-                            }
-                        }
-                    }
+                    SmoothKineticScrollTrack(
+                        lines = lines,
+                        activeIndex = activeIdx,
+                        isSynced = isSynced,
+                        clockProvider = clockProvider,
+                        animationStyle = animationStyle,
+                        wordMode = wordMode,
+                        wordZoomEnabled = wordZoomEnabled,
+                        neonStyle = neonStyle,
+                        intensity = intensity,
+                        speed = speed,
+                        animationsEnabled = animationsEnabled,
+                        fontSp = fittedFontSp,
+                        containerWidthPx = availLineWidthPx,
+                        containerHeightPx = heightPx,
+                        activeTagName = "modern_kinetic_active_line",
+                        onSeekToLine = onSeekToLine
+                    )
                 }
             }
         }
@@ -488,8 +477,8 @@ fun ModernKineticLyricsStage(
 }
 
 /**
- * Reusable stage overlay for Car Dashboard & Visualizer screens when Modern mode is active.
- * Background-free transparent typography supporting drag-and-drop positioning and double-tap style switching.
+ * Background-free Modern Kinetic overlay for Visualizer & Car Dashboard screens.
+ * Supports smooth scrolling across lines, single-line pre-fit, 2-word zoom, drag & drop, and double-tap style switching.
  */
 @Composable
 fun ModernKineticLyricsOverlay(
@@ -514,15 +503,10 @@ fun ModernKineticLyricsOverlay(
     doubleTapStyleEnabled: Boolean = true,
     onDoubleTapLyric: (() -> Unit)? = null
 ) {
-    val envelope = rememberKineticAudioEnvelope(frame, playback.isPlaying, animationsEnabled)
     val clockProvider = rememberSyncedLyricClockMs(playback, lyricsState.syncOffsetMs)
-
     val lines = lyricsState.lyrics?.lines.orEmpty()
     val isSynced = lyricsState.lyrics?.isSynced == true
     val activeIdx = lyricsState.activeLineIndex
-    val activeLine = lines.getOrNull(activeIdx)
-    val prevLine = if (activeIdx > 0) lines.getOrNull(activeIdx - 1) else null
-    val nextLine = if (activeIdx >= 0) lines.getOrNull(activeIdx + 1) else null
 
     var dragFracX by remember { mutableFloatStateOf(offsetXFrac.coerceIn(-0.42f, 0.42f)) }
     var dragFracY by remember { mutableFloatStateOf(offsetYFrac.coerceIn(-0.42f, 0.42f)) }
@@ -533,20 +517,36 @@ fun ModernKineticLyricsOverlay(
 
     BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
+            .clipToBounds()
             .testTag("modern_kinetic_lyrics_overlay"),
         contentAlignment = Alignment.Center
     ) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(with(density) { 120.dp.toPx() })
+        val isLandscape = maxWidth > maxHeight
 
-        val focalSp = if (compact) {
-            (maxWidth.value * 0.052f).coerceIn(17f, 24f)
-        } else {
-            (min(maxWidth.value, maxHeight.value) * 0.072f).coerceIn(22f, 36f)
+        val targetBaseSp = when {
+            compact && isLandscape -> 24f
+            compact -> 23f
+            isLandscape -> 34f
+            else -> 32f
         }
-        val contextSp = (focalSp * 0.62f).coerceIn(12f, 18f)
+        val horizontalPadDp = if (compact) 14.dp else 22.dp
+        val availLineWidthPx = (widthPx - with(density) { (horizontalPadDp * 2).toPx() }).coerceAtLeast(24f)
+        val availSingleLineHeightPx = (heightPx * 0.28f).coerceAtLeast(22f)
+        val zoomHeadroom = if (wordMode == ModernLyricWordMode.WORD_BY_WORD && wordZoomEnabled && animationsEnabled) 1.20f else 1.04f
+
+        val fittedFontSp = rememberFittedSingleLineFontSp(
+            allLines = lines,
+            maxWidthPx = availLineWidthPx,
+            maxHeightPx = availSingleLineHeightPx,
+            targetBaseSp = targetBaseSp,
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.ExtraBold,
+            zoomHeadroom = zoomHeadroom
+        )
 
         val currentOnDoubleTap by rememberUpdatedState(onDoubleTapLyric)
         val currentOnUpdatePosition by rememberUpdatedState(onUpdatePosition)
@@ -559,99 +559,59 @@ fun ModernKineticLyricsOverlay(
                         dragFracX = (dragFracX + dragAmount.x / widthPx).coerceIn(-0.42f, 0.42f)
                         dragFracY = (dragFracY + dragAmount.y / heightPx).coerceIn(-0.42f, 0.42f)
                     },
-                    onDragEnd = {
-                        currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
-                    },
-                    onDragCancel = {
-                        currentOnUpdatePosition?.invoke(dragFracX, dragFracY)
-                    }
+                    onDragEnd = { currentOnUpdatePosition?.invoke(dragFracX, dragFracY) },
+                    onDragCancel = { currentOnUpdatePosition?.invoke(dragFracX, dragFracY) }
                 )
             }
         } else Modifier
 
         val tapModifier = if (doubleTapStyleEnabled && onDoubleTapLyric != null) {
             Modifier.pointerInput(doubleTapStyleEnabled) {
-                detectTapGestures(
-                    onDoubleTap = { currentOnDoubleTap?.invoke() }
-                )
+                detectTapGestures(onDoubleTap = { currentOnDoubleTap?.invoke() })
             }
         } else Modifier
 
-        AnimatedVisibility(
-            visible = activeLine != null,
-            enter = fadeIn(tween(260, easing = CinematicEase)),
-            exit = fadeOut(tween(420, easing = CinematicExitEase))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = dragFracX * widthPx
+                    translationY = dragFracY * heightPx
+                }
+                .then(dragModifier)
+                .then(tapModifier)
+                .padding(horizontal = horizontalPadDp, vertical = if (compact) 6.dp else 14.dp)
+                .testTag("modern_kinetic_lyric_interactive_container"),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        translationX = dragFracX * widthPx
-                        translationY = dragFracY * heightPx
-                    }
-                    .then(dragModifier)
-                    .then(tapModifier)
-                    .padding(horizontal = 18.dp, vertical = if (compact) 8.dp else 16.dp)
-                    .testTag("modern_kinetic_lyric_interactive_container"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)
-            ) {
-                if (!compact && prevLine != null) {
-                    KineticContextLine(
-                        text = prevLine.text,
-                        fontSp = contextSp,
-                        alpha = 0.42f,
-                        blurPx = if (animationsEnabled) 1.5f else 0f
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            if (animationsEnabled) {
-                                val glowScale = 1f + envelope.energySmooth * 0.015f * intensity
-                                scaleX = glowScale
-                                scaleY = glowScale
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    KineticAnimatedLineHost(
-                        target = activeLine?.let { KineticLineTarget(activeIdx, it, isSynced) },
-                        clockProvider = clockProvider,
-                        envelope = envelope,
-                        animationStyle = animationStyle,
-                        wordMode = wordMode,
-                        wordZoomEnabled = wordZoomEnabled,
-                        neonStyle = neonStyle,
-                        intensity = intensity,
-                        speed = speed,
-                        animationsEnabled = animationsEnabled,
-                        fontSp = focalSp,
-                        maxLines = if (compact) 2 else 3,
-                        testTagName = "modern_kinetic_overlay_active_line"
-                    )
-                }
-
-                if (!compact && nextLine != null) {
-                    KineticContextLine(
-                        text = nextLine.text,
-                        fontSp = contextSp,
-                        alpha = 0.44f,
-                        blurPx = if (animationsEnabled) 1.2f else 0f
-                    )
-                }
-            }
+            SmoothKineticScrollTrack(
+                lines = lines,
+                activeIndex = activeIdx,
+                isSynced = isSynced,
+                clockProvider = clockProvider,
+                animationStyle = animationStyle,
+                wordMode = wordMode,
+                wordZoomEnabled = wordZoomEnabled,
+                neonStyle = neonStyle,
+                intensity = intensity,
+                speed = speed,
+                animationsEnabled = animationsEnabled,
+                fontSp = fittedFontSp,
+                containerWidthPx = availLineWidthPx,
+                containerHeightPx = heightPx,
+                activeTagName = "modern_kinetic_overlay_active_line",
+                onSeekToLine = null
+            )
         }
     }
 }
 
 @Composable
-private fun KineticAnimatedLineHost(
-    target: KineticLineTarget?,
+private fun SmoothKineticScrollTrack(
+    lines: List<LyricLine>,
+    activeIndex: Int,
+    isSynced: Boolean,
     clockProvider: () -> Long,
-    envelope: KineticAudioEnvelope,
     animationStyle: ModernLyricAnimationStyle,
     wordMode: ModernLyricWordMode,
     wordZoomEnabled: Boolean,
@@ -660,220 +620,260 @@ private fun KineticAnimatedLineHost(
     speed: Float,
     animationsEnabled: Boolean,
     fontSp: Float,
-    maxLines: Int,
-    testTagName: String
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    activeTagName: String,
+    onSeekToLine: ((Long) -> Unit)?
 ) {
+    if (lines.isEmpty()) return
+
     val effectiveSpeed = speed.coerceIn(0.5f, 1.8f)
     val effectiveIntensity = intensity.coerceIn(0.2f, 1.5f)
-    val inDurationMs = (540f / effectiveSpeed).toInt().coerceIn(220, 1100)
-    val outDurationMs = (420f / effectiveSpeed).toInt().coerceIn(180, 900)
+    val scrollDurMs = (540f / effectiveSpeed).toInt().coerceIn(240, 920)
+    val density = LocalDensity.current.density
 
-    AnimatedContent(
-        targetState = target,
-        contentAlignment = Alignment.Center,
-        transitionSpec = {
-            if (!animationsEnabled) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else {
-                val enter = fadeIn(
-                    animationSpec = tween(durationMillis = inDurationMs, easing = CinematicEase)
-                )
-                val exit = fadeOut(
-                    animationSpec = tween(durationMillis = outDurationMs, easing = CinematicExitEase)
-                )
-                enter togetherWith exit
-            }
-        },
-        label = "kineticLyricTransition"
-    ) { lineTarget ->
-        if (lineTarget == null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            return@AnimatedContent
-        }
+    val resolvedTargetIndex = activeIndex.coerceIn(-1, lines.lastIndex)
+    val scrollCursor = remember {
+        Animatable(if (resolvedTargetIndex >= 0) resolvedTargetIndex.toFloat() else 0f)
+    }
 
-        val animProgress = remember(lineTarget.index, lineTarget.line.text, animationStyle) {
-            Animatable(if (animationsEnabled) 0f else 1f)
-        }
-        val exitProgress = remember(lineTarget.index, lineTarget.line.text) {
-            Animatable(0f)
-        }
+    var lastObservedActiveIdx by remember(lines) { mutableIntStateOf(resolvedTargetIndex) }
+    var pixelExitSnapshot by remember(lines) { mutableStateOf<PixelExitSnapshot?>(null) }
+    var pixelExitTick by remember { mutableIntStateOf(0) }
 
-        LaunchedEffect(transition.targetState, animationsEnabled, animationStyle, effectiveSpeed) {
-            if (!animationsEnabled) {
-                animProgress.snapTo(1f)
-                exitProgress.snapTo(if (transition.targetState == EnterExitState.PostExit) 1f else 0f)
-                return@LaunchedEffect
-            }
-            when (transition.targetState) {
-                EnterExitState.Visible -> {
-                    exitProgress.snapTo(0f)
-                    when (animationStyle) {
-                        ModernLyricAnimationStyle.CINEMATIC -> animProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(
-                                dampingRatio = 0.84f,
-                                stiffness = (210f * effectiveSpeed).coerceIn(100f, 500f)
-                            )
-                        )
-                        ModernLyricAnimationStyle.FLOW -> animProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = inDurationMs, easing = CinematicEase)
-                        )
-                        ModernLyricAnimationStyle.PULSE -> animProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(
-                                dampingRatio = 0.72f,
-                                stiffness = (320f * effectiveSpeed).coerceIn(140f, 650f)
-                            )
-                        )
-                        ModernLyricAnimationStyle.MINIMAL -> animProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = (inDurationMs * 0.8f).toInt(), easing = FastOutSlowInEasing)
-                        )
-                    }
-                }
-                EnterExitState.PostExit -> {
-                    exitProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = outDurationMs, easing = CinematicExitEase)
+    LaunchedEffect(resolvedTargetIndex, animationStyle, animationsEnabled, effectiveSpeed) {
+        val prevIdx = lastObservedActiveIdx
+        if (prevIdx >= 0 &&
+            prevIdx != resolvedTargetIndex &&
+            animationsEnabled &&
+            animationStyle == ModernLyricAnimationStyle.PIXELATE
+        ) {
+            lines.getOrNull(prevIdx)?.let { oldLine ->
+                if (oldLine.text.isNotBlank()) {
+                    pixelExitTick++
+                    pixelExitSnapshot = PixelExitSnapshot(
+                        id = pixelExitTick,
+                        text = oldLine.text,
+                        fontSp = fontSp
                     )
                 }
-                EnterExitState.PreEnter -> Unit
             }
+        } else if (resolvedTargetIndex >= 0 && animationStyle != ModernLyricAnimationStyle.PIXELATE) {
+            pixelExitSnapshot = null
         }
+        lastObservedActiveIdx = resolvedTargetIndex
 
-        val timedWords = remember(lineTarget.index, lineTarget.line, lineTarget.isSynced) {
-            buildTimedWordsForLine(lineTarget.line, lineTarget.isSynced)
+        if (resolvedTargetIndex < 0) return@LaunchedEffect
+
+        val targetFloat = resolvedTargetIndex.toFloat()
+        if (!animationsEnabled || abs(targetFloat - scrollCursor.value) > 2.5f) {
+            scrollCursor.snapTo(targetFloat)
+        } else {
+            scrollCursor.animateTo(
+                targetValue = targetFloat,
+                animationSpec = tween(durationMillis = scrollDurMs, easing = CinematicEase)
+            )
         }
-        val useWordMode = wordMode == ModernLyricWordMode.WORD_BY_WORD &&
-            lineTarget.isSynced &&
-            timedWords.isNotEmpty()
+    }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    if (!animationsEnabled) {
-                        alpha = 1f
-                        scaleX = 1f
-                        scaleY = 1f
-                        translationY = 0f
-                        rotationX = 0f
-                        return@graphicsLayer
-                    }
-                    val p = animProgress.value.coerceIn(0f, 1.15f)
-                    val ex = exitProgress.value.coerceIn(0f, 1f)
-                    val invIn = (1f - p).coerceIn(0f, 1f)
+    val stageAlpha by animateFloatAsState(
+        targetValue = if (resolvedTargetIndex >= 0) 1f else 0f,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "kineticStageVisibilityAlpha"
+    )
 
-                    val bassLift = when (animationStyle) {
-                        ModernLyricAnimationStyle.PULSE ->
-                            envelope.bassSmooth * 0.032f * effectiveIntensity + envelope.beatPulse * 0.042f * effectiveIntensity
-                        ModernLyricAnimationStyle.CINEMATIC ->
-                            envelope.bassSmooth * 0.018f * effectiveIntensity + envelope.beatPulse * 0.020f * effectiveIntensity
-                        ModernLyricAnimationStyle.FLOW ->
-                            envelope.energySmooth * 0.014f * effectiveIntensity
-                        ModernLyricAnimationStyle.MINIMAL -> 0f
-                    }
+    val cursorVal = scrollCursor.value
+    val slotStepPx = min(
+        containerHeightPx * 0.28f,
+        max(fontSp * density * 2.15f, 44f * density)
+    )
 
-                    val baseScaleIn = when (animationStyle) {
-                        ModernLyricAnimationStyle.CINEMATIC -> 1f - 0.11f * effectiveIntensity * invIn
-                        ModernLyricAnimationStyle.FLOW -> 1f - 0.05f * effectiveIntensity * invIn
-                        ModernLyricAnimationStyle.PULSE -> 1f - 0.09f * effectiveIntensity * invIn
-                        ModernLyricAnimationStyle.MINIMAL -> 1f - 0.02f * invIn
-                    }
-                    val scaleOut = when (animationStyle) {
-                        ModernLyricAnimationStyle.CINEMATIC -> 1f - 0.10f * effectiveIntensity * ex
-                        ModernLyricAnimationStyle.FLOW -> 1f - 0.04f * effectiveIntensity * ex
-                        ModernLyricAnimationStyle.PULSE -> 1f - 0.07f * effectiveIntensity * ex
-                        ModernLyricAnimationStyle.MINIMAL -> 1f
-                    }
-                    val finalScale = (baseScaleIn * scaleOut + bassLift).coerceIn(0.75f, 1.16f)
-                    scaleX = finalScale
-                    scaleY = finalScale
+    val startIdx = (floor(cursorVal).toInt() - 2).coerceIn(0, lines.lastIndex)
+    val endIdx = (ceil(cursorVal).toInt() + 2).coerceIn(0, lines.lastIndex)
 
-                    val travelPx = when (animationStyle) {
-                        ModernLyricAnimationStyle.CINEMATIC -> 36f * density * effectiveIntensity
-                        ModernLyricAnimationStyle.FLOW -> 26f * density * effectiveIntensity
-                        ModernLyricAnimationStyle.PULSE -> 18f * density * effectiveIntensity
-                        ModernLyricAnimationStyle.MINIMAL -> 7f * density * effectiveIntensity
-                    }
-                    translationY = travelPx * invIn - (travelPx * 0.92f) * ex
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        for (idx in startIdx..endIdx) {
+            val line = lines[idx]
+            val rel = idx - cursorVal
+            val absRel = abs(rel)
+            if (absRel > 1.85f) continue
 
-                    rotationX = when (animationStyle) {
-                        ModernLyricAnimationStyle.CINEMATIC -> (13f * effectiveIntensity * invIn) - (11f * effectiveIntensity * ex)
-                        ModernLyricAnimationStyle.FLOW -> (5f * effectiveIntensity * invIn) - (4f * effectiveIntensity * ex)
-                        else -> 0f
-                    }
-                    cameraDistance = 14f * density
-                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+            val isTargetActive = idx == resolvedTargetIndex && resolvedTargetIndex >= 0
 
-                    val maxBlurPx = when (animationStyle) {
-                        ModernLyricAnimationStyle.CINEMATIC -> 15f * effectiveIntensity
-                        ModernLyricAnimationStyle.FLOW -> 8f * effectiveIntensity
-                        ModernLyricAnimationStyle.PULSE -> 6f * effectiveIntensity
-                        ModernLyricAnimationStyle.MINIMAL -> 3f * effectiveIntensity
-                    }
-                    val blurPx = maxBlurPx * max(invIn, ex)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.6f) {
-                        renderEffect = BlurEffect(blurPx, blurPx, TileMode.Decal)
-                    } else {
-                        renderEffect = null
-                    }
-                    alpha = ((p.coerceIn(0f, 1f)) * (1f - ex)).coerceIn(0f, 1f)
-                }
-                .testTag(testTagName),
-            contentAlignment = Alignment.Center
-        ) {
-            if (useWordMode) {
-                KineticWordFlow(
-                    words = timedWords,
-                    fullText = lineTarget.line.text,
-                    clockProvider = clockProvider,
-                    envelope = envelope,
-                    animationStyle = animationStyle,
-                    wordZoomEnabled = wordZoomEnabled,
-                    neonStyle = neonStyle,
-                    intensity = effectiveIntensity,
-                    speed = effectiveSpeed,
-                    animationsEnabled = animationsEnabled,
-                    fontSp = fontSp
-                )
+            // Exact slot transparency rule:
+            // Active line = 100% opaque (1.0f)
+            // Previous line (rel == -1) = 80% transparent (0.20f)
+            // Next line (rel == +1) = 60% transparent (0.40f)
+            val baseSlotAlpha = when {
+                rel < 0f && absRel <= 1f -> 1f - 0.80f * absRel
+                rel >= 0f && absRel <= 1f -> 1f - 0.60f * absRel
+                rel < -1f -> 0.20f * (1f - ((absRel - 1f) / 0.85f)).coerceIn(0f, 1f)
+                else -> 0.40f * (1f - ((absRel - 1f) / 0.85f)).coerceIn(0f, 1f)
+            }.coerceIn(0f, 1f)
+
+            val hideOutgoingInPixelate = animationStyle == ModernLyricAnimationStyle.PIXELATE &&
+                animationsEnabled &&
+                rel < -0.02f &&
+                pixelExitSnapshot != null &&
+                idx == resolvedTargetIndex - 1
+
+            val effectiveAlpha = if (hideOutgoingInPixelate) {
+                0f
             } else {
-                KineticLineText(
-                    text = lineTarget.line.text,
-                    envelope = envelope,
-                    animationStyle = animationStyle,
-                    intensity = effectiveIntensity,
-                    animationsEnabled = animationsEnabled,
-                    fontSp = fontSp,
-                    maxLines = maxLines
-                )
+                (baseSlotAlpha * stageAlpha).coerceIn(0f, 1f)
             }
+
+            if (effectiveAlpha <= 0.005f && !isTargetActive) continue
+
+            val verticalY = rel * slotStepPx
+            val horizontalX = when {
+                !animationsEnabled -> 0f
+                animationStyle == ModernLyricAnimationStyle.FLOW -> rel * containerWidthPx * 0.11f * effectiveIntensity
+                else -> 0f
+            }
+            val tiltX = when {
+                !animationsEnabled -> 0f
+                animationStyle == ModernLyricAnimationStyle.CINEMATIC -> (-24f * rel * effectiveIntensity).coerceIn(-34f, 34f)
+                else -> 0f
+            }
+            val slotScale = when {
+                !animationsEnabled -> if (absRel < 0.5f) 1f else 0.82f
+                animationStyle == ModernLyricAnimationStyle.CINEMATIC -> (1f - 0.16f * absRel).coerceIn(0.72f, 1f)
+                animationStyle == ModernLyricAnimationStyle.FLOW -> (1f - 0.12f * absRel).coerceIn(0.78f, 1f)
+                animationStyle == ModernLyricAnimationStyle.PIXELATE -> (1f - 0.14f * absRel).coerceIn(0.75f, 1f)
+                animationStyle == ModernLyricAnimationStyle.MINIMAL -> (1f - 0.10f * absRel).coerceIn(0.80f, 1f)
+                else -> 1f
+            }
+            val slotBlurPx = if (animationsEnabled &&
+                animationStyle == ModernLyricAnimationStyle.CINEMATIC &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ) {
+                (3.2f * absRel * effectiveIntensity).coerceIn(0f, 6f)
+            } else {
+                0f
+            }
+
+            val wordPairs = remember(idx, line, isSynced) {
+                buildTimedWordPairsForLine(line, isSynced)
+            }
+            val useWordPairs = isTargetActive &&
+                wordMode == ModernLyricWordMode.WORD_BY_WORD &&
+                isSynced &&
+                wordPairs.isNotEmpty()
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(if (isTargetActive) 4f else (2f - absRel).coerceAtLeast(0f))
+                    .then(
+                        if (!isTargetActive && isSynced && onSeekToLine != null && line.text.isNotBlank()) {
+                            Modifier.clickable { onSeekToLine(line.timeMs) }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .graphicsLayer {
+                        alpha = effectiveAlpha
+                        translationY = verticalY
+                        translationX = horizontalX
+                        scaleX = slotScale
+                        scaleY = slotScale
+                        rotationX = tiltX
+                        cameraDistance = 16f * density
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && slotBlurPx > 0.6f) {
+                            BlurEffect(slotBlurPx, slotBlurPx, TileMode.Decal)
+                        } else {
+                            null
+                        }
+                    }
+                    .then(if (isTargetActive) Modifier.testTag(activeTagName) else Modifier),
+                contentAlignment = Alignment.Center
+            ) {
+                if (useWordPairs) {
+                    val activeAccentGlow = when (animationStyle) {
+                        ModernLyricAnimationStyle.FLOW -> NeonMagenta
+                        ModernLyricAnimationStyle.CINEMATIC -> NeonCyan
+                        ModernLyricAnimationStyle.PIXELATE -> NeonCyan
+                        ModernLyricAnimationStyle.MINIMAL -> Color.White.copy(alpha = 0.7f)
+                    }
+                    KineticCoupleWordLine(
+                        words = wordPairs,
+                        fullText = line.text,
+                        clockProvider = clockProvider,
+                        wordZoomEnabled = wordZoomEnabled,
+                        neonStyle = neonStyle,
+                        intensity = effectiveIntensity,
+                        speed = effectiveSpeed,
+                        animationsEnabled = animationsEnabled,
+                        fontSp = fontSp,
+                        fontFamily = SpaceGroteskFontFamily,
+                        activeColor = NeonWhite,
+                        inactiveColor = TurnedOffNeonTubeColor,
+                        useNeonGradientBrush = animationStyle != ModernLyricAnimationStyle.MINIMAL,
+                        neonGlowColor = activeAccentGlow
+                    )
+                } else {
+                    KineticSingleLineText(
+                        text = line.text,
+                        animationStyle = animationStyle,
+                        intensity = effectiveIntensity,
+                        animationsEnabled = animationsEnabled,
+                        fontSp = fontSp,
+                        isPrimary = isTargetActive
+                    )
+                }
+            }
+        }
+
+        // Pixelate exit animation: outgoing or last lyric shrinks, pixelates, and fades out cleanly.
+        val snap = pixelExitSnapshot
+        if (snap != null && animationStyle == ModernLyricAnimationStyle.PIXELATE && animationsEnabled) {
+            PixelatingOutgoingLyric(
+                snapshot = snap,
+                widthPx = containerWidthPx,
+                slotStepPx = slotStepPx,
+                speed = effectiveSpeed,
+                movingUpToPrevSlot = resolvedTargetIndex >= 0,
+                onFinished = {
+                    if (pixelExitSnapshot?.id == snap.id) {
+                        pixelExitSnapshot = null
+                    }
+                }
+            )
         }
     }
 }
 
-private val TurnedOffNeonTubeColor = Color(0xFF838CA4)
-
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Shared 2-word couple zoom-in / zoom-out renderer for BOTH Modern Kinetic & Classic modes.
+ * Keeps the entire lyric on ONE single line with average per-couple timing and zero word background halo.
+ */
 @Composable
-private fun KineticWordFlow(
+fun KineticCoupleWordLine(
     words: List<LyricWord>,
     fullText: String,
     clockProvider: () -> Long,
-    envelope: KineticAudioEnvelope,
-    animationStyle: ModernLyricAnimationStyle,
     wordZoomEnabled: Boolean,
     neonStyle: ModernLyricNeonStyle,
     intensity: Float,
     speed: Float,
     animationsEnabled: Boolean,
-    fontSp: Float
+    fontSp: Float,
+    fontFamily: FontFamily = SpaceGroteskFontFamily,
+    activeColor: Color = NeonWhite,
+    inactiveColor: Color = TurnedOffNeonTubeColor,
+    useNeonGradientBrush: Boolean = true,
+    shadowColor: Color = Color(0xFF05070E).copy(alpha = 0.65f),
+    neonGlowColor: Color = NeonCyan,
+    modifier: Modifier = Modifier
 ) {
     val isRtl = remember(fullText) { containsRtlScript(fullText) }
-    var activeWordIndex by remember(words) { mutableIntStateOf(-1) }
+    var activeWordIndex by remember(words) { mutableIntStateOf(if (words.isNotEmpty()) 0 else -1) }
 
-    // Poll word boundary transitions efficiently (recomposes ONLY when the sung word changes, ~2-3 Hz)
     LaunchedEffect(words, animationsEnabled) {
         if (!animationsEnabled) {
             activeWordIndex = words.lastIndex
@@ -882,7 +882,7 @@ private fun KineticWordFlow(
         while (isActive) {
             withFrameNanos {
                 val now = clockProvider()
-                var idx = -1
+                var idx = 0
                 for (i in words.indices) {
                     if (now >= words[i].timeMs) idx = i else break
                 }
@@ -893,49 +893,42 @@ private fun KineticWordFlow(
         }
     }
 
-    val neonGradientBrush = remember {
+    val neonGradientBrush = remember(activeColor, neonGlowColor) {
         Brush.linearGradient(
-            colors = listOf(Color.White, NeonCyan, Color(0xFFD0A8FF), NeonWhite)
+            colors = listOf(Color.White, neonGlowColor, Color(0xFFD0A8FF), activeColor)
         )
     }
 
-    val zoomOutScale = if (wordZoomEnabled && animationsEnabled) 0.92f else 1.0f
-    val zoomSpringStiffness = (240f * speed).coerceIn(110f, 520f)
-    val wordGapH = if (wordZoomEnabled) (fontSp * 0.36f).dp else (fontSp * 0.28f).dp
-    val wordGapV = if (wordZoomEnabled) 8.dp else 4.dp
+    val zoomDurationMs = (260f / speed.coerceIn(0.5f, 1.8f)).toInt().coerceIn(130, 420)
+    val pairGapDp = (fontSp * 0.34f).coerceAtLeast(5f).dp
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(wordGapH, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(wordGapV, Alignment.CenterVertically)
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             words.forEachIndexed { idx, word ->
+                if (idx > 0) {
+                    Spacer(Modifier.width(pairGapDp))
+                }
                 val isCurrentWord = idx == activeWordIndex
-
                 val targetZoom = when {
                     !animationsEnabled -> 1.0f
-                    isCurrentWord && wordZoomEnabled -> {
-                        val emphasisZoom = if (word.isEmphasized) 0.06f else 0f
-                        val intensityZoom = (intensity - 0.5f).coerceIn(0f, 1f) * 0.08f
-                        (1.26f + intensityZoom + emphasisZoom).coerceIn(1.18f, 1.40f)
-                    }
-                    isCurrentWord -> 1.05f
-                    else -> zoomOutScale
+                    isCurrentWord && wordZoomEnabled ->
+                        (1.14f + (intensity - 0.5f).coerceIn(0f, 1f) * 0.04f).coerceIn(1.10f, 1.18f)
+                    isCurrentWord -> 1.04f
+                    wordZoomEnabled -> 0.88f
+                    else -> 1.0f
                 }
-
                 val wordZoomScale by animateFloatAsState(
                     targetValue = targetZoom,
-                    animationSpec = spring(
-                        dampingRatio = 0.72f,
-                        stiffness = zoomSpringStiffness
-                    ),
-                    label = "kineticWordZoom"
+                    animationSpec = tween(durationMillis = zoomDurationMs, easing = FastOutSlowInEasing),
+                    label = "kineticCoupleZoom"
                 )
 
-                // All zoomed-out words have 60% transparency (alpha = 0.40f); zoomed-in word is crystal clear (alpha = 1f)
                 val targetAlpha = when {
                     !animationsEnabled -> 1f
                     isCurrentWord -> 1f
@@ -943,53 +936,41 @@ private fun KineticWordFlow(
                 }
                 val wordAlpha by animateFloatAsState(
                     targetValue = targetAlpha,
-                    animationSpec = tween(durationMillis = (200f / speed).toInt().coerceIn(90, 320), easing = FastOutSlowInEasing),
-                    label = "kineticWordAlpha"
+                    animationSpec = tween(durationMillis = zoomDurationMs, easing = FastOutSlowInEasing),
+                    label = "kineticCoupleAlpha"
                 )
 
-                val wordColor by animateColorAsState(
-                    targetValue = when {
-                        !animationsEnabled -> NeonWhite
-                        isCurrentWord -> NeonWhite
-                        else -> TurnedOffNeonTubeColor
-                    },
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    label = "kineticWordColor"
-                )
-
-                val wordShadow = when {
-                    isCurrentWord && animationsEnabled -> Shadow(
-                        color = if (neonStyle == ModernLyricNeonStyle.FLICKER) {
-                            NeonMagenta.copy(alpha = (0.72f * intensity).coerceIn(0.28f, 0.95f))
-                        } else {
-                            NeonCyan.copy(alpha = (0.76f * intensity).coerceIn(0.30f, 0.96f))
-                        },
+                val wordShadow = if (isCurrentWord && animationsEnabled && useNeonGradientBrush) {
+                    val glowTint = if (neonStyle == ModernLyricNeonStyle.FLICKER) NeonMagenta else neonGlowColor
+                    Shadow(
+                        color = glowTint.copy(alpha = (0.72f * intensity).coerceIn(0.28f, 0.92f)),
                         offset = Offset.Zero,
-                        blurRadius = (if (neonStyle == ModernLyricNeonStyle.FLICKER) 28f else 24f) * intensity
+                        blurRadius = (if (neonStyle == ModernLyricNeonStyle.FLICKER) 24f else 18f) * intensity
                     )
-                    else -> Shadow(
-                        color = Color(0xFF05070E).copy(alpha = 0.55f),
-                        offset = Offset(0f, 1f),
-                        blurRadius = 3f
+                } else {
+                    Shadow(
+                        color = shadowColor,
+                        offset = Offset(0f, 2f),
+                        blurRadius = 6f
                     )
                 }
 
-                val wordStyle = if (isCurrentWord && animationsEnabled) {
+                val wordStyle = if (isCurrentWord && animationsEnabled && useNeonGradientBrush) {
                     TextStyle(
                         brush = neonGradientBrush,
-                        fontFamily = SpaceGroteskFontFamily,
+                        fontFamily = fontFamily,
                         fontSize = fontSp.sp,
-                        lineHeight = (fontSp * 1.24f).sp,
+                        lineHeight = (fontSp * 1.20f).sp,
                         fontWeight = FontWeight.Black,
                         textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
                         shadow = wordShadow
                     )
                 } else {
                     TextStyle(
-                        color = wordColor,
-                        fontFamily = SpaceGroteskFontFamily,
+                        color = if (isCurrentWord || !animationsEnabled) activeColor else inactiveColor,
+                        fontFamily = fontFamily,
                         fontSize = fontSp.sp,
-                        lineHeight = (fontSp * 1.24f).sp,
+                        lineHeight = (fontSp * 1.20f).sp,
                         fontWeight = if (isCurrentWord) FontWeight.Black else FontWeight.SemiBold,
                         textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
                         shadow = wordShadow
@@ -999,58 +980,15 @@ private fun KineticWordFlow(
                 Text(
                     text = word.text,
                     style = wordStyle,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .zIndex(if (isCurrentWord) 2f else 0f)
                         .testTag("kinetic_word_$idx")
-                        .drawBehind {
-                            if (!isCurrentWord || !animationsEnabled) return@drawBehind
-                            val neonGain = if (neonStyle == ModernLyricNeonStyle.FLICKER) {
-                                envelope.neonFlickerGain
-                            } else {
-                                1.0f + envelope.beatPulse * 0.16f
-                            }
-                            val radius = max(size.width * 0.72f, size.height * 0.95f) *
-                                (1.0f + (neonGain - 1f) * 0.18f)
-                            val primaryHalo = (0.34f * intensity * neonGain).coerceIn(0.10f, 0.72f)
-                            val secondaryHalo = (0.20f * intensity * neonGain).coerceIn(0.05f, 0.45f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        NeonCyan.copy(alpha = primaryHalo),
-                                        NeonViolet.copy(alpha = secondaryHalo),
-                                        Color.Transparent
-                                    ),
-                                    center = Offset(size.width * 0.5f, size.height * 0.52f),
-                                    radius = radius.coerceAtLeast(16f)
-                                ),
-                                radius = radius.coerceAtLeast(16f),
-                                center = Offset(size.width * 0.5f, size.height * 0.52f)
-                            )
-                        }
                         .graphicsLayer {
-                            if (!animationsEnabled) {
-                                alpha = 1f
-                                scaleX = 1f
-                                scaleY = 1f
-                                translationY = 0f
-                                return@graphicsLayer
-                            }
-                            val beatMicro = if (isCurrentWord) {
-                                val stylePulse = if (animationStyle == ModernLyricAnimationStyle.MINIMAL) 0.01f else 0.028f * intensity
-                                envelope.beatPulse * stylePulse
-                            } else 0f
-
-                            val finalWordScale = (wordZoomScale + beatMicro).coerceIn(0.85f, 1.48f)
-                            scaleX = finalWordScale
-                            scaleY = finalWordScale
-
-                            val flickerAlphaMod = if (isCurrentWord && neonStyle == ModernLyricNeonStyle.FLICKER) {
-                                (0.76f + 0.24f * (envelope.neonFlickerGain / 1.22f)).coerceIn(0.74f, 1.0f)
-                            } else {
-                                1.0f
-                            }
-                            alpha = (wordAlpha * flickerAlphaMod).coerceIn(0.35f, 1.0f)
-                            translationY = if (isCurrentWord) -1.5f * density else 0f
+                            alpha = wordAlpha
+                            scaleX = wordZoomScale
+                            scaleY = wordZoomScale
                             transformOrigin = TransformOrigin(0.5f, 0.5f)
                         }
                 )
@@ -1060,58 +998,70 @@ private fun KineticWordFlow(
 }
 
 @Composable
-private fun KineticLineText(
+private fun KineticSingleLineText(
     text: String,
-    envelope: KineticAudioEnvelope,
     animationStyle: ModernLyricAnimationStyle,
     intensity: Float,
     animationsEnabled: Boolean,
     fontSp: Float,
-    maxLines: Int
+    isPrimary: Boolean
 ) {
     val isRtl = remember(text) { containsRtlScript(text) }
-    val subtleBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                NeonWhite,
-                Color(0xFFE0FAFF),
-                Color(0xFFEEE5FF),
-                NeonWhite
+    val brush = remember(animationStyle) {
+        when (animationStyle) {
+            ModernLyricAnimationStyle.FLOW -> Brush.linearGradient(
+                colors = listOf(NeonCyan, NeonWhite, NeonViolet, NeonMagenta)
             )
+            ModernLyricAnimationStyle.CINEMATIC -> Brush.linearGradient(
+                colors = listOf(NeonWhite, Color(0xFFD8F7FF), Color(0xFFE7DBFF), NeonWhite)
+            )
+            ModernLyricAnimationStyle.PIXELATE,
+            ModernLyricAnimationStyle.MINIMAL -> Brush.linearGradient(
+                colors = listOf(NeonWhite, NeonWhite)
+            )
+        }
+    }
+
+    val shadow = when {
+        !animationsEnabled -> Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(0f, 2f), blurRadius = 8f)
+        animationStyle == ModernLyricAnimationStyle.CINEMATIC && isPrimary -> Shadow(
+            color = NeonCyan.copy(alpha = (0.48f * intensity).coerceIn(0.14f, 0.75f)),
+            offset = Offset(0f, 4f),
+            blurRadius = 20f * intensity
+        )
+        animationStyle == ModernLyricAnimationStyle.FLOW && isPrimary -> Shadow(
+            color = NeonViolet.copy(alpha = (0.44f * intensity).coerceIn(0.14f, 0.72f)),
+            offset = Offset(0f, 3f),
+            blurRadius = 16f * intensity
+        )
+        else -> Shadow(
+            color = Color.Black.copy(alpha = 0.75f),
+            offset = Offset(0f, 2f),
+            blurRadius = 8f
         )
     }
 
-    val lineShadow = Shadow(
-        color = if (animationsEnabled) {
-            NeonCyan.copy(alpha = (0.32f * intensity).coerceIn(0.10f, 0.65f))
-        } else {
-            Color.Black.copy(alpha = 0.75f)
-        },
-        offset = Offset(0f, 3f),
-        blurRadius = if (animationsEnabled) 18f * intensity else 10f
-    )
-
-    val style = if (animationsEnabled) {
+    val style = if (isPrimary && animationsEnabled && animationStyle != ModernLyricAnimationStyle.MINIMAL) {
         TextStyle(
-            brush = subtleBrush,
+            brush = brush,
             fontFamily = OutfitFontFamily,
             fontSize = fontSp.sp,
-            lineHeight = (fontSp * 1.26f).sp,
+            lineHeight = (fontSp * 1.20f).sp,
             fontWeight = FontWeight.ExtraBold,
             textAlign = TextAlign.Center,
             textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-            shadow = lineShadow
+            shadow = shadow
         )
     } else {
         TextStyle(
             color = NeonWhite,
             fontFamily = OutfitFontFamily,
             fontSize = fontSp.sp,
-            lineHeight = (fontSp * 1.26f).sp,
-            fontWeight = FontWeight.ExtraBold,
+            lineHeight = (fontSp * 1.20f).sp,
+            fontWeight = if (isPrimary) FontWeight.ExtraBold else FontWeight.SemiBold,
             textAlign = TextAlign.Center,
             textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-            shadow = lineShadow
+            shadow = shadow
         )
     }
 
@@ -1122,61 +1072,126 @@ private fun KineticLineText(
             text = text,
             style = style,
             textAlign = TextAlign.Center,
-            maxLines = maxLines,
+            maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    if (animationsEnabled && animationStyle == ModernLyricAnimationStyle.PULSE) {
-                        val b = 1f + envelope.beatPulse * 0.028f * intensity
-                        scaleX = b
-                        scaleY = b
-                    }
-                }
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
 
 @Composable
-private fun KineticContextLine(
-    text: String,
-    fontSp: Float,
-    alpha: Float,
-    blurPx: Float,
-    onClick: (() -> Unit)? = null
+private fun PixelatingOutgoingLyric(
+    snapshot: PixelExitSnapshot,
+    widthPx: Float,
+    slotStepPx: Float,
+    speed: Float,
+    movingUpToPrevSlot: Boolean,
+    onFinished: () -> Unit
 ) {
-    val isRtl = remember(text) { containsRtlScript(text) }
-    CompositionLocalProvider(
-        LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-    ) {
-        Text(
-            text = text,
-            style = TextStyle(
-                fontFamily = OutfitFontFamily,
-                fontSize = fontSp.sp,
-                lineHeight = (fontSp * 1.22f).sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.78f),
-                    offset = Offset(0f, 2f),
-                    blurRadius = 8f
-                )
-            ),
-            color = NeonWhite.copy(alpha = alpha),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .graphicsLayer {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
-                        renderEffect = BlurEffect(blurPx, blurPx, TileMode.Decal)
-                    } else {
-                        renderEffect = null
-                    }
-                }
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current.density
+    val progress = remember(snapshot.id) { Animatable(0f) }
+
+    LaunchedEffect(snapshot.id, speed) {
+        progress.snapTo(0f)
+        val durationMs = (540f / speed.coerceIn(0.5f, 1.8f)).toInt().coerceIn(280, 900)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = PixelExitEase)
         )
+        onFinished()
+    }
+
+    val rasterizedBitmap = remember(snapshot.id, snapshot.text, snapshot.fontSp, widthPx.roundToInt()) {
+        val w = widthPx.roundToInt().coerceIn(1, 2048)
+        val isRtl = containsRtlScript(snapshot.text)
+        val layout = textMeasurer.measure(
+            text = AnnotatedString(snapshot.text),
+            style = TextStyle(
+                color = NeonWhite,
+                fontFamily = OutfitFontFamily,
+                fontSize = snapshot.fontSp.sp,
+                lineHeight = (snapshot.fontSp * 1.20f).sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
+        val bmpW = layout.size.width.coerceIn(2, w)
+        val bmpH = layout.size.height.coerceIn(2, (snapshot.fontSp * density * 2.4f).roundToInt().coerceAtLeast(48))
+        runCatching {
+            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            val composeCanvas = androidx.compose.ui.graphics.Canvas(canvas)
+            val drawScope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
+            drawScope.draw(
+                density = androidx.compose.ui.unit.Density(density),
+                layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                canvas = composeCanvas,
+                size = androidx.compose.ui.geometry.Size(bmpW.toFloat(), bmpH.toFloat())
+            ) {
+                drawText(
+                    textLayoutResult = layout,
+                    color = NeonWhite,
+                    shadow = Shadow(
+                        color = NeonCyan.copy(alpha = 0.45f),
+                        offset = Offset.Zero,
+                        blurRadius = 6f
+                    )
+                )
+            }
+            bmp
+        }.getOrNull()
+    }
+
+    val pixelPaint = remember {
+        Paint().apply {
+            isFilterBitmap = false
+            isAntiAlias = false
+        }
+    }
+
+    val p = progress.value.coerceIn(0f, 1f)
+    val scale = (1f - 0.46f * p).coerceIn(0.45f, 1f)
+    val alphaOut = (1f - p).coerceIn(0f, 1f).pow(1.1f)
+    val shiftY = if (movingUpToPrevSlot) -slotStepPx * 0.72f * p else -slotStepPx * 0.25f * p
+    val blockSize = (1f + 22f * p.pow(1.15f)).roundToInt().coerceIn(1, 24)
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height((snapshot.fontSp * 2.2f).dp)
+            .zIndex(5f)
+            .graphicsLayer {
+                translationY = shiftY
+                scaleX = scale
+                scaleY = scale
+            }
+            .testTag("modern_pixelate_outgoing_lyric")
+    ) {
+        val bmp = rasterizedBitmap ?: return@Canvas
+        if (alphaOut <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+
+        val downW = (bmp.width / blockSize).coerceAtLeast(2)
+        val downH = (bmp.height / blockSize).coerceAtLeast(2)
+        val pixelated = if (blockSize <= 1) {
+            bmp
+        } else {
+            runCatching { Bitmap.createScaledBitmap(bmp, downW, downH, false) }.getOrNull() ?: bmp
+        }
+
+        val left = ((size.width - bmp.width) * 0.5f).roundToInt()
+        val top = ((size.height - bmp.height) * 0.5f).roundToInt()
+        val dst = Rect(left, top, left + bmp.width, top + bmp.height)
+        pixelPaint.alpha = (alphaOut * 255f).roundToInt().coerceIn(0, 255)
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawBitmap(pixelated, null, dst, pixelPaint)
+        }
+        if (pixelated !== bmp) {
+            pixelated.recycle()
+        }
     }
 }

@@ -83,6 +83,7 @@ class UserPreferencesRepository(private val context: Context) {
         val MODERN_LYRIC_OFFSET_Y = floatPreferencesKey("modern_lyric_offset_y")
         val MODERN_LYRIC_DRAG_ENABLED = booleanPreferencesKey("modern_lyric_drag_enabled")
         val MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED = booleanPreferencesKey("modern_lyric_double_tap_style_enabled")
+        val CLASSIC_WORD_MODE = stringPreferencesKey("classic_word_mode")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -126,8 +127,9 @@ class UserPreferencesRepository(private val context: Context) {
             lyricEngineStyle = prefs[Keys.LYRIC_ENGINE_STYLE]?.let {
                 runCatching { LyricEngineStyle.valueOf(it) }.getOrNull()
             } ?: LyricEngineStyle.MODERN,
-            modernLyricAnimationStyle = prefs[Keys.MODERN_LYRIC_ANIM_STYLE]?.let {
-                runCatching { ModernLyricAnimationStyle.valueOf(it) }.getOrNull()
+            modernLyricAnimationStyle = prefs[Keys.MODERN_LYRIC_ANIM_STYLE]?.let { saved ->
+                if (saved == "PULSE") ModernLyricAnimationStyle.PIXELATE
+                else runCatching { ModernLyricAnimationStyle.valueOf(saved) }.getOrNull()
             } ?: ModernLyricAnimationStyle.CINEMATIC,
             modernLyricWordMode = prefs[Keys.MODERN_LYRIC_WORD_MODE]?.let {
                 runCatching { ModernLyricWordMode.valueOf(it) }.getOrNull()
@@ -143,6 +145,9 @@ class UserPreferencesRepository(private val context: Context) {
             modernLyricOffsetY = (prefs[Keys.MODERN_LYRIC_OFFSET_Y] ?: 0f).coerceIn(-0.42f, 0.42f),
             modernLyricDragEnabled = prefs[Keys.MODERN_LYRIC_DRAG_ENABLED] ?: true,
             modernLyricDoubleTapStyleEnabled = prefs[Keys.MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED] ?: true,
+            classicWordMode = prefs[Keys.CLASSIC_WORD_MODE]?.let {
+                runCatching { ModernLyricWordMode.valueOf(it) }.getOrNull()
+            } ?: ModernLyricWordMode.LINE_BY_LINE,
             lyricFontSize = prefs[Keys.LYRIC_FONT_SIZE]?.let {
                 runCatching { LyricFontSize.valueOf(it) }.getOrNull()
             } ?: LyricFontSize.NORMAL,
@@ -214,6 +219,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.MODERN_LYRIC_OFFSET_Y] = updated.modernLyricOffsetY.coerceIn(-0.42f, 0.42f)
             prefs[Keys.MODERN_LYRIC_DRAG_ENABLED] = updated.modernLyricDragEnabled
             prefs[Keys.MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED] = updated.modernLyricDoubleTapStyleEnabled
+            prefs[Keys.CLASSIC_WORD_MODE] = updated.classicWordMode.name
             prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
             prefs[Keys.LYRIC_FONT_FAMILY] = updated.lyricFontFamily.name
             prefs[Keys.LYRIC_TRANSITION_EFFECT] = updated.lyricTransitionEffect.name

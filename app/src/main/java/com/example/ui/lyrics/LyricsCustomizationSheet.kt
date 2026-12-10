@@ -69,6 +69,8 @@ fun LyricsCustomizationSheet(
     onSetBigLyricTransparencyPercent: (Int) -> Unit,
     lyricVisualEffect: LyricVisualEffect = LyricVisualEffect.NONE,
     onSelectVisualEffect: (LyricVisualEffect) -> Unit = {},
+    classicWordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
+    onSelectClassicWordMode: (ModernLyricWordMode) -> Unit = {},
     hasCustomBigLyricPosition: Boolean = false,
     onResetBigLyricPosition: () -> Unit = {},
     lyricEngineStyle: LyricEngineStyle = LyricEngineStyle.MODERN,
@@ -205,7 +207,7 @@ fun LyricsCustomizationSheet(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Zoom in active sung word bolder & clear; zoom out inactive words to 60% transparent unlit neon",
+                            text = "Zoom in active 2-word couple bolder & clear; zoom out inactive couples cleanly",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -393,7 +395,7 @@ fun LyricsCustomizationSheet(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "Double-tap the lyric text to cycle Cinematic, Flow, Pulse & Minimal",
+                        text = "Double-tap the lyric text to cycle Cinematic, Flow, Pixelate & Minimal",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -479,6 +481,31 @@ fun LyricsCustomizationSheet(
                 )
                 Text(" Reset", maxLines = 1)
             }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Classic Reveal Mode (Word / Line)",
+                style = MaterialTheme.typography.labelLarge
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ModernLyricWordMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = classicWordMode == mode,
+                        onClick = { onSelectClassicWordMode(mode) },
+                        label = { Text(mode.label) },
+                        modifier = Modifier.testTag("classic_word_mode_chip_${mode.name}")
+                    )
+                }
+            }
+            Text(
+                text = "Choose 2-word smooth zoom in/out or full line transitions across all Classic styles.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -692,12 +719,11 @@ fun LyricsCustomizationSheet(
             ) {
                 AnimatedLyricLineBanner(
                     lyricText = "Feel the rhythm glow in the dark",
-                    previousLyric = "Turn up the night sky",
-                    nextLyric = "Echoes fading into light",
                     fontSize = LyricFontSize.NORMAL,
                     transitionEffect = lyricTransitionEffect,
                     fontFamily = lyricFontFamily,
                     visualEffect = lyricVisualEffect,
+                    wordMode = classicWordMode,
                     onCycleFontSize = {},
                     onCycleTransitionEffect = {},
                     containerColor = Color(0xFF0E131D).copy(alpha = 0.85f),

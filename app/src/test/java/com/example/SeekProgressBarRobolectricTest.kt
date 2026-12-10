@@ -706,19 +706,20 @@ class SeekProgressBarRobolectricTest {
         }
         settle(200)
 
-        // Small lyric banner in SCROLL_UP mode shows faded previous & next lines
-        composeRule.onNodeWithTag("lyric_banner_previous_line", useUnmergedTree = true)
-            .assertTextContains("Previous faded line")
-        composeRule.onNodeWithTag("lyric_banner_next_line", useUnmergedTree = true)
-            .assertTextContains("Next upcoming line")
+        // Small lyric banner in Classic mode shows ONLY active line (no previous or next context lines)
+        composeRule.onNodeWithTag("lyric_banner_interactive", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_banner_previous_line", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_banner_next_line", useUnmergedTree = true).assertDoesNotExist()
 
-        // Switch to Big Lyrics (still in SCROLL_UP mode)
+        // Switch to Big Lyrics (still in SCROLL_UP mode): only active line renders, no persistent prev/next lines
         composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
         settle(250)
         assertTrue(config.showBigVisualizerLyrics)
 
-        composeRule.onNodeWithTag("big_lyric_previous_text").assertTextContains("Previous faded line")
-        composeRule.onNodeWithTag("big_lyric_next_text").assertTextContains("Next upcoming line")
+        composeRule.onNodeWithTag("big_visualizer_lyric_text").assertTextContains("Current active line")
+        composeRule.onNodeWithTag("big_lyric_previous_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("big_lyric_next_text").assertDoesNotExist()
 
         // Switch to TOP_ZOOM_SCROLL and advance to next lyric: outgoing zooms out & fades smoothly
         config = config.copy(bigLyricAnimation = BigLyricAnimation.TOP_ZOOM_SCROLL)
@@ -863,9 +864,9 @@ class SeekProgressBarRobolectricTest {
         settle(120)
         assertEquals(ModernLyricAnimationStyle.FLOW, animStyle)
 
-        composeRule.onNodeWithTag("modern_style_quick_PULSE").performClick()
+        composeRule.onNodeWithTag("modern_style_quick_PIXELATE").performClick()
         settle(120)
-        assertEquals(ModernLyricAnimationStyle.PULSE, animStyle)
+        assertEquals(ModernLyricAnimationStyle.PIXELATE, animStyle)
 
         composeRule.onNodeWithTag("modern_style_quick_MINIMAL").performClick()
         settle(120)
@@ -892,10 +893,11 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("lyric_fx_chip_FIRE").assertDoesNotExist()
         composeRule.onNodeWithTag("sheet_big_lyrics_switch").assertDoesNotExist()
 
-        // Switch to Classic inside sheet: Classic controls immediately reveal
+        // Switch to Classic inside sheet: Classic controls including reveal mode immediately reveal
         composeRule.onNodeWithTag("engine_style_chip_CLASSIC").performClick()
         settle(200)
         assertEquals(LyricEngineStyle.CLASSIC, engineStyle)
+        composeRule.onNodeWithTag("classic_word_mode_chip_WORD_BY_WORD").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("sheet_big_lyrics_switch").performScrollTo().assertIsDisplayed()
     }
 

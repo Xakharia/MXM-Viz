@@ -106,7 +106,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("play_pause_button").assertDoesNotExist()
         composeRule.onNodeWithTag("visualizer_cast_tv_button").assertDoesNotExist()
-        composeRule.onNodeWithText("Visualizer Styles (26)").assertIsDisplayed()
+        composeRule.onNodeWithText("Visualizer Styles (20)").assertIsDisplayed()
         composeRule.onNodeWithTag("favorites_only_chip")
             .performScrollTo()
             .assertIsDisplayed()

@@ -49,7 +49,11 @@ import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
+import com.example.model.LyricLine
 import com.example.model.LyricVisualEffect
+import com.example.model.ModernLyricNeonStyle
+import com.example.model.ModernLyricWordMode
+import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.ui.theme.toComposeFontFamily
@@ -72,17 +76,11 @@ data class BigLyricResolvedColors(
 )
 
 private class StageTransitionState(
-    initialLine: String,
-    initialPrev: String?,
-    initialNext: String?
+    initialLine: String
 ) {
     var lastInput: String = initialLine
     var targetLine: String = initialLine
     var outgoingLine: String? = null
-    var prevBefore: String? = initialPrev
-    var nextBefore: String? = initialNext
-    var currentPrev: String? = initialPrev
-    var currentNext: String? = initialNext
     var animStartedForLine: String = initialLine
 }
 
@@ -220,8 +218,15 @@ fun BigVisualizerLyricsOverlay(
     modifier: Modifier = Modifier,
     previousLyric: String? = null,
     nextLyric: String? = null,
+    activeLine: LyricLine? = null,
+    allLines: List<LyricLine> = emptyList(),
+    playback: PlaybackMetadata = PlaybackMetadata(),
+    syncOffsetMs: Long = 0L,
+    isSyncedLyrics: Boolean = true,
     onUpdatePosition: ((Float, Float) -> Unit)? = null
 ) {
+    val clockProvider = rememberSyncedLyricClockMs(playback, syncOffsetMs)
+
     val resolvedColors = remember(
         config.bigLyricColor,
         config.colorScheme,
@@ -253,7 +258,7 @@ fun BigVisualizerLyricsOverlay(
     val opacity = ((100 - config.bigLyricTransparencyPercent.coerceIn(0, 85)) / 100f)
         .coerceIn(0.15f, 1.0f)
 
-    val state = remember { StageTransitionState(lyricText, previousLyric, nextLyric) }
+    val state = remember { StageTransitionState(lyricText) }
     val progress = remember { Animatable(1f) }
     val visibilityAlpha = remember { Animatable(if (lyricText.isBlank()) 0f else 1f) }
     var stageClearedTick by remember { mutableStateOf(0) }
@@ -262,21 +267,9 @@ fun BigVisualizerLyricsOverlay(
         if (lyricText.isNotBlank()) {
             val hadVisibleLine = state.targetLine.isNotBlank() && visibilityAlpha.value > 0.05f
             state.outgoingLine = if (hadVisibleLine) state.targetLine else null
-            state.prevBefore = if (hadVisibleLine) state.currentPrev else null
-            state.nextBefore = if (hadVisibleLine) state.currentNext else null
             state.targetLine = lyricText
-            state.currentPrev = previousLyric
-            state.currentNext = nextLyric
-        } else {
-            // Lyric time expired: keep current lines steady while visibilityAlpha fades to 0f.
-            state.currentPrev = null
-            state.currentNext = null
         }
         state.lastInput = lyricText
-    } else if (lyricText.isNotBlank()) {
-        // Keep context slots synced if previous/next changed independently of active text
-        state.currentPrev = previousLyric
-        state.currentNext = nextLyric
     }
 
     var dragFracX by remember { mutableFloatStateOf(config.bigLyricOffsetX.coerceIn(-0.42f, 0.42f)) }
@@ -294,25 +287,21 @@ fun BigVisualizerLyricsOverlay(
             )
             state.targetLine = ""
             state.outgoingLine = null
-            state.prevBefore = null
-            state.nextBefore = null
-            state.currentPrev = null
-            state.currentNext = null
             stageClearedTick++
         } else {
             val durationMs = when (config.bigLyricAnimation) {
-                BigLyricAnimation.SCROLL_UP -> 480
-                BigLyricAnimation.TOP_ZOOM_SCROLL -> 580
-                BigLyricAnimation.FLY_IN_OUT -> 480
-                BigLyricAnimation.ROTATE -> 520
-                BigLyricAnimation.DISTORTION -> 540
-                BigLyricAnimation.BOUNCE -> 620
+                BigLyricAnimation.SCROLL_UP -> 460
+                BigLyricAnimation.TOP_ZOOM_SCROLL -> 540
+                BigLyricAnimation.FLY_IN_OUT -> 460
+                BigLyricAnimation.ROTATE -> 500
+                BigLyricAnimation.DISTORTION -> 500
+                BigLyricAnimation.BOUNCE -> 560
             }
             launch {
                 if (visibilityAlpha.value < 0.99f) {
                     visibilityAlpha.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
                     )
                 }
             }
@@ -322,6 +311,9 @@ fun BigVisualizerLyricsOverlay(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
             )
+            // Once outgoing animation finishes, drop outgoingLine so only active line remains.
+            state.outgoingLine = null
+            stageClearedTick++
         }
     }
 
@@ -343,26 +335,36 @@ fun BigVisualizerLyricsOverlay(
             LyricFontSize.VERY_BIG -> 1.36f
         }
         val baseSp = (stageMin * 0.088f).coerceIn(18f, 34f)
-        val fontSp = (baseSp * sizeMult).coerceIn(18f, 48f)
+        val targetFontSp = (baseSp * sizeMult).coerceIn(18f, 44f)
 
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val availLineWidthPx = (widthPx - with(density) { 48.dp.toPx() }).coerceAtLeast(24f)
+        val availLineHeightPx = (heightPx * 0.45f).coerceAtLeast(24f)
+        val zoomHeadroom = if (config.classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.18f else 1.04f
+
+        val fittedFontSp = rememberFittedSingleLineFontSp(
+            allLines = allLines,
+            fallbackText = lyricText,
+            maxWidthPx = availLineWidthPx,
+            maxHeightPx = availLineHeightPx,
+            targetBaseSp = targetFontSp,
+            fontFamily = config.lyricFontFamily.toComposeFontFamily(),
+            fontWeight = FontWeight.ExtraBold,
+            zoomHeadroom = zoomHeadroom
+        )
+
         val slotOffsetPx = (heightPx * 0.21f).coerceIn(
             with(density) { 54.dp.toPx() },
             with(density) { 108.dp.toPx() }
         )
         val topAnchorY = -slotOffsetPx * 0.42f
 
-        // Read tick so cleared blank-state removes stale texts after fade-out completes
         @Suppress("UNUSED_EXPRESSION")
         stageClearedTick
 
         val activeText = state.targetLine
         val outgoingText = state.outgoingLine
-        val prevText = state.currentPrev
-        val nextText = state.currentNext
-        val prevBeforeText = state.prevBefore
-        val nextBeforeText = state.nextBefore
 
         val progressProvider: () -> Float = {
             if (state.targetLine != state.animStartedForLine) 0f else progress.value.coerceIn(0f, 1f)
@@ -384,19 +386,14 @@ fun BigVisualizerLyricsOverlay(
                             dragFracX = (dragFracX + dragAmount.x / widthPx).coerceIn(-0.42f, 0.42f)
                             dragFracY = (dragFracY + dragAmount.y / heightPx).coerceIn(-0.42f, 0.42f)
                         },
-                        onDragEnd = {
-                            onUpdatePosition?.invoke(dragFracX, dragFracY)
-                        },
-                        onDragCancel = {
-                            onUpdatePosition?.invoke(dragFracX, dragFracY)
-                        }
+                        onDragEnd = { onUpdatePosition?.invoke(dragFracX, dragFracY) },
+                        onDragCancel = { onUpdatePosition?.invoke(dragFracX, dragFracY) }
                     )
                 }
                 .testTag("big_lyric_draggable_container"),
             contentAlignment = Alignment.Center
         ) {
             if (activeText.isNotBlank()) {
-                // Localized atmospheric FX aura anchored strictly behind the active lyric slot
                 if (config.lyricVisualEffect != LyricVisualEffect.NONE) {
                     Box(
                         modifier = Modifier
@@ -418,240 +415,60 @@ fun BigVisualizerLyricsOverlay(
                     }
                 }
 
-                when (config.bigLyricAnimation) {
-                    BigLyricAnimation.SCROLL_UP -> {
-                        // Departing previous line gliding upward off the top slot
-                        if (!prevBeforeText.isNullOrBlank() && prevBeforeText != prevText) {
-                            AnimatedSlotText(
-                                text = prevBeforeText,
-                                fontFamily = config.lyricFontFamily,
-                                fontSp = fontSp,
-                                appearance = appearance,
-                                maxLines = 2,
-                                transform = {
-                                    val e = FastOutSlowInEasing.transform(progressProvider())
-                                    translationY = -slotOffsetPx - slotOffsetPx * 0.68f * e
-                                    val s = 0.66f - 0.10f * e
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = (0.42f * (1f - e)).coerceIn(0f, 1f)
-                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                }
-                            )
-                        }
-
-                        // Outgoing active line: if it matches current previous, glide seamlessly into top slot and stay there
-                        if (!outgoingText.isNullOrBlank()) {
-                            val isBecomingPrevious = outgoingText == prevText
-                            AnimatedSlotText(
-                                text = outgoingText,
-                                fontFamily = config.lyricFontFamily,
-                                fontSp = fontSp,
-                                appearance = appearance,
-                                maxLines = 4,
-                                modifier = if (isBecomingPrevious) Modifier.testTag("big_lyric_previous_text") else Modifier,
-                                transform = {
-                                    val e = FastOutSlowInEasing.transform(progressProvider())
-                                    if (isBecomingPrevious) {
-                                        translationY = -slotOffsetPx * e
-                                        val s = 1f - 0.34f * e
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = (1f - 0.58f * e).coerceIn(0f, 1f)
-                                    } else {
-                                        translationY = -slotOffsetPx * 1.45f * e
-                                        val s = 1f - 0.38f * e
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = (1f - e * 1.25f).coerceIn(0f, 1f)
-                                    }
-                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                }
-                            )
-                        }
-
-                        // Previous line when it wasn't just the outgoing center line (e.g. jump/seek or initial render)
-                        if (!prevText.isNullOrBlank() && prevText != outgoingText) {
-                            AnimatedSlotText(
-                                text = prevText,
-                                fontFamily = config.lyricFontFamily,
-                                fontSp = fontSp,
-                                appearance = appearance,
-                                maxLines = 2,
-                                modifier = Modifier.testTag("big_lyric_previous_text"),
-                                transform = {
-                                    val e = FastOutSlowInEasing.transform(progressProvider())
-                                    translationY = -slotOffsetPx
-                                    scaleX = 0.66f
-                                    scaleY = 0.66f
-                                    alpha = (0.42f * e).coerceIn(0f, 1f)
-                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                }
-                            )
-                        }
-
-                        // Incoming active lyric: if it was sitting in the bottom "next" slot, glide smoothly into center
-                        val cameFromNextSlot = activeText == nextBeforeText
-                        AnimatedBigLyricTextInstance(
-                            text = activeText,
-                            isIncoming = true,
-                            progressProvider = progressProvider,
-                            animation = config.bigLyricAnimation,
-                            fontFamily = config.lyricFontFamily,
-                            fontSp = fontSp,
-                            appearance = appearance,
-                            visualEffect = config.lyricVisualEffect,
-                            widthPx = widthPx,
-                            heightPx = heightPx,
-                            slotOffsetPx = slotOffsetPx,
-                            topAnchorY = topAnchorY,
-                            cameFromNextSlot = cameFromNextSlot,
-                            isPrimaryTag = true
-                        )
-
-                        // Next upcoming line gliding smoothly into bottom slot
-                        if (!nextText.isNullOrBlank()) {
-                            AnimatedSlotText(
-                                text = nextText,
-                                fontFamily = config.lyricFontFamily,
-                                fontSp = fontSp,
-                                appearance = appearance,
-                                maxLines = 2,
-                                modifier = Modifier.testTag("big_lyric_next_text"),
-                                transform = {
-                                    val e = FastOutSlowInEasing.transform(progressProvider())
-                                    translationY = slotOffsetPx * (1.58f - 0.58f * e)
-                                    val s = 0.56f + 0.10f * e
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = (0.42f * e).coerceIn(0f, 1f)
-                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                }
-                            )
-                        }
-                    }
-
-                    BigLyricAnimation.TOP_ZOOM_SCROLL -> {
-                        // Old lyric drops downward, zooms out smoothly, and fades away completely (never lingers)
-                        if (!outgoingText.isNullOrBlank()) {
-                            AnimatedBigLyricTextInstance(
-                                text = outgoingText,
-                                isIncoming = false,
-                                progressProvider = progressProvider,
-                                animation = BigLyricAnimation.TOP_ZOOM_SCROLL,
-                                fontFamily = config.lyricFontFamily,
-                                fontSp = fontSp,
-                                appearance = appearance,
-                                visualEffect = LyricVisualEffect.NONE,
-                                widthPx = widthPx,
-                                heightPx = heightPx,
-                                slotOffsetPx = slotOffsetPx,
-                                topAnchorY = topAnchorY,
-                                cameFromNextSlot = false,
-                                isPrimaryTag = false,
-                                customTag = "big_lyric_zoomed_out_previous"
-                            )
-                        }
-
-                        // New lyric renders cleanly at the fixed top anchor and stays there without jumping
-                        AnimatedBigLyricTextInstance(
-                            text = activeText,
-                            isIncoming = true,
-                            progressProvider = progressProvider,
-                            animation = BigLyricAnimation.TOP_ZOOM_SCROLL,
-                            fontFamily = config.lyricFontFamily,
-                            fontSp = fontSp,
-                            appearance = appearance,
-                            visualEffect = config.lyricVisualEffect,
-                            widthPx = widthPx,
-                            heightPx = heightPx,
-                            slotOffsetPx = slotOffsetPx,
-                            topAnchorY = topAnchorY,
-                            cameFromNextSlot = false,
-                            isPrimaryTag = true
-                        )
-                    }
-
-                    else -> {
-                        if (!outgoingText.isNullOrBlank()) {
-                            AnimatedBigLyricTextInstance(
-                                text = outgoingText,
-                                isIncoming = false,
-                                progressProvider = progressProvider,
-                                animation = config.bigLyricAnimation,
-                                fontFamily = config.lyricFontFamily,
-                                fontSp = fontSp,
-                                appearance = appearance,
-                                visualEffect = LyricVisualEffect.NONE,
-                                widthPx = widthPx,
-                                heightPx = heightPx,
-                                slotOffsetPx = slotOffsetPx,
-                                topAnchorY = topAnchorY,
-                                cameFromNextSlot = false,
-                                isPrimaryTag = false
-                            )
-                        }
-
-                        AnimatedBigLyricTextInstance(
-                            text = activeText,
-                            isIncoming = true,
-                            progressProvider = progressProvider,
-                            animation = config.bigLyricAnimation,
-                            fontFamily = config.lyricFontFamily,
-                            fontSp = fontSp,
-                            appearance = appearance,
-                            visualEffect = config.lyricVisualEffect,
-                            widthPx = widthPx,
-                            heightPx = heightPx,
-                            slotOffsetPx = slotOffsetPx,
-                            topAnchorY = topAnchorY,
-                            cameFromNextSlot = false,
-                            isPrimaryTag = true
-                        )
-                    }
+                // Active line only (no persistent previous or next context lines)
+                if (!outgoingText.isNullOrBlank() && progressProvider() < 0.99f) {
+                    val outgoingTag = if (config.bigLyricAnimation == BigLyricAnimation.TOP_ZOOM_SCROLL) {
+                        "big_lyric_zoomed_out_previous"
+                    } else null
+                    AnimatedBigLyricTextInstance(
+                        text = outgoingText,
+                        isIncoming = false,
+                        progressProvider = progressProvider,
+                        animation = config.bigLyricAnimation,
+                        fontFamily = config.lyricFontFamily,
+                        fontSp = fittedFontSp,
+                        appearance = appearance,
+                        visualEffect = LyricVisualEffect.NONE,
+                        wordMode = ModernLyricWordMode.LINE_BY_LINE,
+                        resolvedLine = null,
+                        clockProvider = clockProvider,
+                        isSyncedLyrics = isSyncedLyrics,
+                        widthPx = widthPx,
+                        heightPx = heightPx,
+                        slotOffsetPx = slotOffsetPx,
+                        topAnchorY = topAnchorY,
+                        isPrimaryTag = false,
+                        customTag = outgoingTag
+                    )
                 }
+
+                val resolvedActiveLine = remember(activeLine, activeText, allLines) {
+                    activeLine?.takeIf { it.text == activeText }
+                        ?: allLines.firstOrNull { it.text == activeText }
+                        ?: LyricLine(timeMs = 0L, text = activeText, endTimeMs = 4000L)
+                }
+
+                AnimatedBigLyricTextInstance(
+                    text = activeText,
+                    isIncoming = true,
+                    progressProvider = progressProvider,
+                    animation = config.bigLyricAnimation,
+                    fontFamily = config.lyricFontFamily,
+                    fontSp = fittedFontSp,
+                    appearance = appearance,
+                    visualEffect = config.lyricVisualEffect,
+                    wordMode = config.classicWordMode,
+                    resolvedLine = resolvedActiveLine,
+                    clockProvider = clockProvider,
+                    isSyncedLyrics = isSyncedLyrics,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    slotOffsetPx = slotOffsetPx,
+                    topAnchorY = topAnchorY,
+                    isPrimaryTag = true
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun AnimatedSlotText(
-    text: String,
-    fontFamily: LyricFontFamily,
-    fontSp: Float,
-    appearance: LyricEffectAppearance,
-    maxLines: Int,
-    modifier: Modifier = Modifier,
-    transform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit
-) {
-    val isRtl = remember(text) { containsRtlScript(text) }
-    CompositionLocalProvider(
-        LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontFamily = fontFamily.toComposeFontFamily(),
-                fontSize = fontSp.sp,
-                lineHeight = (fontSp * 1.24f).sp,
-                fontWeight = FontWeight.ExtraBold,
-                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-                shadow = Shadow(
-                    color = appearance.shadowColor.copy(alpha = 0.65f),
-                    offset = Offset(0f, 2f),
-                    blurRadius = 10f
-                )
-            ),
-            textAlign = TextAlign.Center,
-            color = appearance.textColor,
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .graphicsLayer(transform)
-        )
     }
 }
 
@@ -665,20 +482,24 @@ private fun AnimatedBigLyricTextInstance(
     fontSp: Float,
     appearance: LyricEffectAppearance,
     visualEffect: LyricVisualEffect,
+    wordMode: ModernLyricWordMode,
+    resolvedLine: LyricLine?,
+    clockProvider: () -> Long,
+    isSyncedLyrics: Boolean,
     widthPx: Float,
     heightPx: Float,
     slotOffsetPx: Float,
     topAnchorY: Float,
-    cameFromNextSlot: Boolean,
     isPrimaryTag: Boolean,
     customTag: String? = null
 ) {
     val isRtl = remember(text) { containsRtlScript(text) }
+    val composeFont = fontFamily.toComposeFontFamily()
 
     val textStyle = MaterialTheme.typography.headlineMedium.copy(
-        fontFamily = fontFamily.toComposeFontFamily(),
+        fontFamily = composeFont,
         fontSize = fontSp.sp,
-        lineHeight = (fontSp * 1.24f).sp,
+        lineHeight = (fontSp * 1.20f).sp,
         fontWeight = FontWeight.ExtraBold,
         textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
         shadow = Shadow(
@@ -704,22 +525,14 @@ private fun AnimatedBigLyricTextInstance(
         when (animation) {
             BigLyricAnimation.SCROLL_UP -> {
                 if (isIncoming) {
-                    if (cameFromNextSlot) {
-                        transY = slotOffsetPx * (1f - ease)
-                        val s = 0.66f + 0.34f * ease
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (0.42f + 0.58f * ease).coerceIn(0f, 1f)
-                    } else {
-                        transY = slotOffsetPx * 0.52f * (1f - ease)
-                        val s = 0.90f + 0.10f * ease
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (p * 1.65f).coerceIn(0f, 1f)
-                    }
+                    transY = slotOffsetPx * 0.48f * (1f - ease)
+                    val s = 0.92f + 0.08f * ease
+                    scaleXVal = s
+                    scaleYVal = s
+                    alphaVal = (p * 1.55f).coerceIn(0f, 1f)
                 } else {
-                    transY = -slotOffsetPx * 1.35f * ease
-                    val s = 1f - 0.34f * ease
+                    transY = -slotOffsetPx * 1.25f * ease
+                    val s = 1f - 0.32f * ease
                     scaleXVal = s
                     scaleYVal = s
                     alphaVal = (1f - p * 1.35f).coerceIn(0f, 1f)
@@ -727,14 +540,12 @@ private fun AnimatedBigLyricTextInstance(
             }
             BigLyricAnimation.TOP_ZOOM_SCROLL -> {
                 if (isIncoming) {
-                    // Stay rock-solid at the top anchor without shifting/jumping
                     transY = topAnchorY
                     val s = 0.94f + 0.06f * ease
                     scaleXVal = s
                     scaleYVal = s
                     alphaVal = (ease * 1.45f).coerceIn(0f, 1f)
                 } else {
-                    // Old lyric starts from exact topAnchorY, glides down, zooms out, and fades away
                     val zoomOut = (1f - 0.56f * ease).coerceAtLeast(0.42f)
                     transY = topAnchorY + slotOffsetPx * 1.25f * ease
                     scaleXVal = zoomOut
@@ -822,6 +633,15 @@ private fun AnimatedBigLyricTextInstance(
         transformOrigin = TransformOrigin(0.5f, 0.5f)
     }
 
+    val wordPairs = remember(resolvedLine, isSyncedLyrics) {
+        if (resolvedLine != null && wordMode == ModernLyricWordMode.WORD_BY_WORD) {
+            buildTimedWordPairsForLine(resolvedLine, isSynced = isSyncedLyrics)
+        } else {
+            emptyList()
+        }
+    }
+    val useWordPairs = isIncoming && wordMode == ModernLyricWordMode.WORD_BY_WORD && wordPairs.isNotEmpty()
+
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
@@ -831,13 +651,14 @@ private fun AnimatedBigLyricTextInstance(
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (animation == BigLyricAnimation.DISTORTION && isIncoming) {
+            if (!useWordPairs && animation == BigLyricAnimation.DISTORTION && isIncoming) {
                 Text(
                     text = text,
                     style = textStyle,
                     textAlign = TextAlign.Center,
                     color = Color(0xFF00E5FF),
-                    maxLines = 4,
+                    maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -863,7 +684,8 @@ private fun AnimatedBigLyricTextInstance(
                     style = textStyle,
                     textAlign = TextAlign.Center,
                     color = Color(0xFFFF2A85),
-                    maxLines = 4,
+                    maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -886,13 +708,13 @@ private fun AnimatedBigLyricTextInstance(
                 )
             }
 
-            if (visualEffect != LyricVisualEffect.NONE && isIncoming) {
+            if (!useWordPairs && visualEffect != LyricVisualEffect.NONE && isIncoming) {
                 LyricCastShadowText(
                     text = text,
                     style = textStyle,
                     effect = visualEffect,
                     appearance = appearance,
-                    maxLines = 4,
+                    maxLines = 1,
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer(applyLayerTransform)
@@ -905,18 +727,42 @@ private fun AnimatedBigLyricTextInstance(
                 else -> Modifier
             }
 
-            Text(
-                text = text,
-                style = textStyle,
-                textAlign = TextAlign.Center,
-                color = appearance.textColor,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer(applyLayerTransform)
-                    .then(tagMod)
-            )
+            if (useWordPairs) {
+                KineticCoupleWordLine(
+                    words = wordPairs,
+                    fullText = text,
+                    clockProvider = clockProvider,
+                    wordZoomEnabled = true,
+                    neonStyle = ModernLyricNeonStyle.SMOOTH,
+                    intensity = 1.0f,
+                    speed = 1.0f,
+                    animationsEnabled = true,
+                    fontSp = fontSp,
+                    fontFamily = composeFont,
+                    activeColor = appearance.textColor,
+                    inactiveColor = appearance.textColor.copy(alpha = 0.60f),
+                    useNeonGradientBrush = false,
+                    shadowColor = appearance.shadowColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer(applyLayerTransform)
+                        .then(tagMod)
+                )
+            } else {
+                Text(
+                    text = text,
+                    style = textStyle,
+                    textAlign = TextAlign.Center,
+                    color = appearance.textColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer(applyLayerTransform)
+                        .then(tagMod)
+                )
+            }
         }
     }
 }

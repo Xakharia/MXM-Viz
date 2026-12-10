@@ -415,12 +415,15 @@ fun CarDashboardScreen(
                             ) {
                                 BigVisualizerLyricsOverlay(
                                     lyricText = currentLyric.orEmpty(),
-                                    previousLyric = previousLyric,
-                                    nextLyric = nextLyric,
                                     config = config,
                                     albumBitmap = albumBitmap,
                                     albumPrimary = albumColors.first,
                                     albumSecondary = albumColors.second,
+                                    activeLine = lyricsState.lyrics.lines.getOrNull(activeIdx),
+                                    allLines = lyricsState.lyrics.lines,
+                                    playback = playback,
+                                    syncOffsetMs = lyricsState.syncOffsetMs,
+                                    isSyncedLyrics = lyricsState.lyrics.isSynced,
                                     onUpdatePosition = onSetBigLyricPosition,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -603,12 +606,16 @@ fun CarDashboardScreen(
                                 } else if (showHud && !config.showBigVisualizerLyrics) {
                                     TimedLyricBannerHost(
                                         lyricText = currentLyric,
-                                        previousLyric = previousLyric,
-                                        nextLyric = nextLyric,
                                         fontSize = config.lyricFontSize,
                                         fontFamily = config.lyricFontFamily,
                                         transitionEffect = config.lyricTransitionEffect,
                                         visualEffect = config.lyricVisualEffect,
+                                        wordMode = config.classicWordMode,
+                                        activeLine = lyricsState.lyrics.lines.getOrNull(activeIdx),
+                                        allLines = lyricsState.lyrics.lines,
+                                        playback = playback,
+                                        syncOffsetMs = lyricsState.syncOffsetMs,
+                                        isSyncedLyrics = lyricsState.lyrics.isSynced,
                                         onCycleFontSize = onCycleLyricFontSize,
                                         onCycleTransitionEffect = onCycleLyricTransitionEffect,
                                         onLongClickBanner = {
@@ -753,8 +760,10 @@ fun CarDashboardScreen(
                                     activeSource = activeSource,
                                     albumBitmap = albumBitmap,
                                     currentLyric = currentLyric,
-                                    previousLyric = previousLyric,
-                                    nextLyric = nextLyric,
+                                    activeLine = lyricsState.lyrics?.lines?.getOrNull(activeIdx),
+                                    allLines = lyricsState.lyrics?.lines.orEmpty(),
+                                    syncOffsetMs = lyricsState.syncOffsetMs,
+                                    isSyncedLyrics = lyricsState.lyrics?.isSynced == true,
                                     onPrevTrack = onPrevTrack,
                                     onTogglePlayPause = onTogglePlayPause,
                                     onNextTrack = onNextTrack,

@@ -53,7 +53,7 @@ class AudioOutputMonitor(private val context: Context) {
 
         val usbDac = outputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && it.type == AudioDeviceInfo.TYPE_USB_HEADSET) ||
                 it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
         }
         if (usbDac != null) {

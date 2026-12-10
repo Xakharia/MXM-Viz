@@ -449,6 +449,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setClassicLyricWordMode(mode: ModernLyricWordMode) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(classicWordMode = mode) }
+        }
+    }
+
     fun setModernLyricIntensity(intensity: Float) {
         val clamped = intensity.coerceIn(0.2f, 1.5f)
         viewModelScope.launch {

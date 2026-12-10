@@ -389,6 +389,8 @@ fun AAVisualizerRoot(
                             bigLyricColor = config.bigLyricColor,
                             bigLyricTransparencyPercent = config.bigLyricTransparencyPercent,
                             lyricVisualEffect = config.lyricVisualEffect,
+                            classicWordMode = config.classicWordMode,
+                            onSelectClassicWordMode = viewModel::setClassicLyricWordMode,
                             hasCustomBigLyricPosition = config.bigLyricOffsetX != 0f || config.bigLyricOffsetY != 0f,
                             onSetAutoLyrics = viewModel::setAutoLyrics,
                             onRefreshLyrics = viewModel::fetchLyrics,

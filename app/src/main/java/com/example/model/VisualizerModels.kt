@@ -204,10 +204,10 @@ enum class LyricEngineStyle(val label: String) {
 }
 
 enum class ModernLyricAnimationStyle(val label: String, val subtitle: String) {
-    CINEMATIC("Cinematic", "Dramatic depth, focus blur & 3D emergence"),
-    FLOW("Flow", "Fluid directional drift & luminous gradient"),
-    PULSE("Pulse", "Beat-reactive scale punch & energy aura"),
-    MINIMAL("Minimal", "Refined editorial focus with subtle lift");
+    CINEMATIC("Cinematic", "3D depth tilt & smooth vertical scroll"),
+    FLOW("Flow", "Fluid lateral wave-glide & luminous gradient"),
+    PIXELATE("Pixelate", "Outgoing lyric shrinks, pixelates & fades out"),
+    MINIMAL("Minimal", "Crisp fade cross-dissolve with zero tilt or drift");
 
     fun next(): ModernLyricAnimationStyle = entries[(ordinal + 1) % entries.size]
 }
@@ -258,6 +258,7 @@ data class VisualizerConfig(
     val modernLyricOffsetY: Float = 0f,
     val modernLyricDragEnabled: Boolean = true,
     val modernLyricDoubleTapStyleEnabled: Boolean = true,
+    val classicWordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
     val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
     val lyricFontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,
     val lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.FLOW,
