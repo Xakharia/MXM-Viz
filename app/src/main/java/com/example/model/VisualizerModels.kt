@@ -198,10 +198,29 @@ enum class LyricVisualEffect(val label: String) {
 
 enum class LyricEngineStyle(val label: String) {
     MODERN("Modern"),
-    CLASSIC("Classic");
+    CLASSIC("Classic"),
+    KINETIC("Kinetic");
 
     fun next(): LyricEngineStyle = entries[(ordinal + 1) % entries.size]
 }
+
+enum class CinemaKineticPreset(val label: String) {
+    OVERSIZED_CROP_ZOOM("Oversized Crop"),
+    CROSS_SLIDE_SPLIT("Cross Slide"),
+    LAYERED_DEPTH_DRIFT("Layered Drift"),
+    WORD_EMPHASIS_IMPACT("Word Impact"),
+    CINEMA_WIDE_TRACK("Wide Sweep"),
+    ECHO_DISSOLVE("Echo Dissolve")
+}
+
+@Immutable
+data class VideoMotionFrame(
+    val dx: Float = 0f,
+    val dy: Float = 0f,
+    val zoom: Float = 0f,
+    val energy: Float = 0f,
+    val isTracking: Boolean = false
+)
 
 enum class ModernLyricAnimationStyle(val label: String, val subtitle: String) {
     CINEMATIC("Cinematic", "3D depth tilt & smooth vertical scroll"),
@@ -258,6 +277,12 @@ data class VisualizerConfig(
     val modernLyricOffsetY: Float = 0f,
     val modernLyricDragEnabled: Boolean = true,
     val modernLyricDoubleTapStyleEnabled: Boolean = true,
+    val cinemaIntensity: Float = 1.0f,
+    val cinemaSpeed: Float = 1.0f,
+    val cinemaScale: Float = 1.0f,
+    val cinemaSpacing: Float = 1.0f,
+    val cinemaOpacity: Float = 0.95f,
+    val cinemaMatchVideoMotion: Boolean = true,
     val classicWordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
     val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
     val lyricFontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,

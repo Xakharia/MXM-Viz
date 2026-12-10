@@ -83,6 +83,12 @@ class UserPreferencesRepository(private val context: Context) {
         val MODERN_LYRIC_OFFSET_Y = floatPreferencesKey("modern_lyric_offset_y")
         val MODERN_LYRIC_DRAG_ENABLED = booleanPreferencesKey("modern_lyric_drag_enabled")
         val MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED = booleanPreferencesKey("modern_lyric_double_tap_style_enabled")
+        val CINEMA_INTENSITY = floatPreferencesKey("cinema_intensity")
+        val CINEMA_SPEED = floatPreferencesKey("cinema_speed")
+        val CINEMA_SCALE = floatPreferencesKey("cinema_scale")
+        val CINEMA_SPACING = floatPreferencesKey("cinema_spacing")
+        val CINEMA_OPACITY = floatPreferencesKey("cinema_opacity")
+        val CINEMA_MATCH_VIDEO_MOTION = booleanPreferencesKey("cinema_match_video_motion")
         val CLASSIC_WORD_MODE = stringPreferencesKey("classic_word_mode")
     }
 
@@ -145,6 +151,12 @@ class UserPreferencesRepository(private val context: Context) {
             modernLyricOffsetY = (prefs[Keys.MODERN_LYRIC_OFFSET_Y] ?: 0f).coerceIn(-0.42f, 0.42f),
             modernLyricDragEnabled = prefs[Keys.MODERN_LYRIC_DRAG_ENABLED] ?: true,
             modernLyricDoubleTapStyleEnabled = prefs[Keys.MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED] ?: true,
+            cinemaIntensity = (prefs[Keys.CINEMA_INTENSITY] ?: 1.0f).coerceIn(0.2f, 1.5f),
+            cinemaSpeed = (prefs[Keys.CINEMA_SPEED] ?: 1.0f).coerceIn(0.5f, 1.8f),
+            cinemaScale = (prefs[Keys.CINEMA_SCALE] ?: 1.0f).coerceIn(0.6f, 1.6f),
+            cinemaSpacing = (prefs[Keys.CINEMA_SPACING] ?: 1.0f).coerceIn(0.6f, 1.6f),
+            cinemaOpacity = (prefs[Keys.CINEMA_OPACITY] ?: 0.95f).coerceIn(0.35f, 1.0f),
+            cinemaMatchVideoMotion = prefs[Keys.CINEMA_MATCH_VIDEO_MOTION] ?: true,
             classicWordMode = prefs[Keys.CLASSIC_WORD_MODE]?.let {
                 runCatching { ModernLyricWordMode.valueOf(it) }.getOrNull()
             } ?: ModernLyricWordMode.LINE_BY_LINE,
@@ -219,6 +231,12 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.MODERN_LYRIC_OFFSET_Y] = updated.modernLyricOffsetY.coerceIn(-0.42f, 0.42f)
             prefs[Keys.MODERN_LYRIC_DRAG_ENABLED] = updated.modernLyricDragEnabled
             prefs[Keys.MODERN_LYRIC_DOUBLE_TAP_STYLE_ENABLED] = updated.modernLyricDoubleTapStyleEnabled
+            prefs[Keys.CINEMA_INTENSITY] = updated.cinemaIntensity.coerceIn(0.2f, 1.5f)
+            prefs[Keys.CINEMA_SPEED] = updated.cinemaSpeed.coerceIn(0.5f, 1.8f)
+            prefs[Keys.CINEMA_SCALE] = updated.cinemaScale.coerceIn(0.6f, 1.6f)
+            prefs[Keys.CINEMA_SPACING] = updated.cinemaSpacing.coerceIn(0.6f, 1.6f)
+            prefs[Keys.CINEMA_OPACITY] = updated.cinemaOpacity.coerceIn(0.35f, 1.0f)
+            prefs[Keys.CINEMA_MATCH_VIDEO_MOTION] = updated.cinemaMatchVideoMotion
             prefs[Keys.CLASSIC_WORD_MODE] = updated.classicWordMode.name
             prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
             prefs[Keys.LYRIC_FONT_FAMILY] = updated.lyricFontFamily.name

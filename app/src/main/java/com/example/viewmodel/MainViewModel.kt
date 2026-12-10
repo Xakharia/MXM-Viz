@@ -517,6 +517,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // MXM Cinema Kinetic Typography Engine
+    fun setCinemaIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.2f, 1.5f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(cinemaIntensity = clamped) }
+        }
+    }
+
+    fun setCinemaSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 1.8f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(cinemaSpeed = clamped) }
+        }
+    }
+
+    fun setCinemaScale(scale: Float) {
+        val clamped = scale.coerceIn(0.6f, 1.6f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(cinemaScale = clamped) }
+        }
+    }
+
+    fun setCinemaSpacing(spacing: Float) {
+        val clamped = spacing.coerceIn(0.6f, 1.6f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(cinemaSpacing = clamped) }
+        }
+    }
+
+    fun setCinemaOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0.35f, 1.0f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(cinemaOpacity = clamped) }
+        }
+    }
+
+    fun setCinemaMatchVideoMotion(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(cinemaMatchVideoMotion = enabled) }
+        }
+    }
+
     fun selectVisualizerVideo(videoId: String) {
         viewModelScope.launch {
             repo.updateVisualizerConfig {

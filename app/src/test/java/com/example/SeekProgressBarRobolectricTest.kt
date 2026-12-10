@@ -1101,4 +1101,97 @@ class SeekProgressBarRobolectricTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
     }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `kinetic cinema engine switches mode exposes sliders and renders stage cleanly`() {
+        composeRule.mainClock.autoAdvance = false
+        var engineStyle by mutableStateOf(LyricEngineStyle.MODERN)
+        var cinemaIntensity by mutableStateOf(1.0f)
+        var cinemaSpeed by mutableStateOf(1.0f)
+        var cinemaScale by mutableStateOf(1.0f)
+        var cinemaSpacing by mutableStateOf(1.0f)
+        var cinemaOpacity by mutableStateOf(0.95f)
+        var matchVideo by mutableStateOf(true)
+
+        fun settle(ms: Long = 140L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        val lyrics = LyricsUiState(
+            lyrics = SyncedLyrics(
+                trackTitle = "Cinema",
+                artistName = "Artist",
+                durationSec = 180,
+                lines = listOf(
+                    LyricLine(0L, "Electric midnight city thunder", endTimeMs = 4500L),
+                    LyricLine(4500L, "Rising through the dark", endTimeMs = 9000L)
+                ),
+                isSynced = true
+            ),
+            activeLineIndex = 0
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(
+                        title = "Cinema",
+                        artist = "Artist",
+                        isPlaying = true,
+                        positionMs = 1500L
+                    ),
+                    lyricsState = lyrics,
+                    autoLyricsEnabled = true,
+                    lyricEngineStyle = engineStyle,
+                    cinemaIntensity = cinemaIntensity,
+                    cinemaSpeed = cinemaSpeed,
+                    cinemaScale = cinemaScale,
+                    cinemaSpacing = cinemaSpacing,
+                    cinemaOpacity = cinemaOpacity,
+                    cinemaMatchVideoMotion = matchVideo,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onSelectEngineStyle = { engineStyle = it },
+                    onSetCinemaIntensity = { cinemaIntensity = it },
+                    onSetCinemaSpeed = { cinemaSpeed = it },
+                    onSetCinemaScale = { cinemaScale = it },
+                    onSetCinemaSpacing = { cinemaSpacing = it },
+                    onSetCinemaOpacity = { cinemaOpacity = it },
+                    onSetCinemaMatchVideoMotion = { matchVideo = it }
+                )
+            }
+        }
+        settle(140)
+
+        composeRule.onNodeWithTag("lyric_engine_chip_KINETIC").performClick()
+        settle(180)
+        assertEquals(LyricEngineStyle.KINETIC, engineStyle)
+        composeRule.onNodeWithTag("cinema_kinetic_lyrics_stage").assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_kinetic_active_line").assertIsDisplayed()
+        composeRule.onNodeWithTag("modern_kinetic_lyrics_stage").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_big_stage_chip").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("cinema_match_video_quick").performClick()
+        settle(100)
+        assertTrue(!matchVideo)
+
+        composeRule.onNodeWithTag("lyrics_customize_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("cinema_intensity_slider").fetchSemanticsNodes().isNotEmpty()
+        }
+        settle(160)
+        composeRule.onNodeWithTag("cinema_intensity_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_speed_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_scale_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_spacing_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_opacity_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_match_video_switch").performScrollTo().performClick()
+        settle(100)
+        assertTrue(matchVideo)
+    }
 }

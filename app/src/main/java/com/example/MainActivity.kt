@@ -441,6 +441,18 @@ fun AAVisualizerRoot(
                             onResetModernPosition = viewModel::resetModernLyricPosition,
                             onSetModernDragEnabled = viewModel::setModernLyricDragEnabled,
                             onSetModernDoubleTapStyleEnabled = viewModel::setModernLyricDoubleTapStyleEnabled,
+                            cinemaIntensity = config.cinemaIntensity,
+                            cinemaSpeed = config.cinemaSpeed,
+                            cinemaScale = config.cinemaScale,
+                            cinemaSpacing = config.cinemaSpacing,
+                            cinemaOpacity = config.cinemaOpacity,
+                            cinemaMatchVideoMotion = config.cinemaMatchVideoMotion,
+                            onSetCinemaIntensity = viewModel::setCinemaIntensity,
+                            onSetCinemaSpeed = viewModel::setCinemaSpeed,
+                            onSetCinemaScale = viewModel::setCinemaScale,
+                            onSetCinemaSpacing = viewModel::setCinemaSpacing,
+                            onSetCinemaOpacity = viewModel::setCinemaOpacity,
+                            onSetCinemaMatchVideoMotion = viewModel::setCinemaMatchVideoMotion,
                             onSeekTo = viewModel::seekTo
                         )
                     }

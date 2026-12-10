@@ -95,6 +95,18 @@ fun LyricsCustomizationSheet(
     onSetModernDragEnabled: (Boolean) -> Unit = {},
     modernDoubleTapStyleEnabled: Boolean = true,
     onSetModernDoubleTapStyleEnabled: (Boolean) -> Unit = {},
+    cinemaIntensity: Float = 1.0f,
+    cinemaSpeed: Float = 1.0f,
+    cinemaScale: Float = 1.0f,
+    cinemaSpacing: Float = 1.0f,
+    cinemaOpacity: Float = 0.95f,
+    cinemaMatchVideoMotion: Boolean = true,
+    onSetCinemaIntensity: (Float) -> Unit = {},
+    onSetCinemaSpeed: (Float) -> Unit = {},
+    onSetCinemaScale: (Float) -> Unit = {},
+    onSetCinemaSpacing: (Float) -> Unit = {},
+    onSetCinemaOpacity: (Float) -> Unit = {},
+    onSetCinemaMatchVideoMotion: (Boolean) -> Unit = {},
     onEnterFullscreen: (() -> Unit)? = null
 ) {
     Column(
@@ -126,7 +138,11 @@ fun LyricsCustomizationSheet(
                         onClick = { onSelectEngineStyle(engine) },
                         label = {
                             Text(
-                                if (engine == LyricEngineStyle.MODERN) "Modern Kinetic" else "Classic"
+                                when (engine) {
+                                    LyricEngineStyle.MODERN -> "Modern Kinetic"
+                                    LyricEngineStyle.CLASSIC -> "Classic"
+                                    LyricEngineStyle.KINETIC -> "Kinetic"
+                                }
                             )
                         },
                         modifier = Modifier.testTag("engine_style_chip_${engine.name}")
@@ -134,14 +150,188 @@ fun LyricsCustomizationSheet(
                 }
             }
             Text(
-                text = if (lyricEngineStyle == LyricEngineStyle.MODERN) {
-                    "Cinematic 3D depth, word-by-word neon focus, and audio-reactive typography."
-                } else {
-                    "Legacy scrolling & big overlay lyric presets."
+                text = when (lyricEngineStyle) {
+                    LyricEngineStyle.MODERN -> "Cinematic 3D depth, word-by-word neon focus, and audio-reactive typography."
+                    LyricEngineStyle.CLASSIC -> "Legacy scrolling & big overlay lyric presets."
+                    LyricEngineStyle.KINETIC -> "MXM Cinema: condensed uppercase typography, layered depth, and optional video motion lock."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        if (lyricEngineStyle == LyricEngineStyle.KINETIC) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clamped = cinemaIntensity.coerceIn(0.2f, 1.5f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Motion Intensity",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${(clamped * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("cinema_intensity_value")
+                    )
+                }
+                Slider(
+                    value = clamped,
+                    onValueChange = { onSetCinemaIntensity(it.coerceIn(0.2f, 1.5f)) },
+                    valueRange = 0.2f..1.5f,
+                    modifier = Modifier.testTag("cinema_intensity_slider")
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clamped = cinemaSpeed.coerceIn(0.5f, 1.8f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Animation Speed",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${"%.1f".format(Locale.US, clamped)}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("cinema_speed_value")
+                    )
+                }
+                Slider(
+                    value = clamped,
+                    onValueChange = { onSetCinemaSpeed(it.coerceIn(0.5f, 1.8f)) },
+                    valueRange = 0.5f..1.8f,
+                    modifier = Modifier.testTag("cinema_speed_slider")
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clamped = cinemaScale.coerceIn(0.6f, 1.6f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Typography Scale",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${(clamped * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("cinema_scale_value")
+                    )
+                }
+                Slider(
+                    value = clamped,
+                    onValueChange = { onSetCinemaScale(it.coerceIn(0.6f, 1.6f)) },
+                    valueRange = 0.6f..1.6f,
+                    modifier = Modifier.testTag("cinema_scale_slider")
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clamped = cinemaSpacing.coerceIn(0.6f, 1.6f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Layer Spacing",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${(clamped * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("cinema_spacing_value")
+                    )
+                }
+                Slider(
+                    value = clamped,
+                    onValueChange = { onSetCinemaSpacing(it.coerceIn(0.6f, 1.6f)) },
+                    valueRange = 0.6f..1.6f,
+                    modifier = Modifier.testTag("cinema_spacing_slider")
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clamped = cinemaOpacity.coerceIn(0.3f, 1.0f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Text Opacity",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${(clamped * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("cinema_opacity_value")
+                    )
+                }
+                Slider(
+                    value = clamped,
+                    onValueChange = { onSetCinemaOpacity(it.coerceIn(0.3f, 1.0f)) },
+                    valueRange = 0.3f..1.0f,
+                    modifier = Modifier.testTag("cinema_opacity_slider")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Match Video Motion",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "Track movement in looped video backgrounds and match kinetic drift",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = cinemaMatchVideoMotion,
+                    onCheckedChange = onSetCinemaMatchVideoMotion,
+                    modifier = Modifier.testTag("cinema_match_video_switch")
+                )
+            }
+
+            if (onEnterFullscreen != null) {
+                OutlinedButton(
+                    onClick = onEnterFullscreen,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cinema_fullscreen_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(" Fullscreen Kinetic Mode", maxLines = 1)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            return@Column
         }
 
         if (lyricEngineStyle == LyricEngineStyle.MODERN) {

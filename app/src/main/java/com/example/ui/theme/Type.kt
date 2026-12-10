@@ -61,6 +61,15 @@ val PixelifySansFontFamily = FontFamily(
     Font(R.font.pixelify_sans, FontWeight.ExtraBold)
 )
 
+val BarlowCondensedFontFamily = FontFamily(
+    Font(R.font.barlow_condensed, FontWeight.Normal),
+    Font(R.font.barlow_condensed, FontWeight.Medium),
+    Font(R.font.barlow_condensed, FontWeight.SemiBold),
+    Font(R.font.barlow_condensed, FontWeight.Bold),
+    Font(R.font.barlow_condensed, FontWeight.ExtraBold),
+    Font(R.font.barlow_condensed, FontWeight.Black)
+)
+
 fun LyricFontFamily.toComposeFontFamily(): FontFamily = when (this) {
     LyricFontFamily.DEFAULT -> FontFamily.SansSerif
     LyricFontFamily.ROBOTO -> RobotoFontFamily

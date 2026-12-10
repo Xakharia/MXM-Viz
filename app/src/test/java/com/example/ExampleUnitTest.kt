@@ -27,13 +27,18 @@ import com.example.model.VisualizerVideoItem
 import com.example.model.decodeUserVideoItems
 import com.example.model.encodeUserVideoItems
 import com.example.service.MediaSessionBridge
+import com.example.model.CinemaKineticPreset
+import com.example.model.VideoMotionFrame
 import com.example.ui.lyrics.buildTimedWordPairsForLine
 import com.example.ui.lyrics.buildTimedWordsForLine
+import com.example.ui.lyrics.computeCinemaLineTransform
 import com.example.ui.lyrics.computeFittedSingleLineFontSp
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.resolveBigLyricColors
+import com.example.ui.lyrics.selectCinemaPresetForLine
 import com.example.ui.theme.toComposeFontFamily
 import com.example.ui.visualizer.computeVideoFillTransform
+import com.example.ui.visualizer.computeVideoMotionEstimate
 import com.example.ui.visualizer.smoothAudioFrame
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -560,5 +565,112 @@ class ExampleUnitTest {
             zoomHeadroom = 1.18f
         ) { txt, sp -> (txt.length * sp * 0.58f) to (sp * 1.25f) }
         assertEquals(26f, fittedHugeScreen, 0.01f)
+    }
+
+    @Test
+    fun cinemaKineticEnginePresetsAndTimestampTransformsWorkDeterministically() {
+        val cfg = VisualizerConfig()
+        assertEquals(listOf(LyricEngineStyle.MODERN, LyricEngineStyle.CLASSIC, LyricEngineStyle.KINETIC), LyricEngineStyle.entries)
+        assertEquals("Kinetic", LyricEngineStyle.KINETIC.label)
+        assertEquals(1.0f, cfg.cinemaIntensity, 0.001f)
+        assertEquals(1.0f, cfg.cinemaSpeed, 0.001f)
+        assertEquals(1.0f, cfg.cinemaScale, 0.001f)
+        assertEquals(1.0f, cfg.cinemaSpacing, 0.001f)
+        assertEquals(0.95f, cfg.cinemaOpacity, 0.001f)
+        assertTrue(cfg.cinemaMatchVideoMotion)
+
+        // Variety engine never repeats adjacent presets and covers all 6 presets
+        val sequence = (0 until 24).map { selectCinemaPresetForLine(it) }
+        assertEquals(CinemaKineticPreset.entries.toSet(), sequence.toSet())
+        for (i in 1 until sequence.size) {
+            assertTrue("Adjacent presets at ${i - 1} and $i should differ", sequence[i] != sequence[i - 1])
+        }
+
+        // Before line cue -> opacity 0; Midpoint -> visible & deterministic
+        val preCue = computeCinemaLineTransform(
+            nowMs = 900L,
+            lineStartMs = 1000L,
+            lineEndMs = 5000L,
+            lineIndex = 0,
+            preset = CinemaKineticPreset.OVERSIZED_CROP_ZOOM,
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 1920f,
+            intensity = 1.0f,
+            speed = 1.0f,
+            baseScale = 1.0f,
+            spacing = 1.0f,
+            baseOpacity = 0.9f,
+            beatIntensity = 0.5f,
+            bassIntensity = 0.4f
+        )
+        assertEquals(0f, preCue.opacity, 0.001f)
+        assertTrue(preCue.isOversizedCrop)
+
+        val midA = computeCinemaLineTransform(
+            nowMs = 3000L,
+            lineStartMs = 1000L,
+            lineEndMs = 5000L,
+            lineIndex = 1,
+            preset = CinemaKineticPreset.CROSS_SLIDE_SPLIT,
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 1920f,
+            intensity = 1.0f,
+            speed = 1.0f,
+            baseScale = 1.2f,
+            spacing = 1.1f,
+            baseOpacity = 0.9f,
+            beatIntensity = 0.8f,
+            bassIntensity = 0.6f
+        )
+        assertTrue(midA.opacity > 0.7f)
+
+        val withVideoTrack = computeCinemaLineTransform(
+            nowMs = 3000L,
+            lineStartMs = 1000L,
+            lineEndMs = 5000L,
+            lineIndex = 1,
+            preset = CinemaKineticPreset.CROSS_SLIDE_SPLIT,
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 1920f,
+            intensity = 1.0f,
+            speed = 1.0f,
+            baseScale = 1.2f,
+            spacing = 1.1f,
+            baseOpacity = 0.9f,
+            beatIntensity = 0.8f,
+            bassIntensity = 0.6f,
+            videoMotion = VideoMotionFrame(dx = 0.6f, dy = -0.3f, zoom = 0.4f, energy = 0.7f, isTracking = true)
+        )
+        assertTrue(withVideoTrack.translationX > midA.translationX)
+        assertTrue(withVideoTrack.translationY < midA.translationY)
+        assertTrue(withVideoTrack.scale > midA.scale)
+    }
+
+    @Test
+    fun videoMotionEstimatorDetectsStaticPanAnd90DegreeRotation() {
+        val w = 24
+        val h = 16
+        val staticFrame = FloatArray(w * h) { idx ->
+            val x = idx % w
+            sin(x * 0.45).toFloat() * 0.5f + 0.5f
+        }
+        val staticEst = computeVideoMotionEstimate(staticFrame, staticFrame.copyOf(), w, h, rotationDegrees = 0f)
+        assertTrue(staticEst.isTracking)
+        assertEquals(0f, staticEst.dx, 0.001f)
+        assertEquals(0f, staticEst.dy, 0.001f)
+        assertEquals(0f, staticEst.energy, 0.001f)
+
+        // Shift smooth textured wave pattern +0.8 px in +X -> optical flow detects horizontal pan
+        val shiftedFrame = FloatArray(w * h) { idx ->
+            val x = (idx % w) - 0.8
+            sin(x * 0.45).toFloat() * 0.5f + 0.5f
+        }
+        val panEst = computeVideoMotionEstimate(staticFrame, shiftedFrame, w, h, rotationDegrees = 0f)
+        assertTrue("Expected positive dx for +X texture shift, got ${panEst.dx}", panEst.dx > 0.05f)
+        assertTrue(panEst.energy > 0f)
+
+        // When TextureView rotates 90 deg CW, raw +X texture motion maps to screen +Y (dy)
+        val rotatedEst = computeVideoMotionEstimate(staticFrame, shiftedFrame, w, h, rotationDegrees = 90f)
+        assertTrue("Expected positive screen dy when rotated 90 deg, got ${rotatedEst.dy}", rotatedEst.dy > 0.05f)
     }
 }

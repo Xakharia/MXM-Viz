@@ -197,6 +197,18 @@ fun LyricsScreen(
     onResetModernPosition: () -> Unit = {},
     onSetModernDragEnabled: (Boolean) -> Unit = {},
     onSetModernDoubleTapStyleEnabled: (Boolean) -> Unit = {},
+    cinemaIntensity: Float = 1.0f,
+    cinemaSpeed: Float = 1.0f,
+    cinemaScale: Float = 1.0f,
+    cinemaSpacing: Float = 1.0f,
+    cinemaOpacity: Float = 0.95f,
+    cinemaMatchVideoMotion: Boolean = true,
+    onSetCinemaIntensity: (Float) -> Unit = {},
+    onSetCinemaSpeed: (Float) -> Unit = {},
+    onSetCinemaScale: (Float) -> Unit = {},
+    onSetCinemaSpacing: (Float) -> Unit = {},
+    onSetCinemaOpacity: (Float) -> Unit = {},
+    onSetCinemaMatchVideoMotion: (Boolean) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -274,55 +286,79 @@ fun LyricsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (lyricEngineStyle == LyricEngineStyle.MODERN) MaterialTheme.colorScheme.background else Color.Black)
-                .then(if (lyricEngineStyle == LyricEngineStyle.MODERN) Modifier else Modifier.padding(24.dp))
+                .background(
+                    when (lyricEngineStyle) {
+                        LyricEngineStyle.MODERN -> MaterialTheme.colorScheme.background
+                        LyricEngineStyle.KINETIC -> Color(0xFF06070B)
+                        LyricEngineStyle.CLASSIC -> Color.Black
+                    }
+                )
+                .then(if (lyricEngineStyle == LyricEngineStyle.CLASSIC) Modifier.padding(24.dp) else Modifier)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            if (lyricEngineStyle == LyricEngineStyle.MODERN) {
-                ModernKineticLyricsStage(
-                    lyricsState = lyricsState,
-                    playback = playback,
-                    frame = frame,
-                    animationStyle = modernAnimationStyle,
-                    wordMode = modernWordMode,
-                    wordZoomEnabled = modernWordZoomEnabled,
-                    neonStyle = modernNeonStyle,
-                    intensity = modernIntensity,
-                    speed = modernSpeed,
-                    animationsEnabled = modernAnimationsEnabled,
-                    albumPrimary = albumColors.first,
-                    albumSecondary = albumColors.second,
-                    isFullscreen = true,
-                    offsetXFrac = modernOffsetX,
-                    offsetYFrac = modernOffsetY,
-                    dragEnabled = modernDragEnabled,
-                    onUpdatePosition = onSetModernPosition,
-                    doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
-                    onDoubleTapLyric = { onCycleModernAnimationStyle() },
-                    onSeekToLine = onSeekTo,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                LyricsListContent(
-                    lyricsState = lyricsState,
-                    playback = playback,
-                    listState = listState,
-                    isFullscreen = true,
-                    lyricFontSize = lyricFontSize,
-                    lyricFontFamily = lyricFontFamily,
-                    lyricTransitionEffect = lyricTransitionEffect,
-                    lyricVisualEffect = lyricVisualEffect,
-                    classicWordMode = classicWordMode,
-                    onCycleFontSize = onCycleFontSize,
-                    onCycleTransitionEffect = onCycleTransitionEffect,
-                    modifier = Modifier.fillMaxSize()
-                )
+            when (lyricEngineStyle) {
+                LyricEngineStyle.MODERN -> {
+                    ModernKineticLyricsStage(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        frame = frame,
+                        animationStyle = modernAnimationStyle,
+                        wordMode = modernWordMode,
+                        wordZoomEnabled = modernWordZoomEnabled,
+                        neonStyle = modernNeonStyle,
+                        intensity = modernIntensity,
+                        speed = modernSpeed,
+                        animationsEnabled = modernAnimationsEnabled,
+                        albumPrimary = albumColors.first,
+                        albumSecondary = albumColors.second,
+                        isFullscreen = true,
+                        offsetXFrac = modernOffsetX,
+                        offsetYFrac = modernOffsetY,
+                        dragEnabled = modernDragEnabled,
+                        onUpdatePosition = onSetModernPosition,
+                        doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
+                        onDoubleTapLyric = { onCycleModernAnimationStyle() },
+                        onSeekToLine = onSeekTo,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                LyricEngineStyle.KINETIC -> {
+                    CinemaKineticLyricsStage(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        frame = frame,
+                        intensity = cinemaIntensity,
+                        speed = cinemaSpeed,
+                        scale = cinemaScale,
+                        spacing = cinemaSpacing,
+                        opacity = cinemaOpacity,
+                        isFullscreen = true,
+                        onSeekToLine = onSeekTo,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                LyricEngineStyle.CLASSIC -> {
+                    LyricsListContent(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        listState = listState,
+                        isFullscreen = true,
+                        lyricFontSize = lyricFontSize,
+                        lyricFontFamily = lyricFontFamily,
+                        lyricTransitionEffect = lyricTransitionEffect,
+                        lyricVisualEffect = lyricVisualEffect,
+                        classicWordMode = classicWordMode,
+                        onCycleFontSize = onCycleFontSize,
+                        onCycleTransitionEffect = onCycleTransitionEffect,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
             IconButton(
                 onClick = { setFullscreen(false) },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(if (lyricEngineStyle == LyricEngineStyle.MODERN) 16.dp else 0.dp)
+                    .padding(if (lyricEngineStyle != LyricEngineStyle.CLASSIC) 16.dp else 0.dp)
                     .minimumInteractiveComponentSize()
                     .testTag("exit_fullscreen_lyrics_button")
             ) {
@@ -474,7 +510,11 @@ fun LyricsScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = if (engine == LyricEngineStyle.MODERN) "Modern Kinetic" else "Classic",
+                                    text = when (engine) {
+                                        LyricEngineStyle.MODERN -> "Modern Kinetic"
+                                        LyricEngineStyle.CLASSIC -> "Classic"
+                                        LyricEngineStyle.KINETIC -> "Kinetic"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -485,7 +525,8 @@ fun LyricsScreen(
                     }
                 }
 
-                if (lyricEngineStyle == LyricEngineStyle.MODERN) {
+                when (lyricEngineStyle) {
+                    LyricEngineStyle.MODERN -> {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -581,7 +622,71 @@ fun LyricsScreen(
                             )
                         }
                     }
-                } else {
+                }
+                LyricEngineStyle.KINETIC -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        CompactLyricControlTile(
+                            icon = Icons.Default.FormatSize,
+                            label = "Scale ${(cinemaScale * 100).toInt()}%",
+                            selected = cinemaScale != 1.0f,
+                            onClick = {
+                                val next = when {
+                                    cinemaScale < 0.95f -> 1.0f
+                                    cinemaScale < 1.20f -> 1.25f
+                                    cinemaScale < 1.40f -> 1.45f
+                                    else -> 0.85f
+                                }
+                                onSetCinemaScale(next)
+                                feedbackBanner = "Scale: ${(next * 100).toInt()}%"
+                            },
+                            modifier = Modifier.weight(1f).testTag("cinema_scale_quick")
+                        )
+                        CompactLyricControlTile(
+                            icon = Icons.Default.SpaceBar,
+                            label = "Space ${(cinemaSpacing * 100).toInt()}%",
+                            selected = cinemaSpacing != 1.0f,
+                            onClick = {
+                                val next = when {
+                                    cinemaSpacing < 0.95f -> 1.0f
+                                    cinemaSpacing < 1.25f -> 1.30f
+                                    else -> 0.80f
+                                }
+                                onSetCinemaSpacing(next)
+                                feedbackBanner = "Spacing: ${(next * 100).toInt()}%"
+                            },
+                            modifier = Modifier.weight(1f).testTag("cinema_spacing_quick")
+                        )
+                        CompactLyricControlTile(
+                            icon = Icons.Default.MovieFilter,
+                            label = if (cinemaMatchVideoMotion) "Video: Sync" else "Video: Off",
+                            selected = cinemaMatchVideoMotion,
+                            onClick = {
+                                val next = !cinemaMatchVideoMotion
+                                onSetCinemaMatchVideoMotion(next)
+                                feedbackBanner = if (next) "Video motion match on" else "Video motion match off"
+                            },
+                            modifier = Modifier.weight(1f).testTag("cinema_match_video_quick")
+                        )
+                        CompactLyricControlTile(
+                            icon = Icons.AutoMirrored.Filled.List,
+                            label = if (showModernFullList) "Stage View" else "All Lines",
+                            selected = showModernFullList,
+                            onClick = { showModernFullList = !showModernFullList },
+                            modifier = Modifier.weight(1f).testTag("cinema_view_mode_quick")
+                        )
+                        CompactLyricControlTile(
+                            icon = Icons.Default.Tune,
+                            label = "Tune ${(cinemaIntensity * 100).toInt()}%",
+                            selected = false,
+                            onClick = { showCustomizeSheet = true },
+                            modifier = Modifier.weight(1f).testTag("cinema_tune_quick")
+                        )
+                    }
+                }
+                LyricEngineStyle.CLASSIC -> {
                     var showFxMenu by remember { mutableStateOf(false) }
 
                     // Two-row compact grid fitting all Classic lyric controls onscreen without horizontal scroll
@@ -691,6 +796,7 @@ fun LyricsScreen(
                         }
                     }
                 }
+                }
             }
         }
 
@@ -702,45 +808,63 @@ fun LyricsScreen(
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
             Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                if (lyricEngineStyle == LyricEngineStyle.MODERN && !showModernFullList) {
-                    ModernKineticLyricsStage(
-                        lyricsState = lyricsState,
-                        playback = playback,
-                        frame = frame,
-                        animationStyle = modernAnimationStyle,
-                        wordMode = modernWordMode,
-                        wordZoomEnabled = modernWordZoomEnabled,
-                        neonStyle = modernNeonStyle,
-                        intensity = modernIntensity,
-                        speed = modernSpeed,
-                        animationsEnabled = modernAnimationsEnabled,
-                        albumPrimary = albumColors.first,
-                        albumSecondary = albumColors.second,
-                        isFullscreen = false,
-                        offsetXFrac = modernOffsetX,
-                        offsetYFrac = modernOffsetY,
-                        dragEnabled = modernDragEnabled,
-                        onUpdatePosition = onSetModernPosition,
-                        doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
-                        onDoubleTapLyric = { onCycleModernAnimationStyle() },
-                        onSeekToLine = onSeekTo,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    LyricsListContent(
-                        lyricsState = lyricsState,
-                        playback = playback,
-                        listState = listState,
-                        isFullscreen = false,
-                        lyricFontSize = lyricFontSize,
-                        lyricFontFamily = lyricFontFamily,
-                        lyricTransitionEffect = lyricTransitionEffect,
-                        lyricVisualEffect = lyricVisualEffect,
-                        classicWordMode = classicWordMode,
-                        onCycleFontSize = onCycleFontSize,
-                        onCycleTransitionEffect = onCycleTransitionEffect,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                when {
+                    lyricEngineStyle == LyricEngineStyle.MODERN && !showModernFullList -> {
+                        ModernKineticLyricsStage(
+                            lyricsState = lyricsState,
+                            playback = playback,
+                            frame = frame,
+                            animationStyle = modernAnimationStyle,
+                            wordMode = modernWordMode,
+                            wordZoomEnabled = modernWordZoomEnabled,
+                            neonStyle = modernNeonStyle,
+                            intensity = modernIntensity,
+                            speed = modernSpeed,
+                            animationsEnabled = modernAnimationsEnabled,
+                            albumPrimary = albumColors.first,
+                            albumSecondary = albumColors.second,
+                            isFullscreen = false,
+                            offsetXFrac = modernOffsetX,
+                            offsetYFrac = modernOffsetY,
+                            dragEnabled = modernDragEnabled,
+                            onUpdatePosition = onSetModernPosition,
+                            doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
+                            onDoubleTapLyric = { onCycleModernAnimationStyle() },
+                            onSeekToLine = onSeekTo,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    lyricEngineStyle == LyricEngineStyle.KINETIC && !showModernFullList -> {
+                        CinemaKineticLyricsStage(
+                            lyricsState = lyricsState,
+                            playback = playback,
+                            frame = frame,
+                            intensity = cinemaIntensity,
+                            speed = cinemaSpeed,
+                            scale = cinemaScale,
+                            spacing = cinemaSpacing,
+                            opacity = cinemaOpacity,
+                            isFullscreen = false,
+                            onSeekToLine = onSeekTo,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    else -> {
+                        LyricsListContent(
+                            lyricsState = lyricsState,
+                            playback = playback,
+                            listState = listState,
+                            isFullscreen = false,
+                            lyricFontSize = lyricFontSize,
+                            lyricFontFamily = lyricFontFamily,
+                            lyricTransitionEffect = lyricTransitionEffect,
+                            lyricVisualEffect = lyricVisualEffect,
+                            classicWordMode = classicWordMode,
+                            onCycleFontSize = onCycleFontSize,
+                            onCycleTransitionEffect = onCycleTransitionEffect,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = feedbackBanner != null,
@@ -821,6 +945,18 @@ fun LyricsScreen(
                 onSetModernDragEnabled = onSetModernDragEnabled,
                 modernDoubleTapStyleEnabled = modernDoubleTapStyleEnabled,
                 onSetModernDoubleTapStyleEnabled = onSetModernDoubleTapStyleEnabled,
+                cinemaIntensity = cinemaIntensity,
+                cinemaSpeed = cinemaSpeed,
+                cinemaScale = cinemaScale,
+                cinemaSpacing = cinemaSpacing,
+                cinemaOpacity = cinemaOpacity,
+                cinemaMatchVideoMotion = cinemaMatchVideoMotion,
+                onSetCinemaIntensity = onSetCinemaIntensity,
+                onSetCinemaSpeed = onSetCinemaSpeed,
+                onSetCinemaScale = onSetCinemaScale,
+                onSetCinemaSpacing = onSetCinemaSpacing,
+                onSetCinemaOpacity = onSetCinemaOpacity,
+                onSetCinemaMatchVideoMotion = onSetCinemaMatchVideoMotion,
                 onEnterFullscreen = {
                     showCustomizeSheet = false
                     setFullscreen(true)
