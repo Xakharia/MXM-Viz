@@ -453,6 +453,10 @@ fun AAVisualizerRoot(
                             onSetCinemaSpacing = viewModel::setCinemaSpacing,
                             onSetCinemaOpacity = viewModel::setCinemaOpacity,
                             onSetCinemaMatchVideoMotion = viewModel::setCinemaMatchVideoMotion,
+                            wordZoomLevel = config.wordZoomLevel,
+                            wordGapScale = config.wordGapScale,
+                            onSelectWordZoomLevel = viewModel::setWordZoomLevel,
+                            onSetWordGapScale = viewModel::setWordGapScale,
                             onSeekTo = viewModel::seekTo
                         )
                     }

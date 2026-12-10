@@ -201,6 +201,8 @@ internal fun CarAutoBottomDeck(
                 transitionEffect = config.lyricTransitionEffect,
                 visualEffect = config.lyricVisualEffect,
                 wordMode = config.classicWordMode,
+                wordZoomLevel = config.wordZoomLevel,
+                wordGapScale = config.wordGapScale,
                 activeLine = activeLine,
                 allLines = allLines,
                 playback = playback,

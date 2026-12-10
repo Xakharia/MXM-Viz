@@ -53,6 +53,7 @@ import com.example.model.SyncedLyrics
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.model.WordZoomLevel
 import com.example.service.MediaSessionBridge
 import com.example.ui.dashboard.CarDashboardScreen
 import com.example.ui.dashboard.ExpandableSeekProgressBar
@@ -994,6 +995,8 @@ class SeekProgressBarRobolectricTest {
     fun `modern word zoom, neon styles, and drag double-tap menu switches toggle cleanly`() {
         composeRule.mainClock.autoAdvance = false
         var wordZoom by mutableStateOf(true)
+        var wordZoomLevel by mutableStateOf(WordZoomLevel.ZOOM_2X)
+        var wordGapScale by mutableStateOf(1.0f)
         var neonStyle by mutableStateOf(ModernLyricNeonStyle.SMOOTH)
         var dragEnabled by mutableStateOf(true)
         var doubleTapEnabled by mutableStateOf(true)
@@ -1026,6 +1029,8 @@ class SeekProgressBarRobolectricTest {
                     lyricEngineStyle = LyricEngineStyle.MODERN,
                     modernWordMode = ModernLyricWordMode.WORD_BY_WORD,
                     modernWordZoomEnabled = wordZoom,
+                    wordZoomLevel = wordZoomLevel,
+                    wordGapScale = wordGapScale,
                     modernNeonStyle = neonStyle,
                     modernDragEnabled = dragEnabled,
                     modernDoubleTapStyleEnabled = doubleTapEnabled,
@@ -1033,6 +1038,8 @@ class SeekProgressBarRobolectricTest {
                     onRefreshLyrics = { _, _, _ -> },
                     onAdjustOffset = {},
                     onSetModernWordZoomEnabled = { wordZoom = it },
+                    onSelectWordZoomLevel = { wordZoomLevel = it },
+                    onSetWordGapScale = { wordGapScale = it },
                     onSelectModernNeonStyle = { neonStyle = it },
                     onSetModernDragEnabled = { dragEnabled = it },
                     onSetModernDoubleTapStyleEnabled = { doubleTapEnabled = it }
@@ -1059,7 +1066,12 @@ class SeekProgressBarRobolectricTest {
         settle(100)
         assertTrue(wordZoom)
 
-        composeRule.onNodeWithTag("modern_neon_style_chip_SMOOTH").performClick()
+        composeRule.onNodeWithTag("modern_zoom_level_chip_ZOOM_4X").performScrollTo().performClick()
+        settle(100)
+        assertEquals(WordZoomLevel.ZOOM_4X, wordZoomLevel)
+        composeRule.onNodeWithTag("modern_word_gap_slider").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("modern_neon_style_chip_SMOOTH").performScrollTo().performClick()
         settle(100)
         assertEquals(ModernLyricNeonStyle.SMOOTH, neonStyle)
 
@@ -1070,6 +1082,55 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("modern_double_tap_style_switch").performScrollTo().performClick()
         settle(100)
         assertTrue(!doubleTapEnabled)
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `classic word focus exposes 2x 3x 4x zoom chips and word gap slider in menu`() {
+        composeRule.mainClock.autoAdvance = false
+        var classicWordMode by mutableStateOf(ModernLyricWordMode.WORD_BY_WORD)
+        var wordZoomLevel by mutableStateOf(WordZoomLevel.ZOOM_2X)
+        var wordGapScale by mutableStateOf(1.2f)
+
+        fun settle(ms: Long = 140L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                LyricsScreen(
+                    playback = PlaybackMetadata(title = "Track", artist = "Artist"),
+                    lyricsState = LyricsUiState(),
+                    autoLyricsEnabled = true,
+                    lyricEngineStyle = LyricEngineStyle.CLASSIC,
+                    classicWordMode = classicWordMode,
+                    wordZoomLevel = wordZoomLevel,
+                    wordGapScale = wordGapScale,
+                    onSetAutoLyrics = {},
+                    onRefreshLyrics = { _, _, _ -> },
+                    onAdjustOffset = {},
+                    onSelectClassicWordMode = { classicWordMode = it },
+                    onSelectWordZoomLevel = { wordZoomLevel = it },
+                    onSetWordGapScale = { wordGapScale = it }
+                )
+            }
+        }
+        settle(140)
+
+        composeRule.onNodeWithTag("lyrics_customize_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("classic_zoom_level_chip_ZOOM_3X").fetchSemanticsNodes().isNotEmpty()
+        }
+        settle(200)
+
+        composeRule.onNodeWithTag("classic_zoom_level_chip_ZOOM_3X").performScrollTo().performClick()
+        settle(100)
+        assertEquals(WordZoomLevel.ZOOM_3X, wordZoomLevel)
+        composeRule.onNodeWithTag("classic_word_gap_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("classic_word_gap_value").performScrollTo().assertTextContains("120%")
     }
 
     @Test

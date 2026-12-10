@@ -12,7 +12,10 @@ import com.example.model.LyricFontFamily
 val SpaceGroteskFontFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
     Font(R.font.space_grotesk, FontWeight.Medium),
-    Font(R.font.space_grotesk, FontWeight.Bold)
+    Font(R.font.space_grotesk, FontWeight.SemiBold),
+    Font(R.font.space_grotesk, FontWeight.Bold),
+    Font(R.font.space_grotesk, FontWeight.ExtraBold),
+    Font(R.font.space_grotesk, FontWeight.Black)
 )
 
 val PlusJakartaFontFamily = FontFamily(
@@ -20,7 +23,8 @@ val PlusJakartaFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Medium),
     Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
     Font(R.font.plus_jakarta_sans, FontWeight.Bold),
-    Font(R.font.plus_jakarta_sans, FontWeight.ExtraBold)
+    Font(R.font.plus_jakarta_sans, FontWeight.ExtraBold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Black)
 )
 
 val JetBrainsMonoFontFamily = FontFamily(
@@ -34,7 +38,8 @@ val RobotoFontFamily = FontFamily(
     Font(R.font.roboto, FontWeight.Medium),
     Font(R.font.roboto, FontWeight.SemiBold),
     Font(R.font.roboto, FontWeight.Bold),
-    Font(R.font.roboto, FontWeight.ExtraBold)
+    Font(R.font.roboto, FontWeight.ExtraBold),
+    Font(R.font.roboto, FontWeight.Black)
 )
 
 val ModernAntiquaFontFamily = FontFamily(
@@ -42,7 +47,8 @@ val ModernAntiquaFontFamily = FontFamily(
     Font(R.font.modern_antiqua, FontWeight.Medium),
     Font(R.font.modern_antiqua, FontWeight.SemiBold),
     Font(R.font.modern_antiqua, FontWeight.Bold),
-    Font(R.font.modern_antiqua, FontWeight.ExtraBold)
+    Font(R.font.modern_antiqua, FontWeight.ExtraBold),
+    Font(R.font.modern_antiqua, FontWeight.Black)
 )
 
 val OutfitFontFamily = FontFamily(
@@ -50,7 +56,8 @@ val OutfitFontFamily = FontFamily(
     Font(R.font.outfit, FontWeight.Medium),
     Font(R.font.outfit, FontWeight.SemiBold),
     Font(R.font.outfit, FontWeight.Bold),
-    Font(R.font.outfit, FontWeight.ExtraBold)
+    Font(R.font.outfit, FontWeight.ExtraBold),
+    Font(R.font.outfit, FontWeight.Black)
 )
 
 val PixelifySansFontFamily = FontFamily(
@@ -58,7 +65,8 @@ val PixelifySansFontFamily = FontFamily(
     Font(R.font.pixelify_sans, FontWeight.Medium),
     Font(R.font.pixelify_sans, FontWeight.SemiBold),
     Font(R.font.pixelify_sans, FontWeight.Bold),
-    Font(R.font.pixelify_sans, FontWeight.ExtraBold)
+    Font(R.font.pixelify_sans, FontWeight.ExtraBold),
+    Font(R.font.pixelify_sans, FontWeight.Black)
 )
 
 val BarlowCondensedFontFamily = FontFamily(

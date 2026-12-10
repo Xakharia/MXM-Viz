@@ -33,6 +33,7 @@ import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.model.WordZoomLevel
 import com.example.service.AudioMonitorService
 import com.example.service.MediaSessionBridge
 import com.example.ui.visualizer.VideoLibraryManager
@@ -514,6 +515,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setModernLyricDoubleTapStyleEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repo.updateVisualizerConfig { it.copy(modernLyricDoubleTapStyleEnabled = enabled) }
+        }
+    }
+
+    fun setWordZoomLevel(level: WordZoomLevel) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(wordZoomLevel = level) }
+        }
+    }
+
+    fun cycleWordZoomLevel(): WordZoomLevel {
+        val next = visualizerConfig.value.wordZoomLevel.next()
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { cfg ->
+                cfg.copy(wordZoomLevel = cfg.wordZoomLevel.next())
+            }
+        }
+        return next
+    }
+
+    fun setWordGapScale(scale: Float) {
+        val clamped = scale.coerceIn(0.5f, 2.5f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(wordGapScale = clamped) }
         }
     }
 

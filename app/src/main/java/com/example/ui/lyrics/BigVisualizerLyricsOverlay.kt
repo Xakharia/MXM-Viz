@@ -56,6 +56,7 @@ import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
+import com.example.model.WordZoomLevel
 import com.example.ui.theme.toComposeFontFamily
 import com.example.ui.visualizer.resolveVisualizerPalette
 import kotlinx.coroutines.launch
@@ -341,7 +342,7 @@ fun BigVisualizerLyricsOverlay(
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val availLineWidthPx = (widthPx - with(density) { 48.dp.toPx() }).coerceAtLeast(24f)
         val availLineHeightPx = (heightPx * 0.45f).coerceAtLeast(24f)
-        val zoomHeadroom = if (config.classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.18f else 1.04f
+        val zoomHeadroom = if (config.classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
 
         val fittedFontSp = rememberFittedSingleLineFontSp(
             allLines = allLines,
@@ -458,6 +459,8 @@ fun BigVisualizerLyricsOverlay(
                     appearance = appearance,
                     visualEffect = config.lyricVisualEffect,
                     wordMode = config.classicWordMode,
+                    wordZoomLevel = config.wordZoomLevel,
+                    wordGapScale = config.wordGapScale,
                     resolvedLine = resolvedActiveLine,
                     clockProvider = clockProvider,
                     isSyncedLyrics = isSyncedLyrics,
@@ -491,6 +494,8 @@ private fun AnimatedBigLyricTextInstance(
     slotOffsetPx: Float,
     topAnchorY: Float,
     isPrimaryTag: Boolean,
+    wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
+    wordGapScale: Float = 1.0f,
     customTag: String? = null
 ) {
     val isRtl = remember(text) { containsRtlScript(text) }
@@ -633,14 +638,14 @@ private fun AnimatedBigLyricTextInstance(
         transformOrigin = TransformOrigin(0.5f, 0.5f)
     }
 
-    val wordPairs = remember(resolvedLine, isSyncedLyrics) {
+    val wordTokens = remember(resolvedLine, isSyncedLyrics, wordMode) {
         if (resolvedLine != null && wordMode == ModernLyricWordMode.WORD_BY_WORD) {
-            buildTimedWordPairsForLine(resolvedLine, isSynced = isSyncedLyrics)
+            buildTimedWordsForLine(resolvedLine, isSynced = isSyncedLyrics)
         } else {
             emptyList()
         }
     }
-    val useWordPairs = isIncoming && wordMode == ModernLyricWordMode.WORD_BY_WORD && wordPairs.isNotEmpty()
+    val useWordFocus = isIncoming && wordMode == ModernLyricWordMode.WORD_BY_WORD && wordTokens.isNotEmpty()
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -651,7 +656,7 @@ private fun AnimatedBigLyricTextInstance(
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (!useWordPairs && animation == BigLyricAnimation.DISTORTION && isIncoming) {
+            if (!useWordFocus && animation == BigLyricAnimation.DISTORTION && isIncoming) {
                 Text(
                     text = text,
                     style = textStyle,
@@ -708,7 +713,7 @@ private fun AnimatedBigLyricTextInstance(
                 )
             }
 
-            if (!useWordPairs && visualEffect != LyricVisualEffect.NONE && isIncoming) {
+            if (!useWordFocus && visualEffect != LyricVisualEffect.NONE && isIncoming) {
                 LyricCastShadowText(
                     text = text,
                     style = textStyle,
@@ -727,9 +732,9 @@ private fun AnimatedBigLyricTextInstance(
                 else -> Modifier
             }
 
-            if (useWordPairs) {
+            if (useWordFocus) {
                 KineticCoupleWordLine(
-                    words = wordPairs,
+                    words = wordTokens,
                     fullText = text,
                     clockProvider = clockProvider,
                     wordZoomEnabled = true,
@@ -743,6 +748,8 @@ private fun AnimatedBigLyricTextInstance(
                     inactiveColor = appearance.textColor.copy(alpha = 0.60f),
                     useNeonGradientBrush = false,
                     shadowColor = appearance.shadowColor,
+                    wordZoomLevel = wordZoomLevel,
+                    wordGapScale = wordGapScale,
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer(applyLayerTransform)

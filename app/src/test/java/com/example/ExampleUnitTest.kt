@@ -24,6 +24,7 @@ import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
 import com.example.model.VisualizerVideoItem
+import com.example.model.WordZoomLevel
 import com.example.model.decodeUserVideoItems
 import com.example.model.encodeUserVideoItems
 import com.example.service.MediaSessionBridge
@@ -33,6 +34,8 @@ import com.example.ui.lyrics.buildTimedWordPairsForLine
 import com.example.ui.lyrics.buildTimedWordsForLine
 import com.example.ui.lyrics.computeCinemaLineTransform
 import com.example.ui.lyrics.computeFittedSingleLineFontSp
+import com.example.ui.lyrics.computeWordGapSpFactor
+import com.example.ui.lyrics.computeWordWindowScalesAndGaps
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.resolveBigLyricColors
 import com.example.ui.lyrics.selectCinemaPresetForLine
@@ -672,5 +675,57 @@ class ExampleUnitTest {
         // When TextureView rotates 90 deg CW, raw +X texture motion maps to screen +Y (dy)
         val rotatedEst = computeVideoMotionEstimate(staticFrame, shiftedFrame, w, h, rotationDegrees = 90f)
         assertTrue("Expected positive screen dy when rotated 90 deg, got ${rotatedEst.dy}", rotatedEst.dy > 0.05f)
+    }
+
+    @Test
+    fun threeWordFocusZoomLevelsAndDynamicOtherWordZoomOutFitWork() {
+        val cfg = VisualizerConfig()
+        assertEquals(WordZoomLevel.ZOOM_2X, cfg.wordZoomLevel)
+        assertEquals(1.0f, cfg.wordGapScale, 0.001f)
+        assertEquals(WordZoomLevel.ZOOM_3X, WordZoomLevel.ZOOM_2X.next())
+        assertEquals(WordZoomLevel.ZOOM_4X, WordZoomLevel.ZOOM_3X.next())
+        assertEquals(WordZoomLevel.ZOOM_2X, WordZoomLevel.ZOOM_4X.next())
+
+        // Exact 2x / 3x / 4x relative scale separation between active word and resting words
+        assertEquals(2.0f, WordZoomLevel.ZOOM_2X.activeScale / WordZoomLevel.ZOOM_2X.inactiveScale, 0.01f)
+        assertEquals(3.0f, WordZoomLevel.ZOOM_3X.activeScale / WordZoomLevel.ZOOM_3X.inactiveScale, 0.01f)
+        assertEquals(4.0f, WordZoomLevel.ZOOM_4X.activeScale / WordZoomLevel.ZOOM_4X.inactiveScale, 0.01f)
+
+        // Gap multiplier scales cleanly with wordGapScale and gives active word extra breathing room
+        val activeAdjGap = computeWordGapSpFactor(leftDist = 0, rightDist = 1, wordZoomEnabled = true, zoomLevel = WordZoomLevel.ZOOM_3X, wordGapScale = 1.5f)
+        val farGap = computeWordGapSpFactor(leftDist = 2, rightDist = 3, wordZoomEnabled = true, zoomLevel = WordZoomLevel.ZOOM_3X, wordGapScale = 1.5f)
+        assertTrue(activeAdjGap > farGap)
+
+        // Narrow screen at 4x zoom + wide word gap forces OTHER words to zoom out so full line still fits
+        val wordsPx = floatArrayOf(110f, 120f, 130f, 115f, 125f)
+        val narrowWidthPx = 540f
+        val plan = computeWordWindowScalesAndGaps(
+            wordWidthsPx = wordsPx,
+            maxWordHeightPx = 36f,
+            activeIndex = 2,
+            maxWidthPx = narrowWidthPx,
+            maxHeightPx = 240f,
+            fontSp = 28f,
+            density = 1f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_4X,
+            wordGapScale = 2.0f
+        )
+        assertEquals(wordsPx.size, plan.scales.size)
+        assertEquals(wordsPx.size - 1, plan.gapsPx.size)
+
+        var totalFittedWidth = 0f
+        for (i in wordsPx.indices) {
+            totalFittedWidth += wordsPx[i] * plan.scales[i]
+            if (i > 0) totalFittedWidth += plan.gapsPx[i - 1]
+        }
+        assertTrue(
+            "Expected fitted total width ($totalFittedWidth) <= safe budget (${narrowWidthPx * 0.96f})",
+            totalFittedWidth <= narrowWidthPx * 0.96f + 1f
+        )
+        // Other words zoomed out below resting inactiveScale while active word stayed prominent
+        assertTrue(plan.scales[0] < WordZoomLevel.ZOOM_4X.inactiveScale)
+        assertTrue(plan.scales[2] > plan.scales[1])
+        assertTrue(plan.scales[2] > plan.scales[0])
     }
 }

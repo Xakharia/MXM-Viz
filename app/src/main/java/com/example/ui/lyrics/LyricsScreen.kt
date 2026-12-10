@@ -130,6 +130,7 @@ import com.example.model.ModernLyricAnimationStyle
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackMetadata
+import com.example.model.WordZoomLevel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.toComposeFontFamily
 import kotlinx.coroutines.delay
@@ -209,6 +210,10 @@ fun LyricsScreen(
     onSetCinemaSpacing: (Float) -> Unit = {},
     onSetCinemaOpacity: (Float) -> Unit = {},
     onSetCinemaMatchVideoMotion: (Boolean) -> Unit = {},
+    wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
+    wordGapScale: Float = 1.0f,
+    onSelectWordZoomLevel: (WordZoomLevel) -> Unit = {},
+    onSetWordGapScale: (Float) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -233,6 +238,7 @@ fun LyricsScreen(
     var skipFirstModernStyle by remember { mutableStateOf(true) }
     var skipFirstModernWordMode by remember { mutableStateOf(true) }
     var skipFirstClassicWordMode by remember { mutableStateOf(true) }
+    var skipFirstWordZoomLevel by remember { mutableStateOf(true) }
 
     LaunchedEffect(lyricFontSize) {
         if (skipFirstFont) skipFirstFont = false
@@ -265,6 +271,10 @@ fun LyricsScreen(
     LaunchedEffect(classicWordMode) {
         if (skipFirstClassicWordMode) skipFirstClassicWordMode = false
         else feedbackBanner = "Classic Reveal: ${classicWordMode.label}"
+    }
+    LaunchedEffect(wordZoomLevel) {
+        if (skipFirstWordZoomLevel) skipFirstWordZoomLevel = false
+        else feedbackBanner = "Word Zoom: ${wordZoomLevel.label}"
     }
     LaunchedEffect(feedbackBanner) {
         if (feedbackBanner != null) {
@@ -305,6 +315,8 @@ fun LyricsScreen(
                         animationStyle = modernAnimationStyle,
                         wordMode = modernWordMode,
                         wordZoomEnabled = modernWordZoomEnabled,
+                        wordZoomLevel = wordZoomLevel,
+                        wordGapScale = wordGapScale,
                         neonStyle = modernNeonStyle,
                         intensity = modernIntensity,
                         speed = modernSpeed,
@@ -348,6 +360,8 @@ fun LyricsScreen(
                         lyricTransitionEffect = lyricTransitionEffect,
                         lyricVisualEffect = lyricVisualEffect,
                         classicWordMode = classicWordMode,
+                        wordZoomLevel = wordZoomLevel,
+                        wordGapScale = wordGapScale,
                         onCycleFontSize = onCycleFontSize,
                         onCycleTransitionEffect = onCycleTransitionEffect,
                         modifier = Modifier.fillMaxSize()
@@ -734,7 +748,7 @@ fun LyricsScreen(
                         ) {
                             CompactLyricControlTile(
                                 icon = Icons.Default.CenterFocusStrong,
-                                label = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) "2-Word" else "1-Line",
+                                label = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) "Word Focus" else "1-Line",
                                 selected = classicWordMode == ModernLyricWordMode.WORD_BY_WORD,
                                 onClick = { onSelectClassicWordMode(classicWordMode.next()) },
                                 modifier = Modifier.weight(1f).testTag("classic_word_mode_quick")
@@ -817,6 +831,8 @@ fun LyricsScreen(
                             animationStyle = modernAnimationStyle,
                             wordMode = modernWordMode,
                             wordZoomEnabled = modernWordZoomEnabled,
+                            wordZoomLevel = wordZoomLevel,
+                            wordGapScale = wordGapScale,
                             neonStyle = modernNeonStyle,
                             intensity = modernIntensity,
                             speed = modernSpeed,
@@ -860,6 +876,8 @@ fun LyricsScreen(
                             lyricTransitionEffect = lyricTransitionEffect,
                             lyricVisualEffect = lyricVisualEffect,
                             classicWordMode = classicWordMode,
+                            wordZoomLevel = wordZoomLevel,
+                            wordGapScale = wordGapScale,
                             onCycleFontSize = onCycleFontSize,
                             onCycleTransitionEffect = onCycleTransitionEffect,
                             modifier = Modifier.fillMaxSize()
@@ -957,6 +975,10 @@ fun LyricsScreen(
                 onSetCinemaSpacing = onSetCinemaSpacing,
                 onSetCinemaOpacity = onSetCinemaOpacity,
                 onSetCinemaMatchVideoMotion = onSetCinemaMatchVideoMotion,
+                wordZoomLevel = wordZoomLevel,
+                wordGapScale = wordGapScale,
+                onSelectWordZoomLevel = onSelectWordZoomLevel,
+                onSetWordGapScale = onSetWordGapScale,
                 onEnterFullscreen = {
                     showCustomizeSheet = false
                     setFullscreen(true)
@@ -1063,6 +1085,8 @@ private fun LyricsListContent(
     lyricTransitionEffect: LyricTransitionEffect,
     lyricVisualEffect: LyricVisualEffect,
     classicWordMode: ModernLyricWordMode,
+    wordZoomLevel: WordZoomLevel,
+    wordGapScale: Float,
     onCycleFontSize: () -> Unit,
     onCycleTransitionEffect: () -> Unit,
     modifier: Modifier = Modifier
@@ -1153,7 +1177,7 @@ private fun LyricsListContent(
                 val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 val availWidthPx = (widthPx - with(density) { 32.dp.toPx() }).coerceAtLeast(24f)
                 val availHeightPx = (heightPx * 0.48f).coerceAtLeast(24f)
-                val zoomHeadroom = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.18f else 1.04f
+                val zoomHeadroom = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
 
                 val fittedFullscreenSp = rememberFittedSingleLineFontSp(
                     allLines = lines,
@@ -1216,9 +1240,9 @@ private fun LyricsListContent(
                             label = "classicFullscreenLine"
                         ) { currentLine ->
                             val isRtl = remember(currentLine.text) { containsRtlScript(currentLine.text) }
-                            val wordPairs = remember(currentLine, classicWordMode, isSynced) {
+                            val wordTokens = remember(currentLine, classicWordMode, isSynced) {
                                 if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) {
-                                    buildTimedWordPairsForLine(currentLine, isSynced = isSynced)
+                                    buildTimedWordsForLine(currentLine, isSynced = isSynced)
                                 } else emptyList()
                             }
                             val lineStyle = MaterialTheme.typography.headlineMedium.copy(
@@ -1231,9 +1255,9 @@ private fun LyricsListContent(
                             CompositionLocalProvider(
                                 LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
                             ) {
-                                if (wordPairs.isNotEmpty()) {
+                                if (wordTokens.isNotEmpty()) {
                                     KineticCoupleWordLine(
-                                        words = wordPairs,
+                                        words = wordTokens,
                                         fullText = currentLine.text,
                                         clockProvider = clockProvider,
                                         wordZoomEnabled = true,
@@ -1246,7 +1270,10 @@ private fun LyricsListContent(
                                         activeColor = primaryTint,
                                         inactiveColor = Color.White.copy(alpha = 0.55f),
                                         useNeonGradientBrush = false,
-                                        shadowColor = Color.Black.copy(alpha = 0.72f)
+                                        shadowColor = Color.Black.copy(alpha = 0.72f),
+                                        wordZoomLevel = wordZoomLevel,
+                                        wordGapScale = wordGapScale,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 } else {
                                     Text(
@@ -1283,7 +1310,7 @@ private fun LyricsListContent(
                     targetBaseSp = lyricFontSize.listActiveSp,
                     fontFamily = composeFont,
                     fontWeight = FontWeight.Bold,
-                    zoomHeadroom = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.18f else 1.04f
+                    zoomHeadroom = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
                 )
 
                 LazyColumn(
@@ -1447,15 +1474,15 @@ private fun LyricsListContent(
                                         textDirection = if (lineIsRtl) TextDirection.Rtl else TextDirection.Content
                                     )
 
-                                    val rowWordPairs = remember(line, isActive, classicWordMode, isSynced) {
+                                    val rowWordTokens = remember(line, isActive, classicWordMode, isSynced) {
                                         if (isActive && classicWordMode == ModernLyricWordMode.WORD_BY_WORD) {
-                                            buildTimedWordPairsForLine(line, isSynced = isSynced)
+                                            buildTimedWordsForLine(line, isSynced = isSynced)
                                         } else emptyList()
                                     }
 
-                                    if (rowWordPairs.isNotEmpty()) {
+                                    if (rowWordTokens.isNotEmpty()) {
                                         KineticCoupleWordLine(
-                                            words = rowWordPairs,
+                                            words = rowWordTokens,
                                             fullText = line.text,
                                             clockProvider = clockProvider,
                                             wordZoomEnabled = true,
@@ -1469,7 +1496,11 @@ private fun LyricsListContent(
                                             inactiveColor = animatedColor.copy(alpha = 0.55f),
                                             useNeonGradientBrush = false,
                                             shadowColor = Color.Black.copy(alpha = 0.55f),
-                                            modifier = Modifier.padding(horizontal = 44.dp)
+                                            wordZoomLevel = wordZoomLevel,
+                                            wordGapScale = wordGapScale,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 44.dp)
                                         )
                                     } else {
                                         if (isActive && lyricVisualEffect != LyricVisualEffect.NONE) {

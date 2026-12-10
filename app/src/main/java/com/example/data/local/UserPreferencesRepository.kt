@@ -26,6 +26,7 @@ import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
+import com.example.model.WordZoomLevel
 import com.example.model.decodeUserVideoItems
 import com.example.model.encodeUserVideoItems
 import kotlinx.coroutines.flow.Flow
@@ -90,6 +91,8 @@ class UserPreferencesRepository(private val context: Context) {
         val CINEMA_OPACITY = floatPreferencesKey("cinema_opacity")
         val CINEMA_MATCH_VIDEO_MOTION = booleanPreferencesKey("cinema_match_video_motion")
         val CLASSIC_WORD_MODE = stringPreferencesKey("classic_word_mode")
+        val WORD_ZOOM_LEVEL = stringPreferencesKey("word_zoom_level")
+        val WORD_GAP_SCALE = floatPreferencesKey("word_gap_scale")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -160,6 +163,10 @@ class UserPreferencesRepository(private val context: Context) {
             classicWordMode = prefs[Keys.CLASSIC_WORD_MODE]?.let {
                 runCatching { ModernLyricWordMode.valueOf(it) }.getOrNull()
             } ?: ModernLyricWordMode.LINE_BY_LINE,
+            wordZoomLevel = prefs[Keys.WORD_ZOOM_LEVEL]?.let {
+                runCatching { WordZoomLevel.valueOf(it) }.getOrNull()
+            } ?: WordZoomLevel.ZOOM_2X,
+            wordGapScale = (prefs[Keys.WORD_GAP_SCALE] ?: 1.0f).coerceIn(0.5f, 2.5f),
             lyricFontSize = prefs[Keys.LYRIC_FONT_SIZE]?.let {
                 runCatching { LyricFontSize.valueOf(it) }.getOrNull()
             } ?: LyricFontSize.NORMAL,
@@ -238,6 +245,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.CINEMA_OPACITY] = updated.cinemaOpacity.coerceIn(0.35f, 1.0f)
             prefs[Keys.CINEMA_MATCH_VIDEO_MOTION] = updated.cinemaMatchVideoMotion
             prefs[Keys.CLASSIC_WORD_MODE] = updated.classicWordMode.name
+            prefs[Keys.WORD_ZOOM_LEVEL] = updated.wordZoomLevel.name
+            prefs[Keys.WORD_GAP_SCALE] = updated.wordGapScale.coerceIn(0.5f, 2.5f)
             prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
             prefs[Keys.LYRIC_FONT_FAMILY] = updated.lyricFontFamily.name
             prefs[Keys.LYRIC_TRANSITION_EFFECT] = updated.lyricTransitionEffect.name

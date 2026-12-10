@@ -245,6 +245,20 @@ enum class ModernLyricNeonStyle(val label: String) {
     fun next(): ModernLyricNeonStyle = entries[(ordinal + 1) % entries.size]
 }
 
+enum class WordZoomLevel(
+    val label: String,
+    val multiplier: Float,
+    val activeScale: Float,
+    val bridgeScale: Float,
+    val inactiveScale: Float
+) {
+    ZOOM_2X("2x", 2f, activeScale = 1.56f, bridgeScale = 0.94f, inactiveScale = 0.78f),
+    ZOOM_3X("3x", 3f, activeScale = 1.86f, bridgeScale = 0.86f, inactiveScale = 0.62f),
+    ZOOM_4X("4x", 4f, activeScale = 2.16f, bridgeScale = 0.80f, inactiveScale = 0.54f);
+
+    fun next(): WordZoomLevel = entries[(ordinal + 1) % entries.size]
+}
+
 val ALLOWED_FPS_OPTIONS = listOf(30, 60, 90)
 
 @Immutable
@@ -277,6 +291,8 @@ data class VisualizerConfig(
     val modernLyricOffsetY: Float = 0f,
     val modernLyricDragEnabled: Boolean = true,
     val modernLyricDoubleTapStyleEnabled: Boolean = true,
+    val wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
+    val wordGapScale: Float = 1.0f,
     val cinemaIntensity: Float = 1.0f,
     val cinemaSpeed: Float = 1.0f,
     val cinemaScale: Float = 1.0f,

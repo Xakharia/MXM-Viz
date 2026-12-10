@@ -67,6 +67,7 @@ import com.example.model.LyricVisualEffect
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackMetadata
+import com.example.model.WordZoomLevel
 import com.example.ui.theme.toComposeFontFamily
 import kotlinx.coroutines.delay
 
@@ -113,6 +114,8 @@ fun TimedLyricBannerHost(
     fontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,
     visualEffect: LyricVisualEffect = LyricVisualEffect.NONE,
     wordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
+    wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
+    wordGapScale: Float = 1.0f,
     activeLine: LyricLine? = null,
     allLines: List<LyricLine> = emptyList(),
     playback: PlaybackMetadata = PlaybackMetadata(),
@@ -145,6 +148,8 @@ fun TimedLyricBannerHost(
             transitionEffect = transitionEffect,
             visualEffect = visualEffect,
             wordMode = wordMode,
+            wordZoomLevel = wordZoomLevel,
+            wordGapScale = wordGapScale,
             activeLine = lastVisibleLineObj,
             allLines = allLines,
             playback = playback,
@@ -175,6 +180,8 @@ fun AnimatedLyricLineBanner(
     fontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,
     visualEffect: LyricVisualEffect = LyricVisualEffect.NONE,
     wordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
+    wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
+    wordGapScale: Float = 1.0f,
     activeLine: LyricLine? = null,
     allLines: List<LyricLine> = emptyList(),
     playback: PlaybackMetadata = PlaybackMetadata(),
@@ -248,7 +255,7 @@ fun AnimatedLyricLineBanner(
             val density = LocalDensity.current
             val extraPadDp = if (visualEffect != LyricVisualEffect.NONE) 24.dp else 0.dp
             val availWidthPx = (with(density) { (maxWidth - extraPadDp).toPx() }).coerceAtLeast(24f)
-            val zoomHeadroom = if (wordMode == ModernLyricWordMode.WORD_BY_WORD) 1.18f else 1.04f
+            val zoomHeadroom = if (wordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
 
             val fittedOverlaySp = rememberFittedSingleLineFontSp(
                 allLines = allLines,
@@ -349,9 +356,9 @@ fun AnimatedLyricLineBanner(
                                 ?: allLines.firstOrNull { it.text == currentLine }
                                 ?: LyricLine(timeMs = 0L, text = currentLine, endTimeMs = 4000L)
                         }
-                        val wordPairs = remember(resolvedLine, wordMode, isSyncedLyrics) {
+                        val wordTokens = remember(resolvedLine, wordMode, isSyncedLyrics) {
                             if (wordMode == ModernLyricWordMode.WORD_BY_WORD) {
-                                buildTimedWordPairsForLine(resolvedLine, isSynced = isSyncedLyrics)
+                                buildTimedWordsForLine(resolvedLine, isSynced = isSyncedLyrics)
                             } else {
                                 emptyList()
                             }
@@ -360,10 +367,13 @@ fun AnimatedLyricLineBanner(
                         CompositionLocalProvider(
                             LocalLayoutDirection provides if (lineRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (wordPairs.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (wordTokens.isNotEmpty()) {
                                     KineticCoupleWordLine(
-                                        words = wordPairs,
+                                        words = wordTokens,
                                         fullText = currentLine,
                                         clockProvider = clockProvider,
                                         wordZoomEnabled = true,
@@ -376,7 +386,10 @@ fun AnimatedLyricLineBanner(
                                         activeColor = appearance.textColor,
                                         inactiveColor = appearance.textColor.copy(alpha = 0.60f),
                                         useNeonGradientBrush = false,
-                                        shadowColor = appearance.shadowColor
+                                        shadowColor = appearance.shadowColor,
+                                        wordZoomLevel = wordZoomLevel,
+                                        wordGapScale = wordGapScale,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 } else {
                                     if (visualEffect != LyricVisualEffect.NONE) {

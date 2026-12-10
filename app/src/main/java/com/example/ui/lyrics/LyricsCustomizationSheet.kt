@@ -46,6 +46,7 @@ import com.example.model.LyricVisualEffect
 import com.example.model.ModernLyricAnimationStyle
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
+import com.example.model.WordZoomLevel
 import com.example.ui.theme.toComposeFontFamily
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -107,6 +108,10 @@ fun LyricsCustomizationSheet(
     onSetCinemaSpacing: (Float) -> Unit = {},
     onSetCinemaOpacity: (Float) -> Unit = {},
     onSetCinemaMatchVideoMotion: (Boolean) -> Unit = {},
+    wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
+    wordGapScale: Float = 1.0f,
+    onSelectWordZoomLevel: (WordZoomLevel) -> Unit = {},
+    onSetWordGapScale: (Float) -> Unit = {},
     onEnterFullscreen: (() -> Unit)? = null
 ) {
     Column(
@@ -397,7 +402,7 @@ fun LyricsCustomizationSheet(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Zoom in active 2-word couple bolder & clear; zoom out inactive couples cleanly",
+                            text = "Upcoming & passed words morph smoothly to bold; active word zooms in while others zoom out to fit",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -407,6 +412,60 @@ fun LyricsCustomizationSheet(
                         onCheckedChange = onSetModernWordZoomEnabled,
                         enabled = modernAnimationsEnabled,
                         modifier = Modifier.testTag("modern_word_zoom_switch")
+                    )
+                }
+
+                if (modernWordZoomEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Word Zoom Strength",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            WordZoomLevel.entries.forEach { level ->
+                                FilterChip(
+                                    selected = wordZoomLevel == level,
+                                    onClick = { onSelectWordZoomLevel(level) },
+                                    enabled = modernAnimationsEnabled,
+                                    label = { Text(level.label) },
+                                    modifier = Modifier.testTag("modern_zoom_level_chip_${level.name}")
+                                )
+                            }
+                        }
+                        Text(
+                            text = "2x default; scales active word smoothly and zooms out other words if needed to fit the line.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val clampedGap = wordGapScale.coerceIn(0.5f, 2.5f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Words Gap",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Text(
+                            text = "${(clampedGap * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("modern_word_gap_value")
+                        )
+                    }
+                    Slider(
+                        value = clampedGap,
+                        onValueChange = { onSetWordGapScale(it.coerceIn(0.5f, 2.5f)) },
+                        valueRange = 0.5f..2.5f,
+                        modifier = Modifier.testTag("modern_word_gap_slider")
                     )
                 }
 
@@ -692,10 +751,63 @@ fun LyricsCustomizationSheet(
                 }
             }
             Text(
-                text = "Choose 2-word smooth zoom in/out or full line transitions across all Classic styles.",
+                text = "Choose 3-word smooth bold morph & zoom in/out or full line transitions across all Classic styles.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Word Zoom Strength",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WordZoomLevel.entries.forEach { level ->
+                        FilterChip(
+                            selected = wordZoomLevel == level,
+                            onClick = { onSelectWordZoomLevel(level) },
+                            label = { Text(level.label) },
+                            modifier = Modifier.testTag("classic_zoom_level_chip_${level.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = "2x default; zooms in active word smoothly and zooms out other words if needed to fit the line.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val clampedGap = wordGapScale.coerceIn(0.5f, 2.5f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Words Gap",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "${(clampedGap * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("classic_word_gap_value")
+                    )
+                }
+                Slider(
+                    value = clampedGap,
+                    onValueChange = { onSetWordGapScale(it.coerceIn(0.5f, 2.5f)) },
+                    valueRange = 0.5f..2.5f,
+                    modifier = Modifier.testTag("classic_word_gap_slider")
+                )
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -914,6 +1026,8 @@ fun LyricsCustomizationSheet(
                     fontFamily = lyricFontFamily,
                     visualEffect = lyricVisualEffect,
                     wordMode = classicWordMode,
+                    wordZoomLevel = wordZoomLevel,
+                    wordGapScale = wordGapScale,
                     onCycleFontSize = {},
                     onCycleTransitionEffect = {},
                     containerColor = Color(0xFF0E131D).copy(alpha = 0.85f),
