@@ -513,18 +513,29 @@ class ExampleUnitTest {
     fun twoWordCoupleGroupingUsesEvenAverageTimeAndSingleLineFitOnlyDecreases() {
         val line = LyricLine(timeMs = 1000L, text = "Dancing through neon lights tonight", endTimeMs = 7000L)
         val pairs = buildTimedWordPairsForLine(line, isSynced = true)
-        assertEquals(3, pairs.size)
+        assertEquals(4, pairs.size)
         assertEquals("Dancing through", pairs[0].text)
-        assertEquals("neon lights", pairs[1].text)
-        assertEquals("tonight", pairs[2].text)
+        assertEquals("through neon", pairs[1].text)
+        assertEquals("neon lights", pairs[2].text)
+        assertEquals("lights tonight", pairs[3].text)
 
-        // 6000ms split evenly across 3 couples => 2000ms each
+        // 6000ms split evenly across 4 sliding 2-word steps => 1500ms each
         assertEquals(1000L, pairs[0].timeMs)
-        assertEquals(3000L, pairs[0].endTimeMs)
-        assertEquals(3000L, pairs[1].timeMs)
-        assertEquals(5000L, pairs[1].endTimeMs)
-        assertEquals(5000L, pairs[2].timeMs)
-        assertEquals(7000L, pairs[2].endTimeMs)
+        assertEquals(2500L, pairs[0].endTimeMs)
+        assertEquals(2500L, pairs[1].timeMs)
+        assertEquals(4000L, pairs[1].endTimeMs)
+        assertEquals(4000L, pairs[2].timeMs)
+        assertEquals(5500L, pairs[2].endTimeMs)
+        assertEquals(5500L, pairs[3].timeMs)
+        assertEquals(7000L, pairs[3].endTimeMs)
+
+        // Single-word line falls back cleanly to 1 step
+        val singleWord = LyricLine(timeMs = 2000L, text = "Tonight", endTimeMs = 4000L)
+        val singlePairs = buildTimedWordPairsForLine(singleWord, isSynced = true)
+        assertEquals(1, singlePairs.size)
+        assertEquals("Tonight", singlePairs[0].text)
+        assertEquals(2000L, singlePairs[0].timeMs)
+        assertEquals(4000L, singlePairs[0].endTimeMs)
 
         assertTrue(buildTimedWordPairsForLine(line, isSynced = false).isEmpty())
 

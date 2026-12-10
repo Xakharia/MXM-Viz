@@ -184,9 +184,9 @@ fun buildTimedWordsForLine(line: LyricLine, isSynced: Boolean): List<LyricWord> 
 }
 
 /**
- * Groups consecutive words into 2-word couples ("couple of words") and divides the
- * synced line duration evenly ("average time") across all couples so zoom transitions
- * stay rhythmic and balanced with the song.
+ * Builds sliding 2-word focus windows ("1st+2nd", then "2nd+3rd", then "3rd+4th", etc.)
+ * and divides the synced line duration evenly ("average time") across all steps (or uses
+ * inline ELRC timestamps when available) so zoom transitions match the song smoothly.
  */
 fun buildTimedWordPairsForLine(line: LyricLine, isSynced: Boolean): List<LyricWord> {
     if (!isSynced || line.text.isBlank()) return emptyList()
@@ -194,18 +194,37 @@ fun buildTimedWordPairsForLine(line: LyricLine, isSynced: Boolean): List<LyricWo
     val tokens = line.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return emptyList()
 
-    val pairs = tokens.chunked(2).map { it.joinToString(" ") }
-    val count = pairs.size
     val startMs = line.timeMs
     val lineEndMs = (line.endTimeMs ?: (startMs + 4000L)).coerceAtLeast(startMs + 600L)
     val totalSpanMs = (lineEndMs - startMs).coerceAtLeast(500L)
 
-    return pairs.mapIndexed { idx, pairText ->
-        val pairStart = startMs + (totalSpanMs * idx) / count
-        val pairEnd = if (idx == pairs.lastIndex) {
-            lineEndMs
+    if (tokens.size == 1) {
+        return listOf(
+            LyricWord(
+                timeMs = startMs,
+                endTimeMs = lineEndMs,
+                text = tokens[0],
+                isEmphasized = false
+            )
+        )
+    }
+
+    val stepCount = tokens.size - 1
+    val hasMatchingElrc = line.words.size == tokens.size
+
+    return (0 until stepCount).map { idx ->
+        val pairText = "${tokens[idx]} ${tokens[idx + 1]}"
+        val pairStart = if (hasMatchingElrc) {
+            line.words[idx].timeMs.coerceIn(startMs, lineEndMs)
         } else {
-            startMs + (totalSpanMs * (idx + 1)) / count
+            startMs + (totalSpanMs * idx) / stepCount
+        }
+        val pairEnd = if (idx == stepCount - 1) {
+            lineEndMs
+        } else if (hasMatchingElrc) {
+            max(pairStart + 120L, line.words[idx + 1].timeMs.coerceIn(pairStart, lineEndMs))
+        } else {
+            startMs + (totalSpanMs * (idx + 1)) / stepCount
         }
         LyricWord(
             timeMs = pairStart,
@@ -306,9 +325,9 @@ fun rememberFittedSingleLineFontSp(
                 softWrap = false,
                 maxLines = 1
             )
-            // Add tiny spacing margin per 2-word couple separator so Row gaps also fit cleanly
-            val coupleCount = (sampleText.split(Regex("\\s+")).size + 1) / 2
-            val extraGapPx = (coupleCount - 1).coerceAtLeast(0) * candidateSp * 0.25f
+            // Add tiny spacing margin per word gap so Row gaps and focused zoom never clip
+            val wordCount = sampleText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+            val extraGapPx = (wordCount - 1).coerceAtLeast(0) * candidateSp * 0.14f
             (result.size.width.toFloat() + extraGapPx) to result.size.height.toFloat()
         }
     }
@@ -638,6 +657,7 @@ private fun SmoothKineticScrollTrack(
     }
 
     var lastObservedActiveIdx by remember(lines) { mutableIntStateOf(resolvedTargetIndex) }
+    var lastReachedActiveIdx by remember(lines) { mutableIntStateOf(resolvedTargetIndex) }
     var pixelExitSnapshot by remember(lines) { mutableStateOf<PixelExitSnapshot?>(null) }
     var pixelExitTick by remember { mutableIntStateOf(0) }
 
@@ -658,10 +678,13 @@ private fun SmoothKineticScrollTrack(
                     )
                 }
             }
-        } else if (resolvedTargetIndex >= 0 && animationStyle != ModernLyricAnimationStyle.PIXELATE) {
+        } else if (animationStyle != ModernLyricAnimationStyle.PIXELATE) {
             pixelExitSnapshot = null
         }
         lastObservedActiveIdx = resolvedTargetIndex
+        if (resolvedTargetIndex >= 0) {
+            lastReachedActiveIdx = resolvedTargetIndex
+        }
 
         if (resolvedTargetIndex < 0) return@LaunchedEffect
 
@@ -714,13 +737,12 @@ private fun SmoothKineticScrollTrack(
                 else -> 0.40f * (1f - ((absRel - 1f) / 0.85f)).coerceIn(0f, 1f)
             }.coerceIn(0f, 1f)
 
-            val hideOutgoingInPixelate = animationStyle == ModernLyricAnimationStyle.PIXELATE &&
-                animationsEnabled &&
-                rel < -0.02f &&
-                pixelExitSnapshot != null &&
-                idx == resolvedTargetIndex - 1
+            // In Pixelate mode, finished lines are never shown again once pixelated out.
+            val hideFinishedInPixelate = animationStyle == ModernLyricAnimationStyle.PIXELATE &&
+                ((resolvedTargetIndex >= 0 && idx < resolvedTargetIndex) ||
+                    (resolvedTargetIndex < 0 && lastReachedActiveIdx >= 0 && idx <= lastReachedActiveIdx))
 
-            val effectiveAlpha = if (hideOutgoingInPixelate) {
+            val effectiveAlpha = if (hideFinishedInPixelate) {
                 0f
             } else {
                 (baseSlotAlpha * stageAlpha).coerceIn(0f, 1f)
@@ -849,8 +871,9 @@ private fun SmoothKineticScrollTrack(
 }
 
 /**
- * Shared 2-word couple zoom-in / zoom-out renderer for BOTH Modern Kinetic & Classic modes.
- * Keeps the entire lyric on ONE single line with average per-couple timing and zero word background halo.
+ * Shared sliding 2-word focus zoom-in / zoom-out renderer for BOTH Modern Kinetic & Classic modes.
+ * Focuses (1st & 2nd), then (2nd & 3rd), then (3rd & 4th), etc. on ONE single line with
+ * average timing and zero word background halo.
  */
 @Composable
 fun KineticCoupleWordLine(
@@ -872,11 +895,15 @@ fun KineticCoupleWordLine(
     modifier: Modifier = Modifier
 ) {
     val isRtl = remember(fullText) { containsRtlScript(fullText) }
-    var activeWordIndex by remember(words) { mutableIntStateOf(if (words.isNotEmpty()) 0 else -1) }
+    val tokens = remember(fullText, words) {
+        val parsed = fullText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (parsed.isNotEmpty()) parsed else words.map { it.text }
+    }
+    var activeStepIndex by remember(words, tokens) { mutableIntStateOf(if (words.isNotEmpty()) 0 else -1) }
 
     LaunchedEffect(words, animationsEnabled) {
         if (!animationsEnabled) {
-            activeWordIndex = words.lastIndex
+            activeStepIndex = words.lastIndex
             return@LaunchedEffect
         }
         while (isActive) {
@@ -886,8 +913,8 @@ fun KineticCoupleWordLine(
                 for (i in words.indices) {
                     if (now >= words[i].timeMs) idx = i else break
                 }
-                if (idx != activeWordIndex) {
-                    activeWordIndex = idx
+                if (idx != activeStepIndex) {
+                    activeStepIndex = idx
                 }
             }
         }
@@ -900,7 +927,7 @@ fun KineticCoupleWordLine(
     }
 
     val zoomDurationMs = (260f / speed.coerceIn(0.5f, 1.8f)).toInt().coerceIn(130, 420)
-    val pairGapDp = (fontSp * 0.34f).coerceAtLeast(5f).dp
+    val wordGapDp = (fontSp * 0.28f).coerceAtLeast(4f).dp
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -910,11 +937,15 @@ fun KineticCoupleWordLine(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            words.forEachIndexed { idx, word ->
-                if (idx > 0) {
-                    Spacer(Modifier.width(pairGapDp))
+            tokens.forEachIndexed { wIdx, tokenText ->
+                if (wIdx > 0) {
+                    Spacer(Modifier.width(wordGapDp))
                 }
-                val isCurrentWord = idx == activeWordIndex
+                val isCurrentWord = when {
+                    !animationsEnabled -> true
+                    tokens.size <= 1 -> activeStepIndex >= 0
+                    else -> wIdx == activeStepIndex || wIdx == activeStepIndex + 1
+                }
                 val targetZoom = when {
                     !animationsEnabled -> 1.0f
                     isCurrentWord && wordZoomEnabled ->
@@ -978,13 +1009,13 @@ fun KineticCoupleWordLine(
                 }
 
                 Text(
-                    text = word.text,
+                    text = tokenText,
                     style = wordStyle,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier
                         .zIndex(if (isCurrentWord) 2f else 0f)
-                        .testTag("kinetic_word_$idx")
+                        .testTag("kinetic_word_$wIdx")
                         .graphicsLayer {
                             alpha = wordAlpha
                             scaleX = wordZoomScale
