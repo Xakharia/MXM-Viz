@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -41,6 +42,7 @@ internal fun DepthStageSettingsSection(
     config: VisualizerConfig,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
     onRecalibrateTilt: () -> Unit = { DepthTiltController.requestRecalibrate() },
+    onResetSand: () -> Unit = { DepthTiltController.requestResetSand() },
     sliderTagPrefix: String = "",
     materialTagPrefix: String = "sheet_",
     modifier: Modifier = Modifier
@@ -185,12 +187,34 @@ internal fun DepthStageSettingsSection(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "${activeMat.label} Physics",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${activeMat.label} Physics",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (activeMat == DepthMaterial.SAND) {
+                            FilledTonalButton(
+                                onClick = onResetSand,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("${sliderTagPrefix}reset_sand_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Reset sand",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Reset sand")
+                            }
+                        }
+                    }
 
                     DepthLabeledSlider(
                         label = "Amount",
@@ -237,54 +261,56 @@ internal fun DepthStageSettingsSection(
                         }
                     )
 
-                    DepthLabeledSlider(
-                        label = "Refill Speed",
-                        value = matCfg.refillSpeed,
-                        valueText = "%.2fx".format(Locale.US, matCfg.refillSpeed),
-                        range = 0.0f..2.5f,
-                        sliderTag = "${sliderTagPrefix}material_refill_speed_slider",
-                        onValueChange = { v ->
-                            onUpdateConfig {
-                                it.withMaterialPhysics(activeMat) { cur ->
-                                    cur.copy(refillSpeed = v.coerceIn(0.0f, 2.5f))
+                    if (activeMat != DepthMaterial.SAND) {
+                        DepthLabeledSlider(
+                            label = "Refill Speed",
+                            value = matCfg.refillSpeed,
+                            valueText = "%.2fx".format(Locale.US, matCfg.refillSpeed),
+                            range = 0.0f..2.5f,
+                            sliderTag = "${sliderTagPrefix}material_refill_speed_slider",
+                            onValueChange = { v ->
+                                onUpdateConfig {
+                                    it.withMaterialPhysics(activeMat) { cur ->
+                                        cur.copy(refillSpeed = v.coerceIn(0.0f, 2.5f))
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Refill Audio Sync",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        RefillAudioDriver.entries.forEach { driver ->
-                            FilterChip(
-                                selected = matCfg.refillAudioDriver == driver,
-                                onClick = {
-                                    onUpdateConfig {
-                                        it.withMaterialPhysics(activeMat) { cur ->
-                                            cur.copy(refillAudioDriver = driver)
-                                        }
-                                    }
-                                },
-                                label = { Text(driver.label, maxLines = 1) },
-                                modifier = Modifier.testTag("${sliderTagPrefix}refill_audio_${driver.name}")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
                             )
+                            Text(
+                                text = "Refill Audio Sync",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RefillAudioDriver.entries.forEach { driver ->
+                                FilterChip(
+                                    selected = matCfg.refillAudioDriver == driver,
+                                    onClick = {
+                                        onUpdateConfig {
+                                            it.withMaterialPhysics(activeMat) { cur ->
+                                                cur.copy(refillAudioDriver = driver)
+                                            }
+                                        }
+                                    },
+                                    label = { Text(driver.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("${sliderTagPrefix}refill_audio_${driver.name}")
+                                )
+                            }
                         }
                     }
                 }

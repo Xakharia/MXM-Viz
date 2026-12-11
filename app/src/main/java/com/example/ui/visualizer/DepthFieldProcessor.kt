@@ -25,6 +25,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /**
  * Shared single-source-of-truth tilting engine for Depth Stage.
@@ -107,9 +108,17 @@ internal object DepthTiltController {
     var recalibrateNonce: Int = 0
         private set
 
+    @Volatile
+    var resetSandNonce: Int = 0
+        private set
+
     fun requestRecalibrate() {
         resetDragTilt()
         recalibrateNonce++
+    }
+
+    fun requestResetSand() {
+        resetSandNonce++
     }
 
     fun resetDragTilt() {
@@ -186,10 +195,10 @@ internal object DepthTiltController {
         val safeSpeed = movementSpeed.coerceIn(0.2f, 2.5f)
         val safeAmount = movementAmount.coerceIn(0.0f, 2.0f)
         autoPhase += safeDt * safeSpeed * 1.08f
-        val autoParallaxYaw = sin(autoPhase) * 0.19f * safeAmount * autoMotionBlend
+        val autoParallaxYaw = sin(autoPhase) * 0.22f * safeAmount * autoMotionBlend
 
-        val totalYaw = (rawCombinedX + autoParallaxYaw).coerceIn(-0.68f, 0.68f)
-        val totalPitch = rawCombinedY.coerceIn(-0.54f, 0.54f)
+        val totalYaw = (rawCombinedX + autoParallaxYaw).coerceIn(-0.25f, 0.25f)
+        val totalPitch = rawCombinedY.coerceIn(-0.25f, 0.25f)
         currentYaw = totalYaw
         currentPitch = totalPitch
         return totalYaw to totalPitch
@@ -293,7 +302,9 @@ internal data class DepthImageGeometry(
     val vertices: FloatArray,
     val indices: ShortArray,
     val luma: FloatArray,
-    val depth: FloatArray
+    val depth: FloatArray,
+    val sandHeight: FloatArray,
+    val sandCavity: FloatArray
 )
 
 /**
@@ -317,7 +328,9 @@ internal data class DepthImageMesh(
     val indexBuffer: ShortBuffer,
     val textureBitmap: Bitmap,
     val ownsTextureBitmap: Boolean,
-    val depthField: FloatArray
+    val depthField: FloatArray,
+    val sandHeight: FloatArray,
+    val sandCavity: FloatArray
 )
 
 /**
@@ -450,19 +463,18 @@ internal object DepthFieldProcessor {
     const val WATER_FLOATS_PER_VERTEX = 4 // nx, ny, baseDepth, seed
 
     /**
-     * Computes a dynamic overscan multiplier for the textured image mesh so that even at
-     * maximum depth relief, movement amount, and tilt angles, no viewport edge gaps appear.
+     * Computes planeScale so the image quad just covers the perspective viewport
+     * with ~12% overscan margin: tan(22 deg) * camDist * max(1, viewportAspect) * 1.12.
      */
     fun computeSafePlaneScale(
-        depthStrength: Float,
-        movementAmount: Float,
-        viewportAspect: Float
+        depthStrength: Float = 1.0f,
+        movementAmount: Float = 1.0f,
+        viewportAspect: Float,
+        camDist: Float = 2.05f
     ): Float {
-        val safeDepth = depthStrength.coerceIn(0f, 2f)
-        val safeMove = movementAmount.coerceIn(0f, 2f)
-        val aspectStretch = if (viewportAspect > 1f) viewportAspect.coerceAtMost(1.85f) else 1f
-        val tiltPad = 0.24f + safeMove * 0.11f + safeDepth * 0.14f
-        return (1.28f * max(1f, 0.85f + aspectStretch * 0.18f) + tiltPad).coerceIn(1.36f, 2.35f)
+        val tan22 = tan(22.0 * Math.PI / 180.0).toFloat()
+        val safeAspect = max(1f, viewportAspect.coerceAtLeast(0.1f))
+        return tan22 * camDist * safeAspect * 1.12f
     }
 
     /**
@@ -475,7 +487,8 @@ internal object DepthFieldProcessor {
         val side = gridSide.coerceIn(24, 160)
         val total = side * side
         val safeLuma = if (luma.size == total) luma else FloatArray(total) { idx -> luma.getOrElse(idx) { 0.5f } }
-        val depth = estimateDepthFromLumaWithCenterBias(safeLuma, side, blurRadius = 4)
+        val depth = estimateDepthFromLumaWithCenterBias(safeLuma, side, blurRadius = 2)
+        val (sandHeight, sandCavity) = buildSandCollisionAndCavityMaps(safeLuma, depth, side)
         val vertices = FloatArray(total * IMAGE_FLOATS_PER_VERTEX)
         var ptr = 0
         for (y in 0 until side) {
@@ -522,7 +535,9 @@ internal object DepthFieldProcessor {
             vertices = vertices,
             indices = indices,
             luma = safeLuma,
-            depth = depth
+            depth = depth,
+            sandHeight = sandHeight,
+            sandCavity = sandCavity
         )
     }
 
@@ -600,7 +615,9 @@ internal object DepthFieldProcessor {
             indexBuffer = ib,
             textureBitmap = texBitmap,
             ownsTextureBitmap = ownsTex,
-            depthField = geom.depth
+            depthField = geom.depth,
+            sandHeight = geom.sandHeight,
+            sandCavity = geom.sandCavity
         )
     }
 
@@ -783,13 +800,13 @@ internal object DepthFieldProcessor {
     }
 
     /**
-     * Estimates normalized 0..1 per-pixel depth from separable blurred brightness
-     * combined with a radial center bias so subjects pop forward in 3D relief.
+     * Estimates normalized 0..1 per-pixel depth from separable blurred brightness (radius 2)
+     * combined with 0.20 radial center bias, then stretches the 2%..98% range to 0..1.
      */
     internal fun estimateDepthFromLumaWithCenterBias(
         luma: FloatArray,
         side: Int,
-        blurRadius: Int = 4
+        blurRadius: Int = 2
     ): FloatArray {
         val blurred = separableBoxBlur2Pass(luma, side, blurRadius)
         val out = FloatArray(side * side)
@@ -802,10 +819,57 @@ internal object DepthFieldProcessor {
                 val distSq = nx * nx + ny * ny
                 val centerBias = exp((-distSq * 1.15f).toDouble()).toFloat()
                 val idx = row + x
-                out[idx] = (blurred[idx] * 0.65f + centerBias * 0.35f).coerceIn(0f, 1f)
+                out[idx] = (blurred[idx] * 0.80f + centerBias * 0.20f).coerceIn(0f, 1f)
             }
         }
-        return out
+        return stretchPercentile01(out, clipFraction = 0.02f)
+    }
+
+    /**
+     * Computes a fine-detail Sand collision height map (image depth + high-pass brightness detail
+     * so dark creases become deeper pockets) and a 0..1 cavity map measuring how far each point
+     * sits below its local neighborhood.
+     */
+    internal fun buildSandCollisionAndCavityMaps(
+        luma: FloatArray,
+        imageDepth: FloatArray,
+        side: Int
+    ): Pair<FloatArray, FloatArray> {
+        val total = side * side
+        if (side <= 1 || luma.size < total || imageDepth.size < total) {
+            return FloatArray(total) { 0.5f } to FloatArray(total) { 0f }
+        }
+        val blurredLuma = separableBoxBlur2Pass(luma, side, radius = 2)
+        val sandHeight = FloatArray(total)
+        for (i in 0 until total) {
+            val fineDetail = luma[i] - blurredLuma[i]
+            sandHeight[i] = (imageDepth[i] + fineDetail * 0.55f).coerceIn(0f, 1f)
+        }
+        val localAvg = separableBoxBlur2Pass(sandHeight, side, radius = 3)
+        val cavity = FloatArray(total)
+        for (i in 0 until total) {
+            val below = localAvg[i] - sandHeight[i]
+            cavity[i] = if (below > 0f) (below * 8.0f).coerceIn(0f, 1f) else 0f
+        }
+        return sandHeight to cavity
+    }
+
+    private fun stretchPercentile01(values: FloatArray, clipFraction: Float = 0.02f): FloatArray {
+        val n = values.size
+        if (n <= 2) return values
+        val sorted = values.copyOf()
+        sorted.sort()
+        val lowIdx = (n * clipFraction).toInt().coerceIn(0, n - 1)
+        val highIdx = (n * (1f - clipFraction)).toInt().coerceIn(lowIdx, n - 1)
+        val lowVal = sorted[lowIdx]
+        val highVal = sorted[highIdx]
+        val span = highVal - lowVal
+        if (span < 1e-4f) return values
+        val invSpan = 1f / span
+        for (i in 0 until n) {
+            values[i] = ((values[i] - lowVal) * invSpan).coerceIn(0f, 1f)
+        }
+        return values
     }
 
     private fun separableBoxBlur2Pass(src: FloatArray, side: Int, radius: Int): FloatArray {

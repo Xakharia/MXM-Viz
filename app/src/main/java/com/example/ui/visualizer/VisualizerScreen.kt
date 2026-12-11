@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
@@ -789,6 +790,24 @@ private fun VisualizerStageCard(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (config.activeStyle.isDepthStage) {
+                        if (config.depthMaterial == DepthMaterial.SAND) {
+                            IconButton(
+                                onClick = {
+                                    DepthTiltController.requestResetSand()
+                                    bigLyricFeedback = "Sand reset"
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                    .testTag("stage_reset_sand_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Reset sand",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 DepthTiltController.requestRecalibrate()
@@ -1684,6 +1703,24 @@ private fun FullscreenVisualizerStage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (config.activeStyle.isDepthStage) {
+                    if (config.depthMaterial == DepthMaterial.SAND) {
+                        IconButton(
+                            onClick = {
+                                DepthTiltController.requestResetSand()
+                                bigLyricFeedback = "Sand reset"
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                                .testTag("fullscreen_reset_sand_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reset sand",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             DepthTiltController.requestRecalibrate()

@@ -949,11 +949,13 @@ class ExampleUnitTest {
         assertTrue(geom.vertices[2] in 0f..1f) // u
         assertTrue(geom.vertices[3] in 0f..1f) // v
 
-        // Dynamic plane overscan grows with depthStrength & movementAmount so edges never show gaps
-        val minScale = DepthFieldProcessor.computeSafePlaneScale(0f, 0f, 1f)
-        val maxScale = DepthFieldProcessor.computeSafePlaneScale(2f, 2f, 1.8f)
-        assertTrue(minScale >= 1.35f)
-        assertTrue(maxScale > minScale)
+        // Plane scale matches tan(22 deg) * camDist * max(1, aspect) * 1.12 (can be < 1.0 in portrait)
+        val portraitScale = DepthFieldProcessor.computeSafePlaneScale(0f, 0f, 0.56f, camDist = 2.05f)
+        val squareScale = DepthFieldProcessor.computeSafePlaneScale(1f, 1f, 1.0f, camDist = 2.05f)
+        val landscapeScale = DepthFieldProcessor.computeSafePlaneScale(2f, 2f, 1.8f, camDist = 2.05f)
+        assertEquals(portraitScale, squareScale, 0.001f)
+        assertTrue("Portrait planeScale ($portraitScale) should be < 1.0", portraitScale in 0.90f..0.96f)
+        assertTrue("Landscape planeScale ($landscapeScale) should exceed portrait", landscapeScale > 1.60f)
 
         // Independent top-layer Sand (19,600 grains in 4 strata) & Water (80x80 indexed triangles)
         val sandMesh = DepthFieldProcessor.buildSandGrainMesh()
@@ -963,17 +965,38 @@ class ExampleUnitTest {
         assertEquals(80, waterMesh.side)
         assertEquals(79 * 79 * 6, waterMesh.indexCount)
 
-        // Blurred luma + center bias gives center higher depth than dark outer corner
+        // Blurred luma (radius 2) + center bias (0.20) + 2%/98% stretch gives full 0..1 range & center > corner
         val side = 32
         val luma = FloatArray(side * side) { idx ->
             val x = idx % side
             val y = idx / side
             if (x in 12..20 && y in 12..20) 1f else 0.1f
         }
-        val depthMap = DepthFieldProcessor.estimateDepthFromLumaWithCenterBias(luma, side, blurRadius = 3)
+        val depthMap = DepthFieldProcessor.estimateDepthFromLumaWithCenterBias(luma, side, blurRadius = 2)
         val centerDepth = depthMap[(side / 2) * side + (side / 2)]
         val cornerDepth = depthMap[0]
-        assertTrue("Expected center depth ($centerDepth) > corner depth ($cornerDepth)", centerDepth > cornerDepth + 0.3f)
+        assertTrue("Expected stretched cornerDepth ~0, got $cornerDepth", cornerDepth <= 0.05f)
+        assertTrue("Expected stretched centerDepth ~1, got $centerDepth", centerDepth >= 0.95f)
+
+        // Sand collision detail + cavity map turns dark creases into pockets with high cavity
+        val creaseLuma = FloatArray(side * side) { idx ->
+            val x = idx % side
+            val y = idx / side
+            if (x in 14..17 && y in 14..17) 0.05f else 0.85f
+        }
+        val flatImageDepth = FloatArray(side * side) { 0.5f }
+        val (sandCreaseHeight, sandCreaseCavity) = DepthFieldProcessor.buildSandCollisionAndCavityMaps(
+            luma = creaseLuma,
+            imageDepth = flatImageDepth,
+            side = side
+        )
+        val creaseIdx = 15 * side + 15
+        val outerIdx = 2 * side + 2
+        assertTrue("Dark crease should lower sandHeight (${sandCreaseHeight[creaseIdx]} < ${sandCreaseHeight[outerIdx]})",
+            sandCreaseHeight[creaseIdx] < sandCreaseHeight[outerIdx] - 0.15f)
+        assertTrue("Dark crease should produce high cavity (${sandCreaseCavity[creaseIdx]})",
+            sandCreaseCavity[creaseIdx] > 0.35f)
+        assertEquals(0f, sandCreaseCavity[outerIdx], 0.05f)
 
         // DepthTiltController: automatic left-right motion activates ONLY after 5s of standing still
         DepthTiltController.resetDragTilt()
@@ -1001,11 +1024,18 @@ class ExampleUnitTest {
         assertTrue("Expected stillSeconds >= 5s, got ${DepthTiltController.stillSeconds}", DepthTiltController.stillSeconds >= 5.0f)
         assertTrue("Expected autoMotionBlend > 0.7 after 5s still, got ${DepthTiltController.autoMotionBlend}", DepthTiltController.autoMotionBlend > 0.7f)
 
-        // Phone sensor movement immediately resets stillness timer
+        // Phone sensor movement immediately resets stillness timer & clamps camera yaw/pitch to +-0.25 rad
         DepthTiltController.stepFrame(sensorX = 0.12f, sensorY = 0.05f, dtSec = 0.016f, movementAmount = 1.0f, movementSpeed = 1.0f)
         assertEquals(0f, DepthTiltController.stillSeconds, 0.001f)
         assertEquals(0.12f, DepthTiltController.userTiltX, 0.001f)
         assertEquals(0.05f, DepthTiltController.userTiltY, 0.001f)
+        val (clampedYaw, clampedPitch) = DepthTiltController.stepFrame(sensorX = 0.55f, sensorY = -0.45f, dtSec = 0.016f, movementAmount = 1.0f, movementSpeed = 1.0f)
+        assertEquals(0.25f, clampedYaw, 0.001f)
+        assertEquals(-0.25f, clampedPitch, 0.001f)
+
+        val beforeSandNonce = DepthTiltController.resetSandNonce
+        DepthTiltController.requestResetSand()
+        assertEquals(beforeSandNonce + 1, DepthTiltController.resetSandNonce)
 
         // Fire spark system spawns bursts and steps upward + fades
         val sparks = FireSparkSystem(maxSparks = 32)
@@ -1127,8 +1157,8 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun sandPbdPhysicsSupportsHeightfieldReposeAvalancheEdgeSpillTopRefillAndDrums() {
-        // Gentle centered mound heightfield
+    fun sandPbdPhysicsSupportsSolidWallsNormalSlopeSlidingCavitiesAndVerticalDrums() {
+        // 1. Gentle centered mound heightfield with solid walls & constant grain count
         val side = 32
         val heights = FloatArray(side * side) { idx ->
             val x = (idx % side) / (side - 1f) * 2f - 1f
@@ -1139,11 +1169,12 @@ class ExampleUnitTest {
         val sim = SandPbdSimulation(maxGrains = 240)
         sim.setHeightField(hf)
 
+        // Include portrait planeScale (< 1.0) to ensure invPlane = 1 / max(0.1, planeScale) works cleanly
         val levelParams = SandPhysicsParams(
             depthStrength = 1.0f,
-            planeScale = 1.5f,
-            boundX = 0.55f,
-            boundY = 0.55f,
+            planeScale = 0.928f,
+            boundX = 0.98f,
+            boundY = 0.98f,
             gravityX = 0f,
             gravityY = 0f,
             gravityZ = -1f,
@@ -1152,53 +1183,98 @@ class ExampleUnitTest {
             amount = 1.0f,
             refillSpeed = 0f
         )
-        sim.initializeSeedField(levelParams, fillRatio = 0.85f)
-        val startCount = sim.activeOnStageCount
-        assertTrue(startCount > 180)
+        sim.initializeSeedField(levelParams, fillRatio = 1.0f)
+        assertEquals(240, sim.activeOnStageCount)
 
-        // Settle level for 25 steps -> static friction (~33 deg repose) holds grains on the gentle heightfield
-        repeat(25) { sim.step(1f / 60f, levelParams) }
-        val settledCount = sim.activeOnStageCount
-        assertEquals("Level static friction should retain grains on stage", startCount, settledCount)
-
-        // Verify grains rest cleanly at or above terrain heightfield (no tunnel-through)
-        for (i in 0 until sim.maxGrains) {
-            if (sim.state[i] == SandPbdSimulation.STATE_ON_STAGE) {
-                val expectedFloor = hf.sampleWorldZ(sim.posX[i], sim.posY[i], levelParams.depthStrength) + sim.radius[i]
-                assertTrue("Grain $i z=${sim.posZ[i]} fell below terrain floor $expectedFloor", sim.posZ[i] >= expectedFloor - 0.002f)
-            }
-        }
-
-        // Steep right tilt (>45 deg: gx=0.78, gz=-0.62 -> exceeds ~33 deg angle of repose) triggers avalanche & edge spill-out!
-        val steepTiltParams = levelParams.copy(gravityX = 0.78f, gravityY = 0f, gravityZ = -0.62f, refillSpeed = 0f)
+        // Steep right tilt hits the solid wall at +0.98; count stays constant & inward wall velocity is removed
+        val steepTiltParams = levelParams.copy(gravityX = 0.92f, gravityY = 0f, gravityZ = -0.39f)
         repeat(180) { sim.step(1f / 60f, steepTiltParams) }
-        assertTrue("Steep tilt should pour sand off the right edge (after=${sim.activeOnStageCount} vs before=$settledCount)", sim.activeOnStageCount < settledCount)
-
-        // Return level with refillSpeed enabled -> thin top center stream refills pooled grains
-        val refillParams = levelParams.copy(refillSpeed = 2.0f)
-        val beforeRefill = sim.activeOnStageCount
-        repeat(90) { sim.step(1f / 60f, refillParams) }
-        assertTrue("Top stream refill should increase active grains (after=${sim.activeOnStageCount} vs before=$beforeRefill)", sim.activeOnStageCount > beforeRefill)
-
-        // Kick bounces grains upward (+velZ) & Snare sends expanding shockwave ring
-        sim.triggerKickImpulse(strength = 1.0f, intensity = 1.2f)
-        var maxVz = 0f
+        assertEquals("Solid walls must keep all grains on stage", 240, sim.activeOnStageCount)
+        var clampedAtRightWall = 0
         for (i in 0 until sim.maxGrains) {
-            if (sim.state[i] == SandPbdSimulation.STATE_ON_STAGE && sim.velZ[i] > maxVz) {
-                maxVz = sim.velZ[i]
+            assertTrue("posX[${i}]=${sim.posX[i]} must stay in [-0.98, 0.98]", sim.posX[i] in -0.9801f..0.9801f)
+            assertTrue("posY[${i}]=${sim.posY[i]} must stay in [-0.98, 0.98]", sim.posY[i] in -0.9801f..0.9801f)
+            if (sim.posX[i] >= SandPbdSimulation.WALL_LIMIT - 1e-5f) {
+                clampedAtRightWall++
+                assertTrue("Right wall velocity must not push into wall, got ${sim.velX[i]}", sim.velX[i] <= 0.0001f)
             }
         }
-        assertTrue("Kick impulse must lift grains upward, got maxVz=$maxVz", maxVz > 0.35f)
+        assertTrue("Steep tilt should pile grains against right solid wall", clampedAtRightWall > 10)
 
-        sim.triggerSnareShockwave(strength = 1.0f, intensity = 1.0f)
-        assertTrue(sim.snareWaveRadius > 0f)
-        sim.step(1f / 60f, levelParams)
-        assertTrue("Snare shockwave radius must expand on step", sim.snareWaveRadius > 0.03f)
+        // Reset scatters grains evenly across [-0.98, 0.98] with zero velocity
+        sim.reset(levelParams)
+        assertEquals(240, sim.activeOnStageCount)
+        assertTrue(sim.posX.min() < -0.5f && sim.posX.max() > 0.5f)
+        assertEquals(0f, sim.velZ[0], 0.0001f)
+
+        // 2. 3D Surface normal collision causes downhill sliding under level gravity past ~20 deg slope
+        val slopeSim = SandPbdSimulation(maxGrains = 1)
+        val planeScaleSlope = 0.928f
+        // Ramp dropping toward +X: world height drops so dhdx < 0, steep enough (~35 deg) to exceed ~20 deg friction
+        val slopeHeights = FloatArray(side * side) { idx ->
+            val xNorm = (idx % side) / (side - 1f) * 2f - 1f // -1..+1
+            (0.5f - xNorm * 0.55f).coerceIn(0f, 1f)
+        }
+        slopeSim.setHeightField(DepthHeightField(side, slopeHeights))
+        val slopeParams = levelParams.copy(planeScale = planeScaleSlope, depthStrength = 1.6f)
+        slopeSim.posX[0] = 0f
+        slopeSim.posY[0] = 0f
+        slopeSim.posZ[0] = DepthHeightField(side, slopeHeights).sampleWorldZ(0f, 0f, slopeParams.depthStrength) + slopeSim.radius[0]
+        slopeSim.velX[0] = 0f; slopeSim.velY[0] = 0f; slopeSim.velZ[0] = 0f
+        slopeSim.state[0] = SandPbdSimulation.STATE_ON_STAGE
+        repeat(40) { slopeSim.step(1f / 60f, slopeParams, solverIterations = 1) }
+        assertTrue("Grains on >20 deg slope must slide downhill (+X) via 3D surface normal, posX=${slopeSim.posX[0]}",
+            slopeSim.posX[0] > 0.03f)
+
+        // 3. Cavity reduces tilt/drum forces and boosts friction so grains stay trapped in pockets
+        val flatHeights = FloatArray(side * side) { 0.5f }
+        val highCavity = FloatArray(side * side) { 1.0f }
+        val openSim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights, FloatArray(side * side) { 0f }))
+            posX[0] = 0f; posY[0] = 0f; posZ[0] = 0.5f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        val cavitySim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights, highCavity))
+            posX[0] = 0f; posY[0] = 0f; posZ[0] = 0.5f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        val moderateTilt = levelParams.copy(gravityX = 0.42f, gravityY = 0f, gravityZ = -0.90f)
+        repeat(45) {
+            openSim.step(1f / 60f, moderateTilt, solverIterations = 1)
+            cavitySim.step(1f / 60f, moderateTilt, solverIterations = 1)
+        }
+        assertTrue("Open grain (${openSim.posX[0]}) should slide much farther than cavity grain (${cavitySim.posX[0]})",
+            openSim.posX[0] > cavitySim.posX[0] + 0.05f)
+
+        // 4. Kick bounces straight up only (zero sideways push); Snare lifts without pushing outward
+        val drumSim = SandPbdSimulation(maxGrains = 16)
+        drumSim.setHeightField(DepthHeightField(side, flatHeights))
+        drumSim.initializeSeedField(levelParams, fillRatio = 1.0f)
+        drumSim.triggerKickImpulse(strength = 1.0f, intensity = 1.0f)
+        for (i in 0 until drumSim.maxGrains) {
+            assertTrue("Kick must lift velZ (${drumSim.velZ[i]})", drumSim.velZ[i] > 0.15f)
+            assertEquals("Kick must NOT push sideways X", 0f, drumSim.velX[i], 0.0001f)
+            assertEquals("Kick must NOT push sideways Y", 0f, drumSim.velY[i], 0.0001f)
+        }
+
+        // Snare on a flat surface lifts grains inside ring vertically without radial horizontal velocity
+        val snareSim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights))
+            posX[0] = 0.06f; posY[0] = 0f; posZ[0] = 0.5f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        snareSim.triggerSnareShockwave(strength = 1.0f, intensity = 1.0f)
+        snareSim.step(1f / 60f, levelParams, solverIterations = 1)
+        assertTrue("Snare shockwave radius must expand on step", snareSim.snareWaveRadius > 0.03f)
+        assertEquals("Snare must NOT push horizontally X", 0f, snareSim.velX[0], 0.0001f)
+        assertEquals("Snare must NOT push horizontally Y", 0f, snareSim.velY[0], 0.0001f)
+        assertTrue("Snare must lift grain upward Z, got ${snareSim.velZ[0]}", snareSim.velZ[0] > 0.05f)
 
         // Render buffer packs cleanly in unified 12-float stride
         val packArr = FloatArray(sim.maxGrains * SandPbdSimulation.FLOATS_PER_GRAIN)
         val packBuf = ByteBuffer.allocateDirect(packArr.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val packedCount = sim.packRenderBuffer(packArr, packBuf)
-        assertTrue(packedCount >= sim.activeOnStageCount)
+        assertEquals(sim.activeOnStageCount, packedCount)
     }
 }

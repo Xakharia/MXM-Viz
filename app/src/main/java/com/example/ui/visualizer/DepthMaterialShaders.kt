@@ -61,7 +61,7 @@ internal object DepthMaterialShaders {
         varying float vFade;
 
         void main() {
-            if (abs(aMeta.z) < 0.5) {
+            if (aMeta.z < 0.5) {
                 gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
                 gl_PointSize = 0.0;
                 vHeightAbove = 0.0;
@@ -77,13 +77,12 @@ internal object DepthMaterialShaders {
                 aPosRadius.y * uPlaneScale + shadowOffset.y,
                 groundZ + 0.0025
             );
-            float fallFade = aMeta.z < -0.5 ? clamp(1.0 + (aPosRadius.z - groundZ) * 1.6, 0.0, 1.0) : 1.0;
             vHeightAbove = heightAbove;
-            vFade = fallFade;
+            vFade = 1.0;
 
             gl_Position = uMvp * vec4(shadowPos, 1.0);
             float sizeBoost = 1.45 + clamp(heightAbove * 2.8, 0.0, 1.2);
-            gl_PointSize = clamp((aPosRadius.w * sizeBoost * uPointScale) / max(0.35, gl_Position.w), 2.0, 18.0) * fallFade;
+            gl_PointSize = clamp((aPosRadius.w * sizeBoost * uPointScale) / max(0.35, gl_Position.w), 2.0, 18.0);
         }
     """.trimIndent()
 
@@ -127,7 +126,7 @@ internal object DepthMaterialShaders {
         varying float vFade;
 
         void main() {
-            if (abs(aMeta.z) < 0.5) {
+            if (aMeta.z < 0.5) {
                 gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
                 gl_PointSize = 0.0;
                 vSeed1 = 0.0;
@@ -136,16 +135,15 @@ internal object DepthMaterialShaders {
                 vFade = 0.0;
                 return;
             }
-            float fallFade = aMeta.z < -0.5 ? clamp(1.0 + (aPosRadius.z + 0.15) * 1.15, 0.0, 1.0) : 1.0;
             vSeed1 = aMeta.x;
             vSeed2 = aMeta.y;
             vRippleGlow = aVelGlow.w;
-            vFade = fallFade;
+            vFade = 1.0;
 
             vec3 worldPos = vec3(aPosRadius.x * uPlaneScale, aPosRadius.y * uPlaneScale, aPosRadius.z);
             gl_Position = uMvp * vec4(worldPos, 1.0);
             float glintBoost = 1.0 + uHat * 0.14;
-            gl_PointSize = clamp((aPosRadius.w * 1.55 * glintBoost * uPointScale) / max(0.35, gl_Position.w), 1.8, 14.5) * fallFade;
+            gl_PointSize = clamp((aPosRadius.w * 1.55 * glintBoost * uPointScale) / max(0.35, gl_Position.w), 1.8, 14.5);
         }
     """.trimIndent()
 

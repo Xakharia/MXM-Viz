@@ -432,6 +432,10 @@ private class DepthGlRenderThread(
     private val sandPhysicsStepper = FixedTimestepStepper(FixedTimestepStepper.DEFAULT_FIXED_DT, maxSubStepsPerTick = 3)
     private var pendingKickForSand = 0f
     private var pendingSnareForSand = 0f
+    private var lastResetSandNonce = DepthTiltController.resetSandNonce
+    private var currentSandHeights: FloatArray? = null
+    private var currentSandCavities: FloatArray? = null
+    private var currentFieldSide: Int = DepthFieldProcessor.IMAGE_MESH_SIDE
 
     private var waterVboId = 0
     private var waterIboId = 0
@@ -729,11 +733,14 @@ private class DepthGlRenderThread(
         }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
 
+        currentSandHeights = mesh.sandHeight
+        currentSandCavities = mesh.sandCavity
+        currentFieldSide = mesh.side
         if (usingGpuSand) {
-            sandGpuSimulator.uploadHeightField(mesh.depthField, mesh.side)
+            sandGpuSimulator.uploadHeightField(mesh.sandHeight, mesh.sandCavity, mesh.side)
         } else {
             sandCpuWorker?.submitHeightField(
-                DepthHeightField(mesh.side, mesh.depthField),
+                DepthHeightField(mesh.side, mesh.sandHeight, mesh.sandCavity),
                 pendingMeshVersion.coerceAtLeast(1L)
             )
         }
@@ -971,14 +978,18 @@ private class DepthGlRenderThread(
         )
         uploadImageMesh(fallback)
 
+        currentSandHeights = fallback.sandHeight
+        currentSandCavities = fallback.sandCavity
+        currentFieldSide = fallback.side
+
         // Initialize dual-backend Sand PBD solver: ES 3.1+ GPU compute (20k grains) or background CPU thread fallback
-        usingGpuSand = sandGpuSimulator.init(fallback.depthField, fallback.side)
+        usingGpuSand = sandGpuSimulator.init(fallback.sandHeight, fallback.sandCavity, fallback.side)
         if (!usingGpuSand) {
             val sBuf = IntArray(1)
             GLES20.glGenBuffers(1, sBuf, 0)
             sandVboId = sBuf[0]
             sandCpuWorker = DepthSandCpuWorker(SandPbdSimulation.DEFAULT_CPU_GRAINS).apply {
-                submitHeightField(DepthHeightField(fallback.side, fallback.depthField), 0L)
+                submitHeightField(DepthHeightField(fallback.side, fallback.sandHeight, fallback.sandCavity), 0L)
                 setPaused(paused)
                 start()
             }
@@ -1121,20 +1132,16 @@ private class DepthGlRenderThread(
         )
 
         val effDepth = state.depthStrength.coerceIn(0.0f, 2.0f)
+        val camDist = 2.05f
         val planeScale = DepthFieldProcessor.computeSafePlaneScale(
             depthStrength = effDepth,
             movementAmount = state.depthMovementAmount,
-            viewportAspect = viewportAspect
+            viewportAspect = viewportAspect,
+            camDist = camDist
         )
-
-        val camDist = 2.05f
 
         // Advance physics Sand solver when Sand material is active; keep CPU worker paused otherwise
         if (state.depthMaterial == DepthMaterial.SAND) {
-            val halfFovTan = 0.404026f // tan(44 deg / 2)
-            val boundY = ((halfFovTan * camDist) / planeScale).coerceIn(0.32f, 0.98f)
-            val boundX = ((halfFovTan * camDist * viewportAspect) / planeScale).coerceIn(0.28f, 0.98f)
-
             val rawGx = calGravity.gx + DepthTiltController.dragTiltX * 1.15f
             val rawGy = calGravity.gy + DepthTiltController.dragTiltY * 1.15f
             val rawGz = calGravity.gz
@@ -1143,47 +1150,50 @@ private class DepthGlRenderThread(
             val gNormY = rawGy / gLen
             val gNormZ = (rawGz / gLen).coerceIn(-1f, -0.05f)
 
-            val effRefillSpeed = computeAudioModulatedRefillSpeed(
-                baseRefillSpeed = state.sandRefillSpeed,
-                driver = state.sandRefillAudioDriver,
-                bass = state.bass,
-                snare = state.snare,
-                hat = state.hat
-            )
-            val cpuAdaptiveAmount = if (!usingGpuSand && adaptiveQuality.qualityTier > 0) {
-                minOf(state.sandAmount, 0.35f + adaptiveQuality.activeStrata * 0.20f)
-            } else {
-                state.sandAmount
-            }
-
             val sandParams = SandPhysicsParams(
                 depthStrength = effDepth,
                 planeScale = planeScale,
-                boundX = boundX,
-                boundY = boundY,
+                boundX = SandPbdSimulation.WALL_LIMIT,
+                boundY = SandPbdSimulation.WALL_LIMIT,
                 gravityX = gNormX,
                 gravityY = gNormY,
                 gravityZ = gNormZ,
                 weight = state.sandWeight,
                 thickness = state.sandThickness,
-                amount = cpuAdaptiveAmount,
-                refillSpeed = effRefillSpeed,
+                amount = state.sandAmount,
+                refillSpeed = 0f,
                 intensity = state.intensity
             )
+
+            val resetNonce = DepthTiltController.resetSandNonce
+            if (resetNonce != lastResetSandNonce) {
+                lastResetSandNonce = resetNonce
+                pendingKickForSand = 0f
+                pendingSnareForSand = 0f
+                sandPhysicsStepper.reset()
+                if (usingGpuSand) {
+                    sandGpuSimulator.resetSand(
+                        params = sandParams,
+                        heights = currentSandHeights,
+                        cavities = currentSandCavities,
+                        fieldSide = currentFieldSide
+                    )
+                } else {
+                    sandCpuWorker?.requestReset(resetNonce)
+                }
+            }
 
             if (usingGpuSand) {
                 if (pendingSnareForSand > 0.01f) {
                     sandGpuSimulator.triggerSnareShockwave(pendingSnareForSand, state.intensity)
                     pendingSnareForSand = 0f
                 }
-                val budgetRatio = adaptiveQuality.activeStrata / 4f
                 sandPhysicsStepper.advance(dtSec) { fixedDt ->
                     val kickNow = pendingKickForSand
                     pendingKickForSand = 0f
                     sandGpuSimulator.stepFixed(
                         dtSec = fixedDt,
                         params = sandParams,
-                        activeBudgetRatio = budgetRatio,
                         kickStrength = kickNow
                     )
                 }
@@ -1222,10 +1232,12 @@ private class DepthGlRenderThread(
             sandCpuWorker?.setPaused(true)
         }
 
-        val targetZ = 0.24f * effDepth
-        val eyeX = sin(totalYaw) * camDist
-        val eyeY = sin(totalPitch) * camDist * 0.85f
-        val eyeZ = targetZ + cos(totalYaw) * cos(totalPitch) * camDist
+        val camYaw = totalYaw.coerceIn(-0.25f, 0.25f)
+        val camPitch = totalPitch.coerceIn(-0.25f, 0.25f)
+        val targetZ = 0.20f * effDepth
+        val eyeX = sin(camYaw) * camDist
+        val eyeY = sin(camPitch) * camDist * 0.65f
+        val eyeZ = targetZ + cos(camYaw) * cos(camPitch) * camDist
 
         Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, 0f, 0f, targetZ, 0f, 1f, 0f)
         Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, viewMatrix, 0)
@@ -1283,12 +1295,16 @@ private class DepthGlRenderThread(
         when (state.depthMaterial) {
             DepthMaterial.SAND -> {
                 val activeVbo = if (usingGpuSand) sandGpuSimulator.grainSsboId else sandVboId
+                val amountRatio = (state.sandAmount / 1.15f).coerceIn(0.10f, 1.0f)
+                val qualityRatio = adaptiveQuality.activeStrata / 4f
                 val drawCount = if (usingGpuSand) {
-                    (sandGpuSimulator.maxGrains * (adaptiveQuality.activeStrata / 4f))
+                    (sandGpuSimulator.maxGrains * amountRatio * qualityRatio)
                         .toInt()
                         .coerceIn(512, sandGpuSimulator.maxGrains)
                 } else {
-                    cpuSandRenderCount
+                    (cpuSandRenderCount * amountRatio)
+                        .toInt()
+                        .coerceIn(0, cpuSandRenderCount)
                 }
                 if (activeVbo != 0 && drawCount > 0) {
                     val stride = SandPbdSimulation.BYTES_PER_GRAIN
