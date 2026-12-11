@@ -342,18 +342,31 @@ fun BigVisualizerLyricsOverlay(
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val availLineWidthPx = (widthPx - with(density) { 48.dp.toPx() }).coerceAtLeast(24f)
         val availLineHeightPx = (heightPx * 0.45f).coerceAtLeast(24f)
-        val zoomHeadroom = if (config.classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
 
-        val fittedFontSp = rememberFittedSingleLineFontSp(
-            allLines = allLines,
-            fallbackText = lyricText,
-            maxWidthPx = availLineWidthPx,
-            maxHeightPx = availLineHeightPx,
-            targetBaseSp = targetFontSp,
-            fontFamily = config.lyricFontFamily.toComposeFontFamily(),
-            fontWeight = FontWeight.ExtraBold,
-            zoomHeadroom = zoomHeadroom
-        )
+        val fittedFontSp = if (config.classicWordMode == ModernLyricWordMode.WORD_BY_WORD && isSyncedLyrics) {
+            rememberFittedFourWordFontSp(
+                allLines = allLines,
+                fallbackText = lyricText,
+                maxWidthPx = availLineWidthPx,
+                maxHeightPx = availLineHeightPx,
+                targetBaseSp = targetFontSp,
+                fontFamily = config.lyricFontFamily.toComposeFontFamily(),
+                wordZoomEnabled = true,
+                wordZoomLevel = config.wordZoomLevel,
+                wordGapScale = config.wordGapScale
+            )
+        } else {
+            rememberFittedSingleLineFontSp(
+                allLines = allLines,
+                fallbackText = lyricText,
+                maxWidthPx = availLineWidthPx,
+                maxHeightPx = availLineHeightPx,
+                targetBaseSp = targetFontSp,
+                fontFamily = config.lyricFontFamily.toComposeFontFamily(),
+                fontWeight = FontWeight.ExtraBold,
+                zoomHeadroom = 1.04f
+            )
+        }
 
         val slotOffsetPx = (heightPx * 0.21f).coerceIn(
             with(density) { 54.dp.toPx() },
@@ -733,7 +746,7 @@ private fun AnimatedBigLyricTextInstance(
             }
 
             if (useWordFocus) {
-                KineticCoupleWordLine(
+                FourWordZoomLine(
                     words = wordTokens,
                     fullText = text,
                     clockProvider = clockProvider,

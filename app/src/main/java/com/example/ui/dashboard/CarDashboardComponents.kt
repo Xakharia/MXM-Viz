@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
@@ -74,6 +75,7 @@ import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.visualizer.DepthTiltController
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -143,18 +145,38 @@ internal fun CarAutoTopBar(
             }
         }
 
-        IconButton(
-            onClick = onToggleFullscreen,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                .testTag("car_fullscreen_toggle")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                contentDescription = "Toggle fullscreen navigation bar",
-                tint = Color.White
-            )
+            if (config.activeStyle.isDepthStage) {
+                IconButton(
+                    onClick = { DepthTiltController.requestRecalibrate() },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        .testTag("auto_depth_recalibrate_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CenterFocusStrong,
+                        contentDescription = "Recalibrate tilt level",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    .testTag("car_fullscreen_toggle")
+            ) {
+                Icon(
+                    if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    contentDescription = "Toggle fullscreen navigation bar",
+                    tint = Color.White
+                )
+            }
         }
     }
 }

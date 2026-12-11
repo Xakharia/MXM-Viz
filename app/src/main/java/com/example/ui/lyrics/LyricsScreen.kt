@@ -1177,17 +1177,29 @@ private fun LyricsListContent(
                 val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 val availWidthPx = (widthPx - with(density) { 32.dp.toPx() }).coerceAtLeast(24f)
                 val availHeightPx = (heightPx * 0.48f).coerceAtLeast(24f)
-                val zoomHeadroom = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
 
-                val fittedFullscreenSp = rememberFittedSingleLineFontSp(
-                    allLines = lines,
-                    maxWidthPx = availWidthPx,
-                    maxHeightPx = availHeightPx,
-                    targetBaseSp = lyricFontSize.fullscreenActiveSp,
-                    fontFamily = composeFont,
-                    fontWeight = FontWeight.ExtraBold,
-                    zoomHeadroom = zoomHeadroom
-                )
+                val fittedFullscreenSp = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD && isSynced) {
+                    rememberFittedFourWordFontSp(
+                        allLines = lines,
+                        maxWidthPx = availWidthPx,
+                        maxHeightPx = availHeightPx,
+                        targetBaseSp = lyricFontSize.fullscreenActiveSp,
+                        fontFamily = composeFont,
+                        wordZoomEnabled = true,
+                        wordZoomLevel = wordZoomLevel,
+                        wordGapScale = wordGapScale
+                    )
+                } else {
+                    rememberFittedSingleLineFontSp(
+                        allLines = lines,
+                        maxWidthPx = availWidthPx,
+                        maxHeightPx = availHeightPx,
+                        targetBaseSp = lyricFontSize.fullscreenActiveSp,
+                        fontFamily = composeFont,
+                        fontWeight = FontWeight.ExtraBold,
+                        zoomHeadroom = 1.04f
+                    )
+                }
 
                 val primaryTint = MaterialTheme.colorScheme.primary
                 AnimatedVisibility(
@@ -1256,7 +1268,7 @@ private fun LyricsListContent(
                                 LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
                             ) {
                                 if (wordTokens.isNotEmpty()) {
-                                    KineticCoupleWordLine(
+                                    FourWordZoomLine(
                                         words = wordTokens,
                                         fullText = currentLine.text,
                                         clockProvider = clockProvider,
@@ -1481,7 +1493,7 @@ private fun LyricsListContent(
                                     }
 
                                     if (rowWordTokens.isNotEmpty()) {
-                                        KineticCoupleWordLine(
+                                        FourWordZoomLine(
                                             words = rowWordTokens,
                                             fullText = line.text,
                                             clockProvider = clockProvider,

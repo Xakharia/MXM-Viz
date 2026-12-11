@@ -30,6 +30,7 @@ import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
+import com.example.model.RenderEngineMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
@@ -83,6 +84,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _mediaVolumePercent = MutableStateFlow(readMediaVolumePercent())
     val mediaVolumePercent: StateFlow<Int> = _mediaVolumePercent.asStateFlow()
+
+    private val _glFallbackNotice = MutableStateFlow<String?>(null)
+    val glFallbackNotice: StateFlow<String?> = _glFallbackNotice.asStateFlow()
+
+    fun setRenderEngineMode(mode: RenderEngineMode) {
+        if (mode == RenderEngineMode.OPENGL) {
+            _glFallbackNotice.value = null
+        }
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(renderEngineMode = mode) }
+        }
+    }
+
+    fun reportGlStartupFailure(reason: String) {
+        _glFallbackNotice.value = reason.ifBlank {
+            "OpenGL ES could not initialize on this device. Switched to Standard Canvas."
+        }
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(renderEngineMode = RenderEngineMode.STANDARD) }
+        }
+    }
+
+    fun dismissGlFallbackNotice() {
+        _glFallbackNotice.value = null
+    }
 
     fun setFullscreen(fullscreen: Boolean) {
         _isFullscreen.value = fullscreen

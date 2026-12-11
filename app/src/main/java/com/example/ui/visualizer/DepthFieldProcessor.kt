@@ -2,20 +2,40 @@ package com.example.ui.visualizer
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.os.SystemClock
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.nio.ShortBuffer
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * Shared single-source-of-truth tilting engine for Depth Stage.
+ * Combines phone rotation sensor (left/right & up/down), two-finger drag,
+ * and automatic left-right parallax movement that activates after 5 seconds
+ * of standing still. Drives both the OpenGL camera/materials and the Compose
+ * lyric overlays sitting on top of the depth image.
+ */
 internal object DepthTiltController {
+    const val AUTO_START_STILLNESS_SEC = 5.0f
+
     @Volatile
     var dragTiltX: Float = 0f
         private set
@@ -25,24 +45,154 @@ internal object DepthTiltController {
         private set
 
     @Volatile
-    var lastMultiTouchUptimeMs: Long = 0L
+    var lastMultiTouchMs: Long = 0L
         private set
 
+    @Volatile
+    var currentYaw: Float = 0f
+        private set
+
+    @Volatile
+    var currentPitch: Float = 0f
+        private set
+
+    @Volatile
+    var userTiltX: Float = 0f
+        private set
+
+    @Volatile
+    var userTiltY: Float = 0f
+        private set
+
+    @Volatile
+    var tiltVelocityX: Float = 0f
+        private set
+
+    @Volatile
+    var tiltVelocityY: Float = 0f
+        private set
+
+    @Volatile
+    var stillSeconds: Float = 0f
+        private set
+
+    @Volatile
+    var autoMotionBlend: Float = 0f
+        private set
+
+    private var hasPrevRawTilt = false
+    private var prevSensorX = 0f
+    private var prevSensorY = 0f
+    private var prevDragX = 0f
+    private var prevDragY = 0f
+    private var autoPhase = 0f
+
     fun addDragDelta(dxNorm: Float, dyNorm: Float) {
-        dragTiltX = (dragTiltX + dxNorm * 1.45f).coerceIn(-0.78f, 0.78f)
-        dragTiltY = (dragTiltY - dyNorm * 1.35f).coerceIn(-0.68f, 0.68f)
+        dragTiltX = (dragTiltX + dxNorm * 1.35f).coerceIn(-0.55f, 0.55f)
+        dragTiltY = (dragTiltY - dyNorm * 1.25f).coerceIn(-0.48f, 0.48f)
     }
 
     fun markMultiTouchActive() {
-        lastMultiTouchUptimeMs = SystemClock.uptimeMillis()
+        lastMultiTouchMs = System.nanoTime() / 1_000_000L
     }
 
-    fun isRecentMultiTouch(windowMs: Long = 380L): Boolean =
-        (SystemClock.uptimeMillis() - lastMultiTouchUptimeMs) < windowMs
+    fun isRecentMultiTouch(windowMs: Long = 380L): Boolean {
+        val last = lastMultiTouchMs
+        if (last == 0L) return false
+        val now = System.nanoTime() / 1_000_000L
+        return (now - last) in 0L until windowMs
+    }
+
+    @Volatile
+    var recalibrateNonce: Int = 0
+        private set
+
+    fun requestRecalibrate() {
+        resetDragTilt()
+        recalibrateNonce++
+    }
 
     fun resetDragTilt() {
         dragTiltX = 0f
         dragTiltY = 0f
+    }
+
+    fun resetSimulation(initialStillSeconds: Float = 0f) {
+        hasPrevRawTilt = false
+        stillSeconds = initialStillSeconds.coerceAtLeast(0f)
+        autoMotionBlend = if (stillSeconds >= AUTO_START_STILLNESS_SEC) 1f else 0f
+        tiltVelocityX = 0f
+        tiltVelocityY = 0f
+    }
+
+    fun stepFrame(
+        sensorX: Float,
+        sensorY: Float,
+        dtSec: Float,
+        movementAmount: Float,
+        movementSpeed: Float
+    ): Pair<Float, Float> {
+        val safeDt = dtSec.coerceIn(0.001f, 0.1f)
+        val safeDragX = dragTiltX
+        val safeDragY = dragTiltY
+
+        if (!hasPrevRawTilt) {
+            prevSensorX = sensorX
+            prevSensorY = sensorY
+            prevDragX = safeDragX
+            prevDragY = safeDragY
+            hasPrevRawTilt = true
+        }
+
+        val dSensorX = sensorX - prevSensorX
+        val dSensorY = sensorY - prevSensorY
+        val dDragX = safeDragX - prevDragX
+        val dDragY = safeDragY - prevDragY
+        prevSensorX = sensorX
+        prevSensorY = sensorY
+        prevDragX = safeDragX
+        prevDragY = safeDragY
+
+        val sensorMoveMag = sqrt(dSensorX * dSensorX + dSensorY * dSensorY)
+        val dragMoveMag = sqrt(dDragX * dDragX + dDragY * dDragY)
+
+        // Ignore tiny sensor micro-jitter when phone is resting still, but respond immediately to deliberate tilt
+        val userMoved = sensorMoveMag > 0.0045f || dragMoveMag > 0.0015f || isRecentMultiTouch(120L)
+
+        val rawCombinedX = (sensorX + safeDragX).coerceIn(-0.62f, 0.62f)
+        val rawCombinedY = (sensorY + safeDragY).coerceIn(-0.52f, 0.52f)
+        val instVelX = ((dSensorX + dDragX) / safeDt).coerceIn(-4f, 4f)
+        val instVelY = ((dSensorY + dDragY) / safeDt).coerceIn(-4f, 4f)
+
+        val velAlpha = (safeDt * 8f).coerceAtMost(1f)
+        tiltVelocityX += (instVelX - tiltVelocityX) * velAlpha
+        tiltVelocityY += (instVelY - tiltVelocityY) * velAlpha
+        userTiltX = rawCombinedX
+        userTiltY = rawCombinedY
+
+        if (userMoved) {
+            stillSeconds = 0f
+            autoMotionBlend = (autoMotionBlend - safeDt * 2.6f).coerceAtLeast(0f)
+        } else {
+            stillSeconds += safeDt
+            if (stillSeconds >= AUTO_START_STILLNESS_SEC) {
+                val ramp = ((stillSeconds - AUTO_START_STILLNESS_SEC) / 1.3f).coerceIn(0f, 1f)
+                autoMotionBlend += (ramp - autoMotionBlend) * (safeDt * 3.5f).coerceAtMost(1f)
+            } else {
+                autoMotionBlend = (autoMotionBlend - safeDt * 2.0f).coerceAtLeast(0f)
+            }
+        }
+
+        val safeSpeed = movementSpeed.coerceIn(0.2f, 2.5f)
+        val safeAmount = movementAmount.coerceIn(0.0f, 2.0f)
+        autoPhase += safeDt * safeSpeed * 1.08f
+        val autoParallaxYaw = sin(autoPhase) * 0.19f * safeAmount * autoMotionBlend
+
+        val totalYaw = (rawCombinedX + autoParallaxYaw).coerceIn(-0.68f, 0.68f)
+        val totalPitch = rawCombinedY.coerceIn(-0.54f, 0.54f)
+        currentYaw = totalYaw
+        currentPitch = totalPitch
+        return totalYaw to totalPitch
     }
 }
 
@@ -96,11 +246,99 @@ fun Modifier.depthTwoFingerTiltGesture(enabled: Boolean): Modifier {
     }
 }
 
-internal data class DepthParticleMesh(
+/**
+ * Synchronizes any Compose lyric overlay placed above the Depth Stage with the exact live
+ * DepthTiltController camera angles & parallax without modifying individual lyric engines.
+ */
+fun Modifier.depthLyricOverlayTilt(
+    enabled: Boolean,
+    depthStrength: Float
+): Modifier {
+    if (!enabled) return this
+    return composed {
+        var yawRad by remember { mutableFloatStateOf(0f) }
+        var pitchRad by remember { mutableFloatStateOf(0f) }
+        val currentDepthStrength by rememberUpdatedState(depthStrength.coerceIn(0f, 2f))
+
+        LaunchedEffect(enabled) {
+            while (true) {
+                withFrameNanos {
+                    yawRad = DepthTiltController.currentYaw
+                    pitchRad = DepthTiltController.currentPitch
+                }
+            }
+        }
+
+        this.graphicsLayer {
+            val yawDeg = (yawRad * 180f / Math.PI.toFloat())
+            val pitchDeg = (pitchRad * 180f / Math.PI.toFloat())
+            val parallaxReach = 0.042f + currentDepthStrength * 0.036f
+            cameraDistance = 16f * density
+            rotationY = (-yawDeg * 0.42f).coerceIn(-16f, 16f)
+            rotationX = (-pitchDeg * 0.42f).coerceIn(-14f, 14f)
+            translationX = -sin(yawRad) * size.width * parallaxReach
+            translationY = sin(pitchRad) * size.height * parallaxReach
+        }
+    }
+}
+
+/**
+ * Pure-Kotlin geometry data for the sharp indexed bottom image mesh.
+ */
+internal data class DepthImageGeometry(
     val side: Int,
-    val particleCount: Int,
+    val vertexCount: Int,
+    val indexCount: Int,
     val floatsPerVertex: Int,
+    val vertices: FloatArray,
+    val indices: ShortArray,
+    val luma: FloatArray,
+    val depth: FloatArray
+)
+
+/**
+ * Pure-Kotlin fallback gradient data (packed ARGB ints + normalized luma).
+ */
+internal data class FallbackGradientData(
+    val side: Int,
+    val argbPixels: IntArray,
+    val luma: FloatArray
+)
+
+/**
+ * Sharp indexed triangle mesh representing the bottom album-art image layer shaped by depth.
+ */
+internal data class DepthImageMesh(
+    val side: Int,
+    val vertexCount: Int,
+    val indexCount: Int,
+    val floatsPerVertex: Int,
+    val vertexBuffer: FloatBuffer,
+    val indexBuffer: ShortBuffer,
+    val textureBitmap: Bitmap,
+    val ownsTextureBitmap: Boolean,
+    val depthField: FloatArray
+)
+
+/**
+ * Independent top-layer point geometry for Sand grains in front of the image.
+ */
+internal data class DepthSandMesh(
+    val grainCount: Int,
+    val floatsPerGrain: Int,
     val vertexBuffer: FloatBuffer
+)
+
+/**
+ * Independent top-layer transparent triangle mesh for Water surface in front of the image.
+ */
+internal data class DepthWaterMesh(
+    val side: Int,
+    val vertexCount: Int,
+    val indexCount: Int,
+    val floatsPerVertex: Int,
+    val vertexBuffer: FloatBuffer,
+    val indexBuffer: ShortBuffer
 )
 
 internal class DepthAdaptiveQuality {
@@ -126,6 +364,14 @@ internal class DepthAdaptiveQuality {
             1 -> 5
             2 -> 4
             else -> 2
+        }
+
+    val activeFireLayers: Int
+        get() = when (qualityTier) {
+            0 -> 4
+            1 -> 3
+            2 -> 2
+            else -> 1
         }
 
     val pointSizeMultiplier: Float
@@ -196,109 +442,294 @@ internal class DepthAdaptiveQuality {
 }
 
 internal object DepthFieldProcessor {
-    const val DEFAULT_GRID_SIDE = 250
-    const val FLOATS_PER_VERTEX = 7 // nx, ny, r, g, b, depth, seed
+    const val IMAGE_MESH_SIDE = 128
+    const val IMAGE_FLOATS_PER_VERTEX = 5 // nx, ny, u, v, depth
+    const val SAND_GRID_SIDE = 140 // 19,600 grains across 4 strata
+    const val SAND_FLOATS_PER_VERTEX = 5 // nx, ny, depth, seed1, seed2
+    const val WATER_GRID_SIDE = 80
+    const val WATER_FLOATS_PER_VERTEX = 4 // nx, ny, baseDepth, seed
 
-    fun buildParticleMesh(
+    /**
+     * Computes a dynamic overscan multiplier for the textured image mesh so that even at
+     * maximum depth relief, movement amount, and tilt angles, no viewport edge gaps appear.
+     */
+    fun computeSafePlaneScale(
+        depthStrength: Float,
+        movementAmount: Float,
+        viewportAspect: Float
+    ): Float {
+        val safeDepth = depthStrength.coerceIn(0f, 2f)
+        val safeMove = movementAmount.coerceIn(0f, 2f)
+        val aspectStretch = if (viewportAspect > 1f) viewportAspect.coerceAtMost(1.85f) else 1f
+        val tiltPad = 0.24f + safeMove * 0.11f + safeDepth * 0.14f
+        return (1.28f * max(1f, 0.85f + aspectStretch * 0.18f) + tiltPad).coerceIn(1.36f, 2.35f)
+    }
+
+    /**
+     * Builds the pure-Kotlin vertices + triangle indices + luma array for a sharp depth-shaped image mesh.
+     */
+    fun buildImageGeometry(
+        luma: FloatArray,
+        gridSide: Int = IMAGE_MESH_SIDE
+    ): DepthImageGeometry {
+        val side = gridSide.coerceIn(24, 160)
+        val total = side * side
+        val safeLuma = if (luma.size == total) luma else FloatArray(total) { idx -> luma.getOrElse(idx) { 0.5f } }
+        val depth = estimateDepthFromLumaWithCenterBias(safeLuma, side, blurRadius = 4)
+        val vertices = FloatArray(total * IMAGE_FLOATS_PER_VERTEX)
+        var ptr = 0
+        for (y in 0 until side) {
+            val v = y / (side - 1f)
+            val ny = 1f - v * 2f
+            val row = y * side
+            for (x in 0 until side) {
+                val u = x / (side - 1f)
+                val nx = u * 2f - 1f
+                vertices[ptr++] = nx
+                vertices[ptr++] = ny
+                vertices[ptr++] = u
+                vertices[ptr++] = v
+                vertices[ptr++] = depth[row + x]
+            }
+        }
+
+        val cells = side - 1
+        val indexCount = cells * cells * 6
+        val indices = ShortArray(indexCount)
+        var iPtr = 0
+        for (y in 0 until cells) {
+            val rowA = y * side
+            val rowB = (y + 1) * side
+            for (x in 0 until cells) {
+                val tl = (rowA + x).toShort()
+                val tr = (rowA + x + 1).toShort()
+                val bl = (rowB + x).toShort()
+                val br = (rowB + x + 1).toShort()
+                indices[iPtr++] = tl
+                indices[iPtr++] = bl
+                indices[iPtr++] = tr
+                indices[iPtr++] = tr
+                indices[iPtr++] = bl
+                indices[iPtr++] = br
+            }
+        }
+
+        return DepthImageGeometry(
+            side = side,
+            vertexCount = total,
+            indexCount = indexCount,
+            floatsPerVertex = IMAGE_FLOATS_PER_VERTEX,
+            vertices = vertices,
+            indices = indices,
+            luma = safeLuma,
+            depth = depth
+        )
+    }
+
+    /**
+     * Builds the sharp indexed textured triangle mesh for the bottom album-art layer
+     * and estimates depth on-device purely from blurred brightness + center bias.
+     */
+    fun buildImageMesh(
         albumBitmap: Bitmap?,
         primaryRgb: FloatArray,
         secondaryRgb: FloatArray,
-        gridSide: Int = DEFAULT_GRID_SIDE
-    ): DepthParticleMesh {
-        val side = gridSide.coerceIn(32, 256)
+        gridSide: Int = IMAGE_MESH_SIDE
+    ): DepthImageMesh {
+        val side = gridSide.coerceIn(24, 160)
         val total = side * side
-        val colors = FloatArray(total * 3)
         val luma = FloatArray(total)
 
+        val texBitmap: Bitmap
+        val ownsTex: Boolean
         if (albumBitmap != null && !albumBitmap.isRecycled && albumBitmap.width > 0 && albumBitmap.height > 0) {
-            val scaled = if (albumBitmap.width == side && albumBitmap.height == side) {
-                albumBitmap
+            texBitmap = if (albumBitmap.width > 768 || albumBitmap.height > 768) {
+                Bitmap.createScaledBitmap(albumBitmap, 768, 768, true)
             } else {
-                Bitmap.createScaledBitmap(albumBitmap, side, side, true)
+                albumBitmap
             }
+            ownsTex = texBitmap !== albumBitmap
+
+            val scaledLumaBmp = Bitmap.createScaledBitmap(texBitmap, side, side, true)
             val pixels = IntArray(total)
-            scaled.getPixels(pixels, 0, side, 0, 0, side, side)
-            if (scaled !== albumBitmap) {
-                scaled.recycle()
+            scaledLumaBmp.getPixels(pixels, 0, side, 0, 0, side, side)
+            if (scaledLumaBmp !== texBitmap) {
+                scaledLumaBmp.recycle()
             }
             for (i in 0 until total) {
                 val px = pixels[i]
                 val r = AndroidColor.red(px) / 255f
                 val g = AndroidColor.green(px) / 255f
                 val b = AndroidColor.blue(px) / 255f
-                colors[i * 3] = r
-                colors[i * 3 + 1] = g
-                colors[i * 3 + 2] = b
                 luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
             }
         } else {
-            fillFallbackGradient(
-                side = side,
+            texBitmap = buildFallbackGradientBitmap(
+                texSize = 512,
                 primaryRgb = primaryRgb,
-                secondaryRgb = secondaryRgb,
-                outColors = colors,
-                outLuma = luma
+                secondaryRgb = secondaryRgb
             )
+            ownsTex = true
+            val gradientLuma = generateFallbackGradientData(
+                texSize = side,
+                primaryRgb = primaryRgb,
+                secondaryRgb = secondaryRgb
+            ).luma
+            gradientLuma.copyInto(luma)
         }
 
-        val depth = estimateDepthFromLumaWithCenterBias(luma, side, blurRadius = 5)
-        val vertices = FloatArray(total * FLOATS_PER_VERTEX)
+        val geom = buildImageGeometry(luma = luma, gridSide = side)
+        val vb = ByteBuffer.allocateDirect(geom.vertices.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .put(geom.vertices)
+        vb.position(0)
 
-        // Store particles in 4 spatial strata (quincunx subgrids) so lowering particle count
-        // dynamically keeps uniform full-image coverage without rebuilding the VBO.
-        var writePtr = 0
+        val ib = ByteBuffer.allocateDirect(geom.indices.size * 2)
+            .order(ByteOrder.nativeOrder())
+            .asShortBuffer()
+            .put(geom.indices)
+        ib.position(0)
+
+        return DepthImageMesh(
+            side = geom.side,
+            vertexCount = geom.vertexCount,
+            indexCount = geom.indexCount,
+            floatsPerVertex = geom.floatsPerVertex,
+            vertexBuffer = vb,
+            indexBuffer = ib,
+            textureBitmap = texBitmap,
+            ownsTextureBitmap = ownsTex,
+            depthField = geom.depth
+        )
+    }
+
+    /**
+     * Builds the independent Sand grain points across 4 progressive spatial strata
+     * floating in front of the image.
+     */
+    fun buildSandGrainMesh(gridSide: Int = SAND_GRID_SIDE): DepthSandMesh {
+        val side = gridSide.coerceIn(40, 180)
+        val total = side * side
+        val vertices = FloatArray(total * SAND_FLOATS_PER_VERTEX)
+        var ptr = 0
         for (pass in 0 until 4) {
-            val rowParity = when (pass) {
-                0 -> 0
-                1 -> 1
-                2 -> 0
-                else -> 1
-            }
-            val colParity = when (pass) {
-                0 -> 0
-                1 -> 1
-                2 -> 1
-                else -> 0
-            }
+            val rowParity = if (pass == 1 || pass == 3) 1 else 0
+            val colParity = if (pass == 1 || pass == 2) 1 else 0
             var y = rowParity
             while (y < side) {
-                val ny = 1f - (y / (side - 1f)) * 2f // flip Y so top of album art is +Y in GL
+                val baseNy = 1f - (y / (side - 1f)) * 2f
                 var x = colParity
                 while (x < side) {
-                    val nx = (x / (side - 1f)) * 2f - 1f
-                    val idx = y * side + x
-                    val cBase = idx * 3
-                    vertices[writePtr++] = nx
-                    vertices[writePtr++] = ny
-                    vertices[writePtr++] = colors[cBase]
-                    vertices[writePtr++] = colors[cBase + 1]
-                    vertices[writePtr++] = colors[cBase + 2]
-                    vertices[writePtr++] = depth[idx]
-                    vertices[writePtr++] = hashSeed01(x, y)
+                    val baseNx = (x / (side - 1f)) * 2f - 1f
+                    val s1 = hashSeed01(x, y)
+                    val s2 = hashSeed01(x + 911, y + 357)
+                    val jitterX = (s1 - 0.5f) * (2.1f / side)
+                    val jitterY = (s2 - 0.5f) * (2.1f / side)
+                    val nx = (baseNx + jitterX).coerceIn(-1.05f, 1.05f)
+                    val ny = (baseNy + jitterY).coerceIn(-1.05f, 1.05f)
+                    val radialBias = exp((-(nx * nx + ny * ny) * 0.7f).toDouble()).toFloat()
+                    val grainDepth = (0.28f + radialBias * 0.38f + s1 * 0.34f).coerceIn(0f, 1f)
+
+                    vertices[ptr++] = nx
+                    vertices[ptr++] = ny
+                    vertices[ptr++] = grainDepth
+                    vertices[ptr++] = s1
+                    vertices[ptr++] = s2
                     x += 2
                 }
                 y += 2
             }
         }
 
-        val bb = ByteBuffer.allocateDirect(vertices.size * 4).order(ByteOrder.nativeOrder())
-        val fb = bb.asFloatBuffer().put(vertices)
-        fb.position(0)
-        return DepthParticleMesh(
-            side = side,
-            particleCount = total,
-            floatsPerVertex = FLOATS_PER_VERTEX,
-            vertexBuffer = fb
+        val vb = ByteBuffer.allocateDirect(vertices.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .put(vertices)
+        vb.position(0)
+
+        return DepthSandMesh(
+            grainCount = total,
+            floatsPerGrain = SAND_FLOATS_PER_VERTEX,
+            vertexBuffer = vb
         )
     }
 
-    internal fun fillFallbackGradient(
-        side: Int,
+    /**
+     * Builds the independent transparent Water surface grid floating in front of the image.
+     */
+    fun buildWaterSurfaceMesh(gridSide: Int = WATER_GRID_SIDE): DepthWaterMesh {
+        val side = gridSide.coerceIn(24, 128)
+        val total = side * side
+        val vertices = FloatArray(total * WATER_FLOATS_PER_VERTEX)
+        var ptr = 0
+        for (y in 0 until side) {
+            val v = y / (side - 1f)
+            val ny = 1f - v * 2f
+            for (x in 0 until side) {
+                val u = x / (side - 1f)
+                val nx = u * 2f - 1f
+                val distSq = nx * nx + ny * ny
+                val dome = exp((-distSq * 0.8f).toDouble()).toFloat()
+                vertices[ptr++] = nx
+                vertices[ptr++] = ny
+                vertices[ptr++] = dome
+                vertices[ptr++] = hashSeed01(x, y)
+            }
+        }
+
+        val cells = side - 1
+        val indexCount = cells * cells * 6
+        val indices = ShortArray(indexCount)
+        var iPtr = 0
+        for (y in 0 until cells) {
+            val rowA = y * side
+            val rowB = (y + 1) * side
+            for (x in 0 until cells) {
+                val tl = (rowA + x).toShort()
+                val tr = (rowA + x + 1).toShort()
+                val bl = (rowB + x).toShort()
+                val br = (rowB + x + 1).toShort()
+                indices[iPtr++] = tl
+                indices[iPtr++] = bl
+                indices[iPtr++] = tr
+                indices[iPtr++] = tr
+                indices[iPtr++] = bl
+                indices[iPtr++] = br
+            }
+        }
+
+        val vb = ByteBuffer.allocateDirect(vertices.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .put(vertices)
+        vb.position(0)
+
+        val ib = ByteBuffer.allocateDirect(indices.size * 2)
+            .order(ByteOrder.nativeOrder())
+            .asShortBuffer()
+            .put(indices)
+        ib.position(0)
+
+        return DepthWaterMesh(
+            side = side,
+            vertexCount = total,
+            indexCount = indexCount,
+            floatsPerVertex = WATER_FLOATS_PER_VERTEX,
+            vertexBuffer = vb,
+            indexBuffer = ib
+        )
+    }
+
+    internal fun generateFallbackGradientData(
+        texSize: Int,
         primaryRgb: FloatArray,
-        secondaryRgb: FloatArray,
-        outColors: FloatArray,
-        outLuma: FloatArray
-    ) {
+        secondaryRgb: FloatArray
+    ): FallbackGradientData {
+        val side = texSize.coerceIn(24, 512)
+        val total = side * side
+        val pixels = IntArray(total)
+        val luma = FloatArray(total)
         val pR = primaryRgb.getOrElse(0) { 0f }.coerceIn(0f, 1f)
         val pG = primaryRgb.getOrElse(1) { 0.85f }.coerceIn(0f, 1f)
         val pB = primaryRgb.getOrElse(2) { 1f }.coerceIn(0f, 1f)
@@ -309,6 +740,7 @@ internal object DepthFieldProcessor {
         for (y in 0 until side) {
             val v = y / (side - 1f)
             val ny = v * 2f - 1f
+            val row = y * side
             for (x in 0 until side) {
                 val u = x / (side - 1f)
                 val nx = u * 2f - 1f
@@ -320,19 +752,34 @@ internal object DepthFieldProcessor {
                 val baseR = pR * (1f - mixT) + sR * mixT
                 val baseG = pG * (1f - mixT) + sG * mixT
                 val baseB = pB * (1f - mixT) + sB * mixT
-                val gain = 0.28f + glow * 0.72f + ring * 0.16f
+                val gain = 0.30f + glow * 0.72f + ring * 0.16f
 
-                val r = (baseR * gain + glow * 0.14f).coerceIn(0f, 1f)
-                val g = (baseG * gain + glow * 0.14f).coerceIn(0f, 1f)
-                val b = (baseB * gain + glow * 0.16f).coerceIn(0f, 1f)
+                val rF = (baseR * gain + glow * 0.14f).coerceIn(0f, 1f)
+                val gF = (baseG * gain + glow * 0.14f).coerceIn(0f, 1f)
+                val bF = (baseB * gain + glow * 0.16f).coerceIn(0f, 1f)
 
-                val idx = y * side + x
-                outColors[idx * 3] = r
-                outColors[idx * 3 + 1] = g
-                outColors[idx * 3 + 2] = b
-                outLuma[idx] = 0.299f * r + 0.587f * g + 0.114f * b
+                val rI = (rF * 255f).toInt()
+                val gI = (gF * 255f).toInt()
+                val bI = (bF * 255f).toInt()
+                val idx = row + x
+                pixels[idx] = (0xFF shl 24) or (rI shl 16) or (gI shl 8) or bI
+                luma[idx] = 0.299f * rF + 0.587f * gF + 0.114f * bF
             }
         }
+        return FallbackGradientData(side = side, argbPixels = pixels, luma = luma)
+    }
+
+    internal fun buildFallbackGradientBitmap(
+        texSize: Int,
+        primaryRgb: FloatArray,
+        secondaryRgb: FloatArray
+    ): Bitmap {
+        val data = generateFallbackGradientData(
+            texSize = texSize.coerceIn(64, 512),
+            primaryRgb = primaryRgb,
+            secondaryRgb = secondaryRgb
+        )
+        return Bitmap.createBitmap(data.argbPixels, data.side, data.side, Bitmap.Config.ARGB_8888)
     }
 
     /**
@@ -342,7 +789,7 @@ internal object DepthFieldProcessor {
     internal fun estimateDepthFromLumaWithCenterBias(
         luma: FloatArray,
         side: Int,
-        blurRadius: Int = 5
+        blurRadius: Int = 4
     ): FloatArray {
         val blurred = separableBoxBlur2Pass(luma, side, blurRadius)
         val out = FloatArray(side * side)
@@ -368,7 +815,6 @@ internal object DepthFieldProcessor {
         val window = (r * 2 + 1).toFloat()
 
         repeat(2) {
-            // Horizontal pass
             for (y in 0 until side) {
                 val row = y * side
                 var sum = 0f
@@ -383,7 +829,6 @@ internal object DepthFieldProcessor {
                     sum += dst[row + addIdx] - dst[row + remIdx]
                 }
             }
-            // Vertical pass
             for (x in 0 until side) {
                 var sum = 0f
                 for (k in -r..r) {

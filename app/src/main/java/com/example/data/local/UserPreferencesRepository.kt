@@ -22,9 +22,12 @@ import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
+import com.example.model.MaterialPhysicsConfig
 import com.example.model.ModernLyricAnimationStyle
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
+import com.example.model.RefillAudioDriver
+import com.example.model.RenderEngineMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.WordZoomLevel
@@ -38,6 +41,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
+        val RENDER_ENGINE_MODE = stringPreferencesKey("render_engine_mode")
         val STYLE_INDEX = intPreferencesKey("style_index")
         val COLOR_SCHEME = stringPreferencesKey("color_scheme")
         val BACKGROUND_HEX = longPreferencesKey("background_hex")
@@ -53,8 +57,32 @@ class UserPreferencesRepository(private val context: Context) {
         val BRIGHTNESS = floatPreferencesKey("brightness")
         val TRANSPARENCY = floatPreferencesKey("transparency")
         val DEPTH_STRENGTH = floatPreferencesKey("depth_strength")
+        val DEPTH_TILT_SENSITIVITY = floatPreferencesKey("depth_tilt_sensitivity")
+        val DEPTH_MOVEMENT_AMOUNT = floatPreferencesKey("depth_movement_amount")
+        val DEPTH_MOVEMENT_SPEED = floatPreferencesKey("depth_movement_speed")
         val DEPTH_MATERIAL = stringPreferencesKey("depth_material")
+        val DEPTH_MATERIAL_OPACITY = floatPreferencesKey("depth_material_opacity")
         val SMOKE_DENSITY = floatPreferencesKey("smoke_density")
+        val SAND_AMOUNT = floatPreferencesKey("sand_amount")
+        val SAND_WEIGHT = floatPreferencesKey("sand_weight")
+        val SAND_THICKNESS = floatPreferencesKey("sand_thickness")
+        val SAND_REFILL_SPEED = floatPreferencesKey("sand_refill_speed")
+        val SAND_REFILL_AUDIO = stringPreferencesKey("sand_refill_audio")
+        val WATER_AMOUNT = floatPreferencesKey("water_amount")
+        val WATER_WEIGHT = floatPreferencesKey("water_weight")
+        val WATER_THICKNESS = floatPreferencesKey("water_thickness")
+        val WATER_REFILL_SPEED = floatPreferencesKey("water_refill_speed")
+        val WATER_REFILL_AUDIO = stringPreferencesKey("water_refill_audio")
+        val FIRE_AMOUNT = floatPreferencesKey("fire_amount")
+        val FIRE_WEIGHT = floatPreferencesKey("fire_weight")
+        val FIRE_THICKNESS = floatPreferencesKey("fire_thickness")
+        val FIRE_REFILL_SPEED = floatPreferencesKey("fire_refill_speed")
+        val FIRE_REFILL_AUDIO = stringPreferencesKey("fire_refill_audio")
+        val SMOKE_AMOUNT = floatPreferencesKey("smoke_amount")
+        val SMOKE_WEIGHT = floatPreferencesKey("smoke_weight")
+        val SMOKE_THICKNESS = floatPreferencesKey("smoke_thickness")
+        val SMOKE_REFILL_SPEED = floatPreferencesKey("smoke_refill_speed")
+        val SMOKE_REFILL_AUDIO = stringPreferencesKey("smoke_refill_audio")
         val SHOW_TRACK = booleanPreferencesKey("show_track")
         val SHOW_LYRICS = booleanPreferencesKey("show_lyrics")
         val SHOW_CLOCK = booleanPreferencesKey("show_clock")
@@ -120,6 +148,9 @@ class UserPreferencesRepository(private val context: Context) {
         val storedFps = prefs[Keys.TARGET_FPS] ?: 60
         val validFps = if (storedFps in ALLOWED_FPS_OPTIONS) storedFps else 60
         return VisualizerConfig(
+            renderEngineMode = prefs[Keys.RENDER_ENGINE_MODE]?.let {
+                runCatching { RenderEngineMode.valueOf(it) }.getOrNull()
+            } ?: RenderEngineMode.OPENGL,
             styleIndex = prefs[Keys.STYLE_INDEX] ?: 0,
             colorScheme = prefs[Keys.COLOR_SCHEME]?.let {
                 runCatching { VisualizerColorScheme.valueOf(it) }.getOrNull()
@@ -137,10 +168,50 @@ class UserPreferencesRepository(private val context: Context) {
             brightness = prefs[Keys.BRIGHTNESS] ?: 1.0f,
             transparency = prefs[Keys.TRANSPARENCY] ?: 0.9f,
             depthStrength = (prefs[Keys.DEPTH_STRENGTH] ?: 1.0f).coerceIn(0.0f, 2.0f),
+            depthTiltSensitivity = (prefs[Keys.DEPTH_TILT_SENSITIVITY] ?: 1.0f).coerceIn(0.2f, 2.5f),
+            depthMovementAmount = (prefs[Keys.DEPTH_MOVEMENT_AMOUNT] ?: 1.0f).coerceIn(0.0f, 2.0f),
+            depthMovementSpeed = (prefs[Keys.DEPTH_MOVEMENT_SPEED] ?: 1.0f).coerceIn(0.2f, 2.5f),
             depthMaterial = prefs[Keys.DEPTH_MATERIAL]?.let {
                 runCatching { DepthMaterial.valueOf(it) }.getOrNull()
             } ?: DepthMaterial.SAND,
+            depthMaterialOpacity = (prefs[Keys.DEPTH_MATERIAL_OPACITY] ?: 0.78f).coerceIn(0.0f, 1.0f),
             smokeDensity = (prefs[Keys.SMOKE_DENSITY] ?: 0.72f).coerceIn(0.0f, 1.5f),
+            sandPhysics = MaterialPhysicsConfig(
+                amount = (prefs[Keys.SAND_AMOUNT] ?: 1.0f).coerceIn(0.1f, 1.5f),
+                weight = (prefs[Keys.SAND_WEIGHT] ?: 1.0f).coerceIn(0.2f, 2.5f),
+                thickness = (prefs[Keys.SAND_THICKNESS] ?: 1.0f).coerceIn(0.2f, 2.0f),
+                refillSpeed = (prefs[Keys.SAND_REFILL_SPEED] ?: 1.0f).coerceIn(0.0f, 2.5f),
+                refillAudioDriver = prefs[Keys.SAND_REFILL_AUDIO]?.let {
+                    runCatching { RefillAudioDriver.valueOf(it) }.getOrNull()
+                } ?: RefillAudioDriver.NONE
+            ),
+            waterPhysics = MaterialPhysicsConfig(
+                amount = (prefs[Keys.WATER_AMOUNT] ?: 1.0f).coerceIn(0.1f, 1.5f),
+                weight = (prefs[Keys.WATER_WEIGHT] ?: 1.0f).coerceIn(0.2f, 2.5f),
+                thickness = (prefs[Keys.WATER_THICKNESS] ?: 1.0f).coerceIn(0.2f, 2.0f),
+                refillSpeed = (prefs[Keys.WATER_REFILL_SPEED] ?: 1.0f).coerceIn(0.0f, 2.5f),
+                refillAudioDriver = prefs[Keys.WATER_REFILL_AUDIO]?.let {
+                    runCatching { RefillAudioDriver.valueOf(it) }.getOrNull()
+                } ?: RefillAudioDriver.NONE
+            ),
+            firePhysics = MaterialPhysicsConfig(
+                amount = (prefs[Keys.FIRE_AMOUNT] ?: 1.0f).coerceIn(0.1f, 1.5f),
+                weight = (prefs[Keys.FIRE_WEIGHT] ?: 1.0f).coerceIn(0.2f, 2.5f),
+                thickness = (prefs[Keys.FIRE_THICKNESS] ?: 1.0f).coerceIn(0.2f, 2.0f),
+                refillSpeed = (prefs[Keys.FIRE_REFILL_SPEED] ?: 1.0f).coerceIn(0.0f, 2.5f),
+                refillAudioDriver = prefs[Keys.FIRE_REFILL_AUDIO]?.let {
+                    runCatching { RefillAudioDriver.valueOf(it) }.getOrNull()
+                } ?: RefillAudioDriver.NONE
+            ),
+            smokePhysics = MaterialPhysicsConfig(
+                amount = (prefs[Keys.SMOKE_AMOUNT] ?: 1.0f).coerceIn(0.1f, 1.5f),
+                weight = (prefs[Keys.SMOKE_WEIGHT] ?: 1.0f).coerceIn(0.2f, 2.5f),
+                thickness = (prefs[Keys.SMOKE_THICKNESS] ?: 1.0f).coerceIn(0.2f, 2.0f),
+                refillSpeed = (prefs[Keys.SMOKE_REFILL_SPEED] ?: 1.0f).coerceIn(0.0f, 2.5f),
+                refillAudioDriver = prefs[Keys.SMOKE_REFILL_AUDIO]?.let {
+                    runCatching { RefillAudioDriver.valueOf(it) }.getOrNull()
+                } ?: RefillAudioDriver.NONE
+            ),
             showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
             showLyricsOverlay = prefs[Keys.SHOW_LYRICS] ?: true,
             showClockOverlay = prefs[Keys.SHOW_CLOCK] ?: true,
@@ -221,6 +292,7 @@ class UserPreferencesRepository(private val context: Context) {
             val current = buildConfig(prefs)
             val updated = transform(current)
             val validFps = if (updated.targetFps in ALLOWED_FPS_OPTIONS) updated.targetFps else 60
+            prefs[Keys.RENDER_ENGINE_MODE] = updated.renderEngineMode.name
             prefs[Keys.STYLE_INDEX] = updated.styleIndex
             prefs[Keys.COLOR_SCHEME] = updated.colorScheme.name
             prefs[Keys.BACKGROUND_HEX] = updated.backgroundHex
@@ -236,8 +308,32 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.BRIGHTNESS] = updated.brightness
             prefs[Keys.TRANSPARENCY] = updated.transparency
             prefs[Keys.DEPTH_STRENGTH] = updated.depthStrength.coerceIn(0.0f, 2.0f)
+            prefs[Keys.DEPTH_TILT_SENSITIVITY] = updated.depthTiltSensitivity.coerceIn(0.2f, 2.5f)
+            prefs[Keys.DEPTH_MOVEMENT_AMOUNT] = updated.depthMovementAmount.coerceIn(0.0f, 2.0f)
+            prefs[Keys.DEPTH_MOVEMENT_SPEED] = updated.depthMovementSpeed.coerceIn(0.2f, 2.5f)
             prefs[Keys.DEPTH_MATERIAL] = updated.depthMaterial.name
+            prefs[Keys.DEPTH_MATERIAL_OPACITY] = updated.depthMaterialOpacity.coerceIn(0.0f, 1.0f)
             prefs[Keys.SMOKE_DENSITY] = updated.smokeDensity.coerceIn(0.0f, 1.5f)
+            prefs[Keys.SAND_AMOUNT] = updated.sandPhysics.amount.coerceIn(0.1f, 1.5f)
+            prefs[Keys.SAND_WEIGHT] = updated.sandPhysics.weight.coerceIn(0.2f, 2.5f)
+            prefs[Keys.SAND_THICKNESS] = updated.sandPhysics.thickness.coerceIn(0.2f, 2.0f)
+            prefs[Keys.SAND_REFILL_SPEED] = updated.sandPhysics.refillSpeed.coerceIn(0.0f, 2.5f)
+            prefs[Keys.SAND_REFILL_AUDIO] = updated.sandPhysics.refillAudioDriver.name
+            prefs[Keys.WATER_AMOUNT] = updated.waterPhysics.amount.coerceIn(0.1f, 1.5f)
+            prefs[Keys.WATER_WEIGHT] = updated.waterPhysics.weight.coerceIn(0.2f, 2.5f)
+            prefs[Keys.WATER_THICKNESS] = updated.waterPhysics.thickness.coerceIn(0.2f, 2.0f)
+            prefs[Keys.WATER_REFILL_SPEED] = updated.waterPhysics.refillSpeed.coerceIn(0.0f, 2.5f)
+            prefs[Keys.WATER_REFILL_AUDIO] = updated.waterPhysics.refillAudioDriver.name
+            prefs[Keys.FIRE_AMOUNT] = updated.firePhysics.amount.coerceIn(0.1f, 1.5f)
+            prefs[Keys.FIRE_WEIGHT] = updated.firePhysics.weight.coerceIn(0.2f, 2.5f)
+            prefs[Keys.FIRE_THICKNESS] = updated.firePhysics.thickness.coerceIn(0.2f, 2.0f)
+            prefs[Keys.FIRE_REFILL_SPEED] = updated.firePhysics.refillSpeed.coerceIn(0.0f, 2.5f)
+            prefs[Keys.FIRE_REFILL_AUDIO] = updated.firePhysics.refillAudioDriver.name
+            prefs[Keys.SMOKE_AMOUNT] = updated.smokePhysics.amount.coerceIn(0.1f, 1.5f)
+            prefs[Keys.SMOKE_WEIGHT] = updated.smokePhysics.weight.coerceIn(0.2f, 2.5f)
+            prefs[Keys.SMOKE_THICKNESS] = updated.smokePhysics.thickness.coerceIn(0.2f, 2.0f)
+            prefs[Keys.SMOKE_REFILL_SPEED] = updated.smokePhysics.refillSpeed.coerceIn(0.0f, 2.5f)
+            prefs[Keys.SMOKE_REFILL_AUDIO] = updated.smokePhysics.refillAudioDriver.name
             prefs[Keys.SHOW_TRACK] = updated.showTrackOverlay
             prefs[Keys.SHOW_LYRICS] = updated.showLyricsOverlay
             prefs[Keys.SHOW_CLOCK] = updated.showClockOverlay

@@ -268,15 +268,40 @@ enum class DepthMaterial(val label: String) {
     SAND("Sand"),
     WATER("Water"),
     FIRE("Fire"),
-    SMOKE("Smoke");
+    SMOKE("Smoke"),
+    NONE("None");
 
     fun next(): DepthMaterial = entries[(ordinal + 1) % entries.size]
+}
+
+enum class RefillAudioDriver(val label: String) {
+    NONE("Steady"),
+    BASS("Bass"),
+    HIHAT("Hi-Hat"),
+    SNARE("Snare");
+
+    fun next(): RefillAudioDriver = entries[(ordinal + 1) % entries.size]
+}
+
+@Immutable
+data class MaterialPhysicsConfig(
+    val amount: Float = 1.0f,
+    val weight: Float = 1.0f,
+    val thickness: Float = 1.0f,
+    val refillSpeed: Float = 1.0f,
+    val refillAudioDriver: RefillAudioDriver = RefillAudioDriver.NONE
+)
+
+enum class RenderEngineMode(val label: String, val subtitle: String) {
+    OPENGL("OpenGL ES", "GPU-accelerated shaders, real bloom & smooth 3D meters (Recommended)"),
+    STANDARD("Standard Canvas", "Classic Compose 2D Canvas rendering")
 }
 
 val ALLOWED_FPS_OPTIONS = listOf(30, 60, 90)
 
 @Immutable
 data class VisualizerConfig(
+    val renderEngineMode: RenderEngineMode = RenderEngineMode.OPENGL,
     val styleIndex: Int = 0,
     val colorScheme: VisualizerColorScheme = VisualizerColorScheme.ALBUM_ART,
     val backgroundHex: Long = 0xFF070911,
@@ -292,8 +317,16 @@ data class VisualizerConfig(
     val brightness: Float = 1.0f,
     val transparency: Float = 0.9f,
     val depthStrength: Float = 1.0f,
+    val depthTiltSensitivity: Float = 1.0f,
+    val depthMovementAmount: Float = 1.0f,
+    val depthMovementSpeed: Float = 1.0f,
     val depthMaterial: DepthMaterial = DepthMaterial.SAND,
+    val depthMaterialOpacity: Float = 0.78f,
     val smokeDensity: Float = 0.72f,
+    val sandPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
+    val waterPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
+    val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
+    val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val showTrackOverlay: Boolean = true,
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,
@@ -351,4 +384,23 @@ data class VisualizerConfig(
 
     fun activeVideo(): VisualizerVideoItem =
         allAvailableVideos().firstOrNull { it.id == selectedVideoId } ?: BUNDLED_VISUALIZER_VIDEOS.first()
+
+    fun physicsFor(material: DepthMaterial): MaterialPhysicsConfig = when (material) {
+        DepthMaterial.SAND -> sandPhysics
+        DepthMaterial.WATER -> waterPhysics
+        DepthMaterial.FIRE -> firePhysics
+        DepthMaterial.SMOKE -> smokePhysics
+        DepthMaterial.NONE -> MaterialPhysicsConfig()
+    }
+
+    fun withMaterialPhysics(
+        material: DepthMaterial,
+        transform: (MaterialPhysicsConfig) -> MaterialPhysicsConfig
+    ): VisualizerConfig = when (material) {
+        DepthMaterial.SAND -> copy(sandPhysics = transform(sandPhysics))
+        DepthMaterial.WATER -> copy(waterPhysics = transform(waterPhysics))
+        DepthMaterial.FIRE -> copy(firePhysics = transform(firePhysics))
+        DepthMaterial.SMOKE -> copy(smokePhysics = transform(smokePhysics))
+        DepthMaterial.NONE -> this
+    }
 }

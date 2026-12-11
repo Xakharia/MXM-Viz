@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -672,64 +675,73 @@ private fun VisualizerStageCard(
                 )
             }
 
-            if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && lyricsState.lyrics != null) {
-                ModernKineticLyricsOverlay(
-                    lyricsState = lyricsState,
-                    playback = playback,
-                    frame = frameProvider(),
-                    animationStyle = config.modernLyricAnimationStyle,
-                    wordMode = config.modernLyricWordMode,
-                    wordZoomEnabled = config.modernLyricWordZoomEnabled,
-                    wordZoomLevel = config.wordZoomLevel,
-                    wordGapScale = config.wordGapScale,
-                    neonStyle = config.modernLyricNeonStyle,
-                    intensity = config.modernLyricIntensity,
-                    speed = config.modernLyricSpeed,
-                    animationsEnabled = config.modernLyricAnimationsEnabled,
-                    albumPrimary = albumColors.first,
-                    albumSecondary = albumColors.second,
-                    compact = true,
-                    offsetXFrac = config.modernLyricOffsetX,
-                    offsetYFrac = config.modernLyricOffsetY,
-                    dragEnabled = config.modernLyricDragEnabled,
-                    onUpdatePosition = onSetModernLyricPosition,
-                    doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
-                    onDoubleTapLyric = {
-                        val nextStyle = onCycleModernAnimationStyle()
-                        bigLyricFeedback = "Kinetic: ${nextStyle.label}"
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.showLyricsOverlay && lyricsState.lyrics != null) {
-                CinemaKineticLyricsOverlay(
-                    lyricsState = lyricsState,
-                    playback = playback,
-                    frame = frameProvider(),
-                    intensity = config.cinemaIntensity,
-                    speed = config.cinemaSpeed,
-                    scale = config.cinemaScale,
-                    spacing = config.cinemaSpacing,
-                    opacity = config.cinemaOpacity,
-                    matchVideoMotion = config.cinemaMatchVideoMotion,
-                    isVideoBackground = config.activeStyle.isVideoBackground,
-                    compact = true,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && config.showLyricsOverlay) {
-                BigVisualizerLyricsOverlay(
-                    lyricText = activeLyric.orEmpty(),
-                    config = config,
-                    albumBitmap = albumBitmap,
-                    albumPrimary = albumColors.first,
-                    albumSecondary = albumColors.second,
-                    activeLine = lyricsState.lyrics?.lines?.getOrNull(lyricsState.activeLineIndex),
-                    allLines = lyricsState.lyrics?.lines.orEmpty(),
-                    playback = playback,
-                    syncOffsetMs = lyricsState.syncOffsetMs,
-                    isSyncedLyrics = lyricsState.lyrics?.isSynced == true,
-                    onUpdatePosition = onSetBigLyricPosition,
-                    modifier = Modifier.fillMaxSize()
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .depthLyricOverlayTilt(
+                        enabled = config.activeStyle.isDepthStage,
+                        depthStrength = config.depthStrength
+                    )
+            ) {
+                if (config.lyricEngineStyle == LyricEngineStyle.MODERN && config.showLyricsOverlay && lyricsState.lyrics != null) {
+                    ModernKineticLyricsOverlay(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        frame = frameProvider(),
+                        animationStyle = config.modernLyricAnimationStyle,
+                        wordMode = config.modernLyricWordMode,
+                        wordZoomEnabled = config.modernLyricWordZoomEnabled,
+                        wordZoomLevel = config.wordZoomLevel,
+                        wordGapScale = config.wordGapScale,
+                        neonStyle = config.modernLyricNeonStyle,
+                        intensity = config.modernLyricIntensity,
+                        speed = config.modernLyricSpeed,
+                        animationsEnabled = config.modernLyricAnimationsEnabled,
+                        albumPrimary = albumColors.first,
+                        albumSecondary = albumColors.second,
+                        compact = true,
+                        offsetXFrac = config.modernLyricOffsetX,
+                        offsetYFrac = config.modernLyricOffsetY,
+                        dragEnabled = config.modernLyricDragEnabled,
+                        onUpdatePosition = onSetModernLyricPosition,
+                        doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
+                        onDoubleTapLyric = {
+                            val nextStyle = onCycleModernAnimationStyle()
+                            bigLyricFeedback = "Kinetic: ${nextStyle.label}"
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.showLyricsOverlay && lyricsState.lyrics != null) {
+                    CinemaKineticLyricsOverlay(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        frame = frameProvider(),
+                        intensity = config.cinemaIntensity,
+                        speed = config.cinemaSpeed,
+                        scale = config.cinemaScale,
+                        spacing = config.cinemaSpacing,
+                        opacity = config.cinemaOpacity,
+                        matchVideoMotion = config.cinemaMatchVideoMotion,
+                        isVideoBackground = config.activeStyle.isVideoBackground,
+                        compact = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics && config.showLyricsOverlay) {
+                    BigVisualizerLyricsOverlay(
+                        lyricText = activeLyric.orEmpty(),
+                        config = config,
+                        albumBitmap = albumBitmap,
+                        albumPrimary = albumColors.first,
+                        albumSecondary = albumColors.second,
+                        activeLine = lyricsState.lyrics?.lines?.getOrNull(lyricsState.activeLineIndex),
+                        allLines = lyricsState.lyrics?.lines.orEmpty(),
+                        playback = playback,
+                        syncOffsetMs = lyricsState.syncOffsetMs,
+                        isSyncedLyrics = lyricsState.lyrics?.isSynced == true,
+                        onUpdatePosition = onSetBigLyricPosition,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -776,6 +788,24 @@ private fun VisualizerStageCard(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (config.activeStyle.isDepthStage) {
+                        IconButton(
+                            onClick = {
+                                DepthTiltController.requestRecalibrate()
+                                bigLyricFeedback = "Level recalibrated"
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                .testTag("stage_depth_recalibrate_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CenterFocusStrong,
+                                contentDescription = "Recalibrate tilt level",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onOpenCustomize,
                         modifier = Modifier
@@ -1188,38 +1218,12 @@ private fun VisualizerCustomizationSheet(
         SliderParam("Transparency", config.transparency, 0.2f..1.0f) { v ->
             onUpdateConfig { it.copy(transparency = v) }
         }
-        SliderParam(
-            label = "Depth Strength",
-            value = config.depthStrength,
-            range = 0.0f..2.0f,
-            sliderModifier = Modifier.testTag("depth_strength_slider")
-        ) { v ->
-            onUpdateConfig { it.copy(depthStrength = v) }
-        }
-        Text("Depth Material", style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DepthMaterial.entries.forEach { mat ->
-                FilterChip(
-                    selected = config.depthMaterial == mat,
-                    onClick = { onUpdateConfig { it.copy(depthMaterial = mat) } },
-                    label = { Text(mat.label, maxLines = 1) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("sheet_depth_material_${mat.name}")
-                )
-            }
-        }
-        SliderParam(
-            label = "Smoke Density",
-            value = config.smokeDensity,
-            range = 0.0f..1.5f,
-            sliderModifier = Modifier.testTag("smoke_density_slider")
-        ) { v ->
-            onUpdateConfig { it.copy(smokeDensity = v) }
-        }
+        DepthStageSettingsSection(
+            config = config,
+            onUpdateConfig = onUpdateConfig,
+            sliderTagPrefix = "",
+            materialTagPrefix = "sheet_"
+        )
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1570,73 +1574,82 @@ private fun FullscreenVisualizerStage(
         }
 
         if (config.showLyricsOverlay && lyricsState.lyrics != null) {
-            when {
-                config.lyricEngineStyle == LyricEngineStyle.MODERN -> {
-                    ModernKineticLyricsOverlay(
-                        lyricsState = lyricsState,
-                        playback = playback,
-                        frame = frameProvider(),
-                        animationStyle = config.modernLyricAnimationStyle,
-                        wordMode = config.modernLyricWordMode,
-                        wordZoomEnabled = config.modernLyricWordZoomEnabled,
-                        wordZoomLevel = config.wordZoomLevel,
-                        wordGapScale = config.wordGapScale,
-                        neonStyle = config.modernLyricNeonStyle,
-                        intensity = config.modernLyricIntensity,
-                        speed = config.modernLyricSpeed,
-                        animationsEnabled = config.modernLyricAnimationsEnabled,
-                        albumPrimary = albumColors.first,
-                        albumSecondary = albumColors.second,
-                        compact = false,
-                        offsetXFrac = config.modernLyricOffsetX,
-                        offsetYFrac = config.modernLyricOffsetY,
-                        dragEnabled = config.modernLyricDragEnabled,
-                        onUpdatePosition = onSetModernLyricPosition,
-                        doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
-                        onDoubleTapLyric = {
-                            val nextStyle = onCycleModernAnimationStyle()
-                            bigLyricFeedback = "Kinetic: ${nextStyle.label}"
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .depthLyricOverlayTilt(
+                        enabled = config.activeStyle.isDepthStage,
+                        depthStrength = config.depthStrength
                     )
-                }
-                config.lyricEngineStyle == LyricEngineStyle.KINETIC -> {
-                    CinemaKineticLyricsOverlay(
-                        lyricsState = lyricsState,
-                        playback = playback,
-                        frame = frameProvider(),
-                        intensity = config.cinemaIntensity,
-                        speed = config.cinemaSpeed,
-                        scale = config.cinemaScale,
-                        spacing = config.cinemaSpacing,
-                        opacity = config.cinemaOpacity,
-                        matchVideoMotion = config.cinemaMatchVideoMotion,
-                        isVideoBackground = config.activeStyle.isVideoBackground,
-                        compact = false,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing)
-                    )
-                }
-                config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics -> {
-                    BigVisualizerLyricsOverlay(
-                        lyricText = activeLyric.orEmpty(),
-                        config = config,
-                        albumBitmap = albumBitmap,
-                        albumPrimary = albumColors.first,
-                        albumSecondary = albumColors.second,
-                        activeLine = lyricsState.lyrics.lines.getOrNull(lyricsState.activeLineIndex),
-                        allLines = lyricsState.lyrics.lines,
-                        playback = playback,
-                        syncOffsetMs = lyricsState.syncOffsetMs,
-                        isSyncedLyrics = lyricsState.lyrics.isSynced,
-                        onUpdatePosition = onSetBigLyricPosition,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing)
-                    )
+            ) {
+                when {
+                    config.lyricEngineStyle == LyricEngineStyle.MODERN -> {
+                        ModernKineticLyricsOverlay(
+                            lyricsState = lyricsState,
+                            playback = playback,
+                            frame = frameProvider(),
+                            animationStyle = config.modernLyricAnimationStyle,
+                            wordMode = config.modernLyricWordMode,
+                            wordZoomEnabled = config.modernLyricWordZoomEnabled,
+                            wordZoomLevel = config.wordZoomLevel,
+                            wordGapScale = config.wordGapScale,
+                            neonStyle = config.modernLyricNeonStyle,
+                            intensity = config.modernLyricIntensity,
+                            speed = config.modernLyricSpeed,
+                            animationsEnabled = config.modernLyricAnimationsEnabled,
+                            albumPrimary = albumColors.first,
+                            albumSecondary = albumColors.second,
+                            compact = false,
+                            offsetXFrac = config.modernLyricOffsetX,
+                            offsetYFrac = config.modernLyricOffsetY,
+                            dragEnabled = config.modernLyricDragEnabled,
+                            onUpdatePosition = onSetModernLyricPosition,
+                            doubleTapStyleEnabled = config.modernLyricDoubleTapStyleEnabled,
+                            onDoubleTapLyric = {
+                                val nextStyle = onCycleModernAnimationStyle()
+                                bigLyricFeedback = "Kinetic: ${nextStyle.label}"
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                        )
+                    }
+                    config.lyricEngineStyle == LyricEngineStyle.KINETIC -> {
+                        CinemaKineticLyricsOverlay(
+                            lyricsState = lyricsState,
+                            playback = playback,
+                            frame = frameProvider(),
+                            intensity = config.cinemaIntensity,
+                            speed = config.cinemaSpeed,
+                            scale = config.cinemaScale,
+                            spacing = config.cinemaSpacing,
+                            opacity = config.cinemaOpacity,
+                            matchVideoMotion = config.cinemaMatchVideoMotion,
+                            isVideoBackground = config.activeStyle.isVideoBackground,
+                            compact = false,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                        )
+                    }
+                    config.lyricEngineStyle == LyricEngineStyle.CLASSIC && config.showBigVisualizerLyrics -> {
+                        BigVisualizerLyricsOverlay(
+                            lyricText = activeLyric.orEmpty(),
+                            config = config,
+                            albumBitmap = albumBitmap,
+                            albumPrimary = albumColors.first,
+                            albumSecondary = albumColors.second,
+                            activeLine = lyricsState.lyrics.lines.getOrNull(lyricsState.activeLineIndex),
+                            allLines = lyricsState.lyrics.lines,
+                            playback = playback,
+                            syncOffsetMs = lyricsState.syncOffsetMs,
+                            isSyncedLyrics = lyricsState.lyrics.isSynced,
+                            onUpdatePosition = onSetBigLyricPosition,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                        )
+                    }
                 }
             }
         }
@@ -1670,6 +1683,24 @@ private fun FullscreenVisualizerStage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (config.activeStyle.isDepthStage) {
+                    IconButton(
+                        onClick = {
+                            DepthTiltController.requestRecalibrate()
+                            bigLyricFeedback = "Level recalibrated"
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                            .testTag("fullscreen_depth_recalibrate_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CenterFocusStrong,
+                            contentDescription = "Recalibrate tilt level",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier
@@ -1740,7 +1771,11 @@ private fun FullscreenVisualizerStage(
                             bigLyricFeedback = "Big Lyrics: ${config.bigLyricAnimation.label}"
                         },
                         containerColor = Color.Black.copy(alpha = 0.62f),
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                        modifier = Modifier.depthLyricOverlayTilt(
+                            enabled = config.activeStyle.isDepthStage,
+                            depthStrength = config.depthStrength
+                        )
                     )
                 }
             }

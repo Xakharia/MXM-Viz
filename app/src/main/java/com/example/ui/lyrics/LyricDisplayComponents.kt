@@ -255,18 +255,30 @@ fun AnimatedLyricLineBanner(
             val density = LocalDensity.current
             val extraPadDp = if (visualEffect != LyricVisualEffect.NONE) 24.dp else 0.dp
             val availWidthPx = (with(density) { (maxWidth - extraPadDp).toPx() }).coerceAtLeast(24f)
-            val zoomHeadroom = if (wordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
-
-            val fittedOverlaySp = rememberFittedSingleLineFontSp(
-                allLines = allLines,
-                fallbackText = lyricText,
-                maxWidthPx = availWidthPx,
-                maxHeightPx = with(density) { 80.dp.toPx() },
-                targetBaseSp = fontSize.overlaySp,
-                fontFamily = composeFont,
-                fontWeight = FontWeight.Bold,
-                zoomHeadroom = zoomHeadroom
-            )
+            val fittedOverlaySp = if (wordMode == ModernLyricWordMode.WORD_BY_WORD && isSyncedLyrics) {
+                rememberFittedFourWordFontSp(
+                    allLines = allLines,
+                    fallbackText = lyricText,
+                    maxWidthPx = availWidthPx,
+                    maxHeightPx = with(density) { 80.dp.toPx() },
+                    targetBaseSp = fontSize.overlaySp,
+                    fontFamily = composeFont,
+                    wordZoomEnabled = true,
+                    wordZoomLevel = wordZoomLevel,
+                    wordGapScale = wordGapScale
+                )
+            } else {
+                rememberFittedSingleLineFontSp(
+                    allLines = allLines,
+                    fallbackText = lyricText,
+                    maxWidthPx = availWidthPx,
+                    maxHeightPx = with(density) { 80.dp.toPx() },
+                    targetBaseSp = fontSize.overlaySp,
+                    fontFamily = composeFont,
+                    fontWeight = FontWeight.Bold,
+                    zoomHeadroom = 1.04f
+                )
+            }
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -372,7 +384,7 @@ fun AnimatedLyricLineBanner(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (wordTokens.isNotEmpty()) {
-                                    KineticCoupleWordLine(
+                                    FourWordZoomLine(
                                         words = wordTokens,
                                         fullText = currentLine,
                                         clockProvider = clockProvider,

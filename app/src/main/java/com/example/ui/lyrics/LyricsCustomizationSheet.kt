@@ -402,7 +402,7 @@ fun LyricsCustomizationSheet(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Upcoming & passed words morph smoothly to bold; active word zooms in while others zoom out to fit",
+                            text = "Shows 4 words per group; smoothly zooms in the active word while overlapping the transition with ease-in-out",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -751,7 +751,7 @@ fun LyricsCustomizationSheet(
                 }
             }
             Text(
-                text = "Choose 3-word smooth bold morph & zoom in/out or full line transitions across all Classic styles.",
+                text = "Choose 4-word groups with smooth ease-in-out zoom & bold morph, or full line transitions across Classic styles.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -13,6 +13,7 @@ import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
 import com.example.model.LyricLine
+import com.example.model.LyricWord
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.ModernLyricAnimationStyle
@@ -31,19 +32,34 @@ import com.example.service.MediaSessionBridge
 import com.example.model.CinemaKineticPreset
 import com.example.model.DepthMaterial
 import com.example.model.VideoMotionFrame
-import com.example.ui.lyrics.buildTimedWordPairsForLine
+import com.example.ui.lyrics.FOUR_WORD_GROUP_SIZE
+import com.example.ui.lyrics.buildFourWordGroups
 import com.example.ui.lyrics.buildTimedWordsForLine
 import com.example.ui.lyrics.computeCinemaLineTransform
+import com.example.ui.lyrics.computeFittedFourWordFontSp
 import com.example.ui.lyrics.computeFittedSingleLineFontSp
-import com.example.ui.lyrics.computeWordGapSpFactor
-import com.example.ui.lyrics.computeWordWindowScalesAndGaps
+import com.example.ui.lyrics.computeFourWordFocusState
+import com.example.ui.lyrics.computeFourWordFocusWeightsForGroup
+import com.example.ui.lyrics.computeFourWordGapSpFactor
+import com.example.ui.lyrics.computeFourWordGroupScalesAndGaps
+import com.example.model.MaterialPhysicsConfig
+import com.example.model.RefillAudioDriver
 import com.example.ui.lyrics.containsRtlScript
+import com.example.ui.lyrics.easeInOutCubic
 import com.example.ui.lyrics.resolveBigLyricColors
 import com.example.ui.lyrics.selectCinemaPresetForLine
 import com.example.ui.theme.toComposeFontFamily
 import com.example.ui.visualizer.DepthAdaptiveQuality
 import com.example.ui.visualizer.DepthFieldProcessor
+import com.example.ui.visualizer.DepthHeightField
+import com.example.ui.visualizer.DepthTiltController
 import com.example.ui.visualizer.FireSparkSystem
+import com.example.ui.visualizer.FixedTimestepStepper
+import com.example.ui.visualizer.GravityCalibrationMath
+import com.example.ui.visualizer.GravityCalibrator
+import com.example.ui.visualizer.SandPbdSimulation
+import com.example.ui.visualizer.SandPhysicsParams
+import com.example.ui.visualizer.computeAudioModulatedRefillSpeed
 import com.example.ui.visualizer.computeVideoFillTransform
 import com.example.ui.visualizer.computeVideoMotionEstimate
 import com.example.ui.visualizer.smoothAudioFrame
@@ -54,6 +70,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -525,36 +543,68 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun twoWordCoupleGroupingUsesEvenAverageTimeAndSingleLineFitOnlyDecreases() {
-        val line = LyricLine(timeMs = 1000L, text = "Dancing through neon lights tonight", endTimeMs = 7000L)
-        val pairs = buildTimedWordPairsForLine(line, isSynced = true)
-        assertEquals(4, pairs.size)
-        assertEquals("Dancing through", pairs[0].text)
-        assertEquals("through neon", pairs[1].text)
-        assertEquals("neon lights", pairs[2].text)
-        assertEquals("lights tonight", pairs[3].text)
+    fun fourWordGroupingEaseInOutOverlapAndSingleLineFitWorkCorrectly() {
+        val tenWordLine = LyricLine(
+            timeMs = 1000L,
+            text = "Dancing through neon lights tonight feel every beat come alive",
+            endTimeMs = 11_000L
+        )
+        val timedWords = buildTimedWordsForLine(tenWordLine, isSynced = true)
+        assertEquals(10, timedWords.size)
 
-        // 6000ms split evenly across 4 sliding 2-word steps => 1500ms each
-        assertEquals(1000L, pairs[0].timeMs)
-        assertEquals(2500L, pairs[0].endTimeMs)
-        assertEquals(2500L, pairs[1].timeMs)
-        assertEquals(4000L, pairs[1].endTimeMs)
-        assertEquals(4000L, pairs[2].timeMs)
-        assertEquals(5500L, pairs[2].endTimeMs)
-        assertEquals(5500L, pairs[3].timeMs)
-        assertEquals(7000L, pairs[3].endTimeMs)
+        val groups = buildFourWordGroups(timedWords)
+        assertEquals(3, groups.size)
+        assertEquals(4, FOUR_WORD_GROUP_SIZE)
+        assertEquals(0..3, groups[0].startWordIndex..groups[0].endWordIndexInclusive)
+        assertEquals(4..7, groups[1].startWordIndex..groups[1].endWordIndexInclusive)
+        assertEquals(8..9, groups[2].startWordIndex..groups[2].endWordIndexInclusive)
+        assertEquals(2, groups[2].wordCount)
 
-        // Single-word line falls back cleanly to 1 step
-        val singleWord = LyricLine(timeMs = 2000L, text = "Tonight", endTimeMs = 4000L)
-        val singlePairs = buildTimedWordPairsForLine(singleWord, isSynced = true)
-        assertEquals(1, singlePairs.size)
-        assertEquals("Tonight", singlePairs[0].text)
-        assertEquals(2000L, singlePairs[0].timeMs)
-        assertEquals(4000L, singlePairs[0].endTimeMs)
+        assertTrue(buildFourWordGroups(emptyList()).isEmpty())
+        assertTrue(buildTimedWordsForLine(tenWordLine, isSynced = false).isEmpty())
 
-        assertTrue(buildTimedWordPairsForLine(line, isSynced = false).isEmpty())
+        // easeInOutCubic symmetry & endpoints
+        assertEquals(0f, easeInOutCubic(0f), 0.0001f)
+        assertEquals(0.5f, easeInOutCubic(0.5f), 0.0001f)
+        assertEquals(1f, easeInOutCubic(1f), 0.0001f)
+        assertEquals(1f, easeInOutCubic(0.27f) + easeInOutCubic(0.73f), 0.0001f)
 
-        // Pre-run single-line font fit: decreases to fit widest line, never increases above targetBaseSp
+        // Uniform 1000ms words to verify symmetric overlapping zoom-out/zoom-in around boundary
+        val evenWords = List(6) { idx ->
+            LyricWord(
+                timeMs = 1000L + idx * 1000L,
+                endTimeMs = 2000L + idx * 1000L,
+                text = "W$idx",
+                isEmphasized = false
+            )
+        }
+        val evenGroups = buildFourWordGroups(evenWords)
+        assertEquals(2, evenGroups.size)
+
+        // At exact boundary 2000ms between W0 and W1: both equal 0.5f (smooth overlapping crossfade)
+        val atBoundary01 = computeFourWordFocusWeightsForGroup(evenWords, evenGroups[0], nowMs = 2000L, speed = 1.0f)
+        assertEquals(0.5f, atBoundary01[0], 0.01f)
+        assertEquals(0.5f, atBoundary01[1], 0.01f)
+        assertEquals(1.0f, atBoundary01[0] + atBoundary01[1], 0.01f)
+        assertEquals(0f, atBoundary01[2], 0.001f)
+        assertEquals(0f, atBoundary01[3], 0.001f)
+
+        // Slightly before boundary (1920ms): W0 easing out, W1 easing in, sum == 1
+        val preBoundary01 = computeFourWordFocusWeightsForGroup(evenWords, evenGroups[0], nowMs = 1920L, speed = 1.0f)
+        assertTrue(preBoundary01[0] in 0.52f..0.99f)
+        assertTrue(preBoundary01[1] in 0.01f..0.48f)
+        assertEquals(1.0f, preBoundary01[0] + preBoundary01[1], 0.01f)
+
+        // After 4th word (at W4 start 5000ms), focus advances from group 0 to group 1
+        val duringGroup0 = computeFourWordFocusState(evenWords, evenGroups, nowMs = 4500L, speed = 1.0f)
+        assertEquals(3, duringGroup0.activeWordIndex)
+        assertEquals(0, duringGroup0.activeGroupIndex)
+
+        val enterGroup1 = computeFourWordFocusState(evenWords, evenGroups, nowMs = 5000L, speed = 1.0f)
+        assertEquals(4, enterGroup1.activeWordIndex)
+        assertEquals(1, enterGroup1.activeGroupIndex)
+
+        // Line-by-line pre-run single-line font fit still decreases cleanly without increasing above targetBaseSp
         val longAndShort = listOf("Hi", "This is a much longer lyric line that needs scaling down cleanly")
         val fittedSmallScreen = computeFittedSingleLineFontSp(
             allTexts = longAndShort,
@@ -685,7 +735,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun threeWordFocusZoomLevelsAndDynamicOtherWordZoomOutFitWork() {
+    fun fourWordZoomLevelsFitPortraitAndLandscapeWithoutOverlapOrClipping() {
         val cfg = VisualizerConfig()
         assertEquals(WordZoomLevel.ZOOM_2X, cfg.wordZoomLevel)
         assertEquals(1.0f, cfg.wordGapScale, 0.001f)
@@ -698,18 +748,18 @@ class ExampleUnitTest {
         assertEquals(3.0f, WordZoomLevel.ZOOM_3X.activeScale / WordZoomLevel.ZOOM_3X.inactiveScale, 0.01f)
         assertEquals(4.0f, WordZoomLevel.ZOOM_4X.activeScale / WordZoomLevel.ZOOM_4X.inactiveScale, 0.01f)
 
-        // Gap multiplier scales cleanly with wordGapScale and gives active word extra breathing room
-        val activeAdjGap = computeWordGapSpFactor(leftDist = 0, rightDist = 1, wordZoomEnabled = true, zoomLevel = WordZoomLevel.ZOOM_3X, wordGapScale = 1.5f)
-        val farGap = computeWordGapSpFactor(leftDist = 2, rightDist = 3, wordZoomEnabled = true, zoomLevel = WordZoomLevel.ZOOM_3X, wordGapScale = 1.5f)
+        // Gap multiplier interpolates smoothly with focus and wordGapScale
+        val activeAdjGap = computeFourWordGapSpFactor(pairPeakFocus = 1.0f, wordZoomEnabled = true, zoomLevel = WordZoomLevel.ZOOM_3X, wordGapScale = 1.5f)
+        val farGap = computeFourWordGapSpFactor(pairPeakFocus = 0.0f, wordZoomEnabled = true, zoomLevel = WordZoomLevel.ZOOM_3X, wordGapScale = 1.5f)
         assertTrue(activeAdjGap > farGap)
 
-        // Narrow screen at 4x zoom + wide word gap forces OTHER words to zoom out so full line still fits
-        val wordsPx = floatArrayOf(110f, 120f, 130f, 115f, 125f)
-        val narrowWidthPx = 540f
-        val plan = computeWordWindowScalesAndGaps(
-            wordWidthsPx = wordsPx,
+        // Narrow portrait screen at 4x zoom + wide word gap forces non-focused words to zoom out so group never clips
+        val groupWordsPx = floatArrayOf(110f, 125f, 130f, 118f)
+        val narrowWidthPx = 420f
+        val planPortrait = computeFourWordGroupScalesAndGaps(
+            wordWidthsPx = groupWordsPx,
             maxWordHeightPx = 36f,
-            activeIndex = 2,
+            focusWeights = floatArrayOf(0f, 0f, 1f, 0f),
             maxWidthPx = narrowWidthPx,
             maxHeightPx = 240f,
             fontSp = 28f,
@@ -718,22 +768,63 @@ class ExampleUnitTest {
             wordZoomLevel = WordZoomLevel.ZOOM_4X,
             wordGapScale = 2.0f
         )
-        assertEquals(wordsPx.size, plan.scales.size)
-        assertEquals(wordsPx.size - 1, plan.gapsPx.size)
+        assertEquals(4, planPortrait.scales.size)
+        assertEquals(3, planPortrait.gapsPx.size)
 
-        var totalFittedWidth = 0f
-        for (i in wordsPx.indices) {
-            totalFittedWidth += wordsPx[i] * plan.scales[i]
-            if (i > 0) totalFittedWidth += plan.gapsPx[i - 1]
+        var totalPortraitW = 0f
+        for (i in groupWordsPx.indices) {
+            totalPortraitW += groupWordsPx[i] * planPortrait.scales[i]
+            if (i > 0) {
+                assertTrue("Expected positive non-overlapping gap", planPortrait.gapsPx[i - 1] > 0f)
+                totalPortraitW += planPortrait.gapsPx[i - 1]
+            }
         }
         assertTrue(
-            "Expected fitted total width ($totalFittedWidth) <= safe budget (${narrowWidthPx * 0.96f})",
-            totalFittedWidth <= narrowWidthPx * 0.96f + 1f
+            "Expected portrait fitted width ($totalPortraitW) <= safe budget (${narrowWidthPx * 0.95f})",
+            totalPortraitW <= narrowWidthPx * 0.95f + 0.5f
         )
-        // Other words zoomed out below resting inactiveScale while active word stayed prominent
-        assertTrue(plan.scales[0] < WordZoomLevel.ZOOM_4X.inactiveScale)
-        assertTrue(plan.scales[2] > plan.scales[1])
-        assertTrue(plan.scales[2] > plan.scales[0])
+        assertTrue(planPortrait.scales[2] > planPortrait.scales[0])
+        assertTrue(planPortrait.scales[0] < WordZoomLevel.ZOOM_4X.inactiveScale)
+
+        // Mid-crossfade (word 1 easing out & word 2 easing in at 0.5/0.5) on short landscape screen fits height AND width
+        val compactHeightPx = 64f
+        val planLandscape = computeFourWordGroupScalesAndGaps(
+            wordWidthsPx = groupWordsPx,
+            maxWordHeightPx = 40f,
+            focusWeights = floatArrayOf(0f, 0.5f, 0.5f, 0f),
+            maxWidthPx = 760f,
+            maxHeightPx = compactHeightPx,
+            fontSp = 30f,
+            density = 1f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_4X,
+            wordGapScale = 2.5f
+        )
+        var totalLandscapeW = 0f
+        for (i in groupWordsPx.indices) {
+            assertTrue(
+                "Word $i scaled height (${40f * planLandscape.scales[i]}) must fit compact landscape ($compactHeightPx)",
+                40f * planLandscape.scales[i] <= compactHeightPx * 0.95f + 0.5f
+            )
+            totalLandscapeW += groupWordsPx[i] * planLandscape.scales[i]
+            if (i > 0) totalLandscapeW += planLandscape.gapsPx[i - 1]
+        }
+        assertTrue(totalLandscapeW <= 760f * 0.95f + 0.5f)
+
+        // 4-word font fitter scales down to fit 4-word chunks in tight boxes and detects RTL text cleanly
+        val fittedFourSp = computeFittedFourWordFontSp(
+            allTexts = listOf("Dancing through neon lights tonight together forever"),
+            maxWidthPx = 360f,
+            maxHeightPx = 110f,
+            targetBaseSp = 34f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_3X,
+            wordGapScale = 1.4f,
+            density = 1f
+        ) { word, sp -> (word.length * sp * 0.58f) to (sp * 1.2f) }
+        assertTrue("Expected fitted 4-word sp < 34f on narrow viewport, got $fittedFourSp", fittedFourSp < 34f)
+        assertTrue(containsRtlScript("شعر عربي جميل"))
+        assertFalse(containsRtlScript("Four word lyrics"))
     }
 
     @Test
@@ -824,28 +915,53 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun depthMeshMaterialsSparksAndAdaptivePerformanceScalingWorkCorrectly() {
+    fun depthMeshMaterialsSparksTiltAndAdaptivePerformanceScalingWorkCorrectly() {
         val cfg = VisualizerConfig()
         assertEquals(1.0f, cfg.depthStrength, 0.001f)
+        assertEquals(1.0f, cfg.depthMovementAmount, 0.001f)
+        assertEquals(1.0f, cfg.depthMovementSpeed, 0.001f)
         assertEquals(DepthMaterial.SAND, cfg.depthMaterial)
+        assertEquals(0.78f, cfg.depthMaterialOpacity, 0.001f)
         assertEquals(0.72f, cfg.smokeDensity, 0.001f)
         assertEquals(1.0f, cfg.drumSensitivity, 0.001f)
 
+        assertEquals(5, DepthMaterial.entries.size)
         assertEquals(DepthMaterial.WATER, DepthMaterial.SAND.next())
         assertEquals(DepthMaterial.FIRE, DepthMaterial.WATER.next())
         assertEquals(DepthMaterial.SMOKE, DepthMaterial.FIRE.next())
-        assertEquals(DepthMaterial.SAND, DepthMaterial.SMOKE.next())
+        assertEquals(DepthMaterial.NONE, DepthMaterial.SMOKE.next())
+        assertEquals(DepthMaterial.SAND, DepthMaterial.NONE.next())
 
-        // Fallback particle mesh generates 250x250 = 62,500 particles with center bias + blurred brightness
-        val mesh = DepthFieldProcessor.buildParticleMesh(
-            albumBitmap = null,
+        // Sharp bottom textured image mesh: 128x128 indexed grid with normalized UVs & overscan margin
+        val fallbackGrad = DepthFieldProcessor.generateFallbackGradientData(
+            texSize = DepthFieldProcessor.IMAGE_MESH_SIDE,
             primaryRgb = floatArrayOf(0f, 0.9f, 1f),
-            secondaryRgb = floatArrayOf(0.5f, 0.25f, 1f),
-            gridSide = DepthFieldProcessor.DEFAULT_GRID_SIDE
+            secondaryRgb = floatArrayOf(0.5f, 0.25f, 1f)
         )
-        assertEquals(250, mesh.side)
-        assertEquals(62_500, mesh.particleCount)
-        assertEquals(DepthFieldProcessor.FLOATS_PER_VERTEX, mesh.floatsPerVertex)
+        val geom = DepthFieldProcessor.buildImageGeometry(
+            luma = fallbackGrad.luma,
+            gridSide = DepthFieldProcessor.IMAGE_MESH_SIDE
+        )
+        assertEquals(128, geom.side)
+        assertEquals(128 * 128, geom.vertexCount)
+        assertEquals(127 * 127 * 6, geom.indexCount)
+        assertEquals(DepthFieldProcessor.IMAGE_FLOATS_PER_VERTEX, geom.floatsPerVertex)
+        assertTrue(geom.vertices[2] in 0f..1f) // u
+        assertTrue(geom.vertices[3] in 0f..1f) // v
+
+        // Dynamic plane overscan grows with depthStrength & movementAmount so edges never show gaps
+        val minScale = DepthFieldProcessor.computeSafePlaneScale(0f, 0f, 1f)
+        val maxScale = DepthFieldProcessor.computeSafePlaneScale(2f, 2f, 1.8f)
+        assertTrue(minScale >= 1.35f)
+        assertTrue(maxScale > minScale)
+
+        // Independent top-layer Sand (19,600 grains in 4 strata) & Water (80x80 indexed triangles)
+        val sandMesh = DepthFieldProcessor.buildSandGrainMesh()
+        assertEquals(19_600, sandMesh.grainCount)
+        assertEquals(DepthFieldProcessor.SAND_FLOATS_PER_VERTEX, sandMesh.floatsPerGrain)
+        val waterMesh = DepthFieldProcessor.buildWaterSurfaceMesh()
+        assertEquals(80, waterMesh.side)
+        assertEquals(79 * 79 * 6, waterMesh.indexCount)
 
         // Blurred luma + center bias gives center higher depth than dark outer corner
         val side = 32
@@ -858,6 +974,38 @@ class ExampleUnitTest {
         val centerDepth = depthMap[(side / 2) * side + (side / 2)]
         val cornerDepth = depthMap[0]
         assertTrue("Expected center depth ($centerDepth) > corner depth ($cornerDepth)", centerDepth > cornerDepth + 0.3f)
+
+        // DepthTiltController: automatic left-right motion activates ONLY after 5s of standing still
+        DepthTiltController.resetDragTilt()
+        DepthTiltController.resetSimulation(initialStillSeconds = 0f)
+        repeat(60) { // ~2.4 seconds still -> still below 5s threshold
+            DepthTiltController.stepFrame(
+                sensorX = 0f,
+                sensorY = 0f,
+                dtSec = 0.04f,
+                movementAmount = 1.0f,
+                movementSpeed = 1.0f
+            )
+        }
+        assertTrue("Expected autoMotionBlend ~0 before 5s, got ${DepthTiltController.autoMotionBlend}", DepthTiltController.autoMotionBlend < 0.05f)
+
+        repeat(100) { // push past 5.0 seconds still -> auto parallax kicks in
+            DepthTiltController.stepFrame(
+                sensorX = 0f,
+                sensorY = 0f,
+                dtSec = 0.05f,
+                movementAmount = 1.0f,
+                movementSpeed = 1.0f
+            )
+        }
+        assertTrue("Expected stillSeconds >= 5s, got ${DepthTiltController.stillSeconds}", DepthTiltController.stillSeconds >= 5.0f)
+        assertTrue("Expected autoMotionBlend > 0.7 after 5s still, got ${DepthTiltController.autoMotionBlend}", DepthTiltController.autoMotionBlend > 0.7f)
+
+        // Phone sensor movement immediately resets stillness timer
+        DepthTiltController.stepFrame(sensorX = 0.12f, sensorY = 0.05f, dtSec = 0.016f, movementAmount = 1.0f, movementSpeed = 1.0f)
+        assertEquals(0f, DepthTiltController.stillSeconds, 0.001f)
+        assertEquals(0.12f, DepthTiltController.userTiltX, 0.001f)
+        assertEquals(0.05f, DepthTiltController.userTiltY, 0.001f)
 
         // Fire spark system spawns bursts and steps upward + fades
         val sparks = FireSparkSystem(maxSparks = 32)
@@ -872,26 +1020,185 @@ class ExampleUnitTest {
         assertTrue("Expected spark to rise (y1=$y1 > y0=$y0)", y1 > y0)
         assertTrue("Expected spark life to fade (life1=$life1 < life0=$life0)", life1 < life0)
 
-        // Section 5 Adaptive Quality drops particle count & smoke layer count on FPS drops, and recovers on smooth FPS
+        // Adaptive Quality drops particle count, fire layers, & smoke layer count on FPS drops, and recovers on smooth FPS
         val quality = DepthAdaptiveQuality()
         assertEquals(0, quality.qualityTier)
-        assertEquals(62_500, quality.activeParticleCount(62_500))
+        assertEquals(19_600, quality.activeParticleCount(19_600))
         assertEquals(6, quality.activeSmokeLayers)
+        assertEquals(4, quality.activeFireLayers)
 
         // Simulate sustained slow frames (~22 FPS on 60 FPS target)
         repeat(150) {
             quality.recordFrame(frameIntervalMs = 45f, targetFps = 60)
         }
         assertEquals(3, quality.qualityTier)
-        assertEquals(15_625, quality.activeParticleCount(62_500))
+        assertEquals(4_900, quality.activeParticleCount(19_600))
         assertEquals(2, quality.activeSmokeLayers)
+        assertEquals(1, quality.activeFireLayers)
 
         // Simulate sustained smooth 60 FPS frames -> steps back up cleanly to Tier 0
         repeat(800) {
             quality.recordFrame(frameIntervalMs = 16.5f, targetFps = 60)
         }
         assertEquals(0, quality.qualityTier)
-        assertEquals(62_500, quality.activeParticleCount(62_500))
+        assertEquals(19_600, quality.activeParticleCount(19_600))
         assertEquals(6, quality.activeSmokeLayers)
+        assertEquals(4, quality.activeFireLayers)
+    }
+
+    @Test
+    fun commonPhysicsCalibrationRotationFixedTimestepAndAudioRefillWorkCorrectly() {
+        // 1. Rotation-compensated gravity remapping (upward sensor reaction -> downward screen gravity)
+        val rot0 = GravityCalibrationMath.sensorAccelerationToGravityDown(sensorX = -3.0f, sensorY = 2.0f, sensorZ = 9.0f, displayRotation = 0)
+        assertEquals(3.0f, rot0.first, 0.001f)
+        assertEquals(-2.0f, rot0.second, 0.001f)
+        assertEquals(-9.0f, rot0.third, 0.001f)
+
+        val rot90 = GravityCalibrationMath.sensorAccelerationToGravityDown(sensorX = -3.0f, sensorY = 2.0f, sensorZ = 9.0f, displayRotation = 1)
+        assertEquals(2.0f, rot90.first, 0.001f)
+        assertEquals(3.0f, rot90.second, 0.001f)
+        assertEquals(-9.0f, rot90.third, 0.001f)
+
+        val rot180 = GravityCalibrationMath.sensorAccelerationToGravityDown(sensorX = -3.0f, sensorY = 2.0f, sensorZ = 9.0f, displayRotation = 2)
+        assertEquals(-3.0f, rot180.first, 0.001f)
+        assertEquals(2.0f, rot180.second, 0.001f)
+        assertEquals(-9.0f, rot180.third, 0.001f)
+
+        val rot270 = GravityCalibrationMath.sensorAccelerationToGravityDown(sensorX = -3.0f, sensorY = 2.0f, sensorZ = 9.0f, displayRotation = 3)
+        assertEquals(-2.0f, rot270.first, 0.001f)
+        assertEquals(-3.0f, rot270.second, 0.001f)
+        assertEquals(-9.0f, rot270.third, 0.001f)
+
+        // 2. GravityCalibrator treats opening held angle (e.g. 45 deg upright in hand/mount) as level (0, 0, -1)
+        val cal = GravityCalibrator()
+        val opening = cal.updateFromGravityDown(downX = 0f, downY = -0.707f, downZ = -0.707f, tiltSensitivity = 1.0f)
+        assertTrue(cal.isCalibrated())
+        assertEquals(0f, opening.gx, 0.001f)
+        assertEquals(0f, opening.gy, 0.001f)
+        assertEquals(-1f, opening.gz, 0.001f)
+
+        // Tilting phone right edge down gives positive gx; higher sensitivity scales response larger
+        val gentleRight = cal.updateFromGravityDown(downX = 0.35f, downY = -0.66f, downZ = -0.66f, tiltSensitivity = 1.0f, smoothAlpha = 1.0f)
+        assertTrue("Expected positive gx on right tilt, got ${gentleRight.gx}", gentleRight.gx > 0.2f)
+        val highSensRight = cal.updateFromGravityDown(downX = 0.35f, downY = -0.66f, downZ = -0.66f, tiltSensitivity = 2.0f, smoothAlpha = 1.0f)
+        assertTrue("Expected higher gx (${highSensRight.gx}) at 2.0x sensitivity than (${gentleRight.gx}) at 1.0x", highSensRight.gx > gentleRight.gx + 0.1f)
+
+        // Recalibrate treats the new angled hold as level again
+        cal.recalibrate()
+        assertFalse(cal.isCalibrated())
+        val recalLevel = cal.updateFromGravityDown(downX = 0.35f, downY = -0.66f, downZ = -0.66f, tiltSensitivity = 1.0f)
+        assertEquals(0f, recalLevel.gx, 0.001f)
+        assertEquals(0f, recalLevel.gy, 0.001f)
+        assertEquals(-1f, recalLevel.gz, 0.001f)
+
+        // 3. FixedTimestepStepper runs identical total simulated time regardless of 30 / 60 / 90 FPS
+        fun totalSimStepsForFps(fps: Int, durationSec: Float): Float {
+            val stepper = FixedTimestepStepper()
+            val dt = 1f / fps.toFloat()
+            val frames = (fps * durationSec).toInt()
+            var totalFixedTime = 0f
+            repeat(frames) {
+                stepper.advance(dt) { fixedDt -> totalFixedTime += fixedDt }
+            }
+            return totalFixedTime
+        }
+        val t30 = totalSimStepsForFps(30, 1.0f)
+        val t60 = totalSimStepsForFps(60, 1.0f)
+        val t90 = totalSimStepsForFps(90, 1.0f)
+        assertEquals(1.0f, t30, 0.03f)
+        assertEquals(1.0f, t60, 0.03f)
+        assertEquals(1.0f, t90, 0.03f)
+
+        // 4. Audio-driven refill speed modulation + MaterialPhysicsConfig storage on VisualizerConfig
+        assertEquals(1.0f, computeAudioModulatedRefillSpeed(1.0f, RefillAudioDriver.NONE, bass = 0.9f, snare = 0.9f, hat = 0.9f), 0.001f)
+        val bassBoosted = computeAudioModulatedRefillSpeed(1.0f, RefillAudioDriver.BASS, bass = 0.95f, snare = 0f, hat = 0f)
+        val bassQuiet = computeAudioModulatedRefillSpeed(1.0f, RefillAudioDriver.BASS, bass = 0.02f, snare = 0f, hat = 0f)
+        assertTrue(bassBoosted > bassQuiet * 5f)
+        assertTrue(computeAudioModulatedRefillSpeed(1.0f, RefillAudioDriver.HIHAT, bass = 0f, snare = 0f, hat = 1.0f) > 2.5f)
+        assertTrue(computeAudioModulatedRefillSpeed(1.0f, RefillAudioDriver.SNARE, bass = 0f, snare = 1.0f, hat = 0f) > 2.5f)
+
+        val baseCfg = VisualizerConfig()
+        assertEquals(1.0f, baseCfg.depthTiltSensitivity, 0.001f)
+        val tuned = baseCfg.withMaterialPhysics(DepthMaterial.SAND) {
+            it.copy(amount = 1.3f, weight = 1.8f, thickness = 0.7f, refillSpeed = 1.5f, refillAudioDriver = RefillAudioDriver.BASS)
+        }
+        assertEquals(MaterialPhysicsConfig(1.3f, 1.8f, 0.7f, 1.5f, RefillAudioDriver.BASS), tuned.physicsFor(DepthMaterial.SAND))
+        assertEquals(1.0f, tuned.physicsFor(DepthMaterial.WATER).weight, 0.001f)
+    }
+
+    @Test
+    fun sandPbdPhysicsSupportsHeightfieldReposeAvalancheEdgeSpillTopRefillAndDrums() {
+        // Gentle centered mound heightfield
+        val side = 32
+        val heights = FloatArray(side * side) { idx ->
+            val x = (idx % side) / (side - 1f) * 2f - 1f
+            val y = (idx / side) / (side - 1f) * 2f - 1f
+            (0.25f + 0.35f * kotlin.math.exp(-(x * x + y * y) * 1.5f)).coerceIn(0f, 1f)
+        }
+        val hf = DepthHeightField(side, heights)
+        val sim = SandPbdSimulation(maxGrains = 240)
+        sim.setHeightField(hf)
+
+        val levelParams = SandPhysicsParams(
+            depthStrength = 1.0f,
+            planeScale = 1.5f,
+            boundX = 0.55f,
+            boundY = 0.55f,
+            gravityX = 0f,
+            gravityY = 0f,
+            gravityZ = -1f,
+            weight = 1.0f,
+            thickness = 1.0f,
+            amount = 1.0f,
+            refillSpeed = 0f
+        )
+        sim.initializeSeedField(levelParams, fillRatio = 0.85f)
+        val startCount = sim.activeOnStageCount
+        assertTrue(startCount > 180)
+
+        // Settle level for 25 steps -> static friction (~33 deg repose) holds grains on the gentle heightfield
+        repeat(25) { sim.step(1f / 60f, levelParams) }
+        val settledCount = sim.activeOnStageCount
+        assertEquals("Level static friction should retain grains on stage", startCount, settledCount)
+
+        // Verify grains rest cleanly at or above terrain heightfield (no tunnel-through)
+        for (i in 0 until sim.maxGrains) {
+            if (sim.state[i] == SandPbdSimulation.STATE_ON_STAGE) {
+                val expectedFloor = hf.sampleWorldZ(sim.posX[i], sim.posY[i], levelParams.depthStrength) + sim.radius[i]
+                assertTrue("Grain $i z=${sim.posZ[i]} fell below terrain floor $expectedFloor", sim.posZ[i] >= expectedFloor - 0.002f)
+            }
+        }
+
+        // Steep right tilt (>45 deg: gx=0.78, gz=-0.62 -> exceeds ~33 deg angle of repose) triggers avalanche & edge spill-out!
+        val steepTiltParams = levelParams.copy(gravityX = 0.78f, gravityY = 0f, gravityZ = -0.62f, refillSpeed = 0f)
+        repeat(180) { sim.step(1f / 60f, steepTiltParams) }
+        assertTrue("Steep tilt should pour sand off the right edge (after=${sim.activeOnStageCount} vs before=$settledCount)", sim.activeOnStageCount < settledCount)
+
+        // Return level with refillSpeed enabled -> thin top center stream refills pooled grains
+        val refillParams = levelParams.copy(refillSpeed = 2.0f)
+        val beforeRefill = sim.activeOnStageCount
+        repeat(90) { sim.step(1f / 60f, refillParams) }
+        assertTrue("Top stream refill should increase active grains (after=${sim.activeOnStageCount} vs before=$beforeRefill)", sim.activeOnStageCount > beforeRefill)
+
+        // Kick bounces grains upward (+velZ) & Snare sends expanding shockwave ring
+        sim.triggerKickImpulse(strength = 1.0f, intensity = 1.2f)
+        var maxVz = 0f
+        for (i in 0 until sim.maxGrains) {
+            if (sim.state[i] == SandPbdSimulation.STATE_ON_STAGE && sim.velZ[i] > maxVz) {
+                maxVz = sim.velZ[i]
+            }
+        }
+        assertTrue("Kick impulse must lift grains upward, got maxVz=$maxVz", maxVz > 0.35f)
+
+        sim.triggerSnareShockwave(strength = 1.0f, intensity = 1.0f)
+        assertTrue(sim.snareWaveRadius > 0f)
+        sim.step(1f / 60f, levelParams)
+        assertTrue("Snare shockwave radius must expand on step", sim.snareWaveRadius > 0.03f)
+
+        // Render buffer packs cleanly in unified 12-float stride
+        val packArr = FloatArray(sim.maxGrains * SandPbdSimulation.FLOATS_PER_GRAIN)
+        val packBuf = ByteBuffer.allocateDirect(packArr.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val packedCount = sim.packRenderBuffer(packArr, packBuf)
+        assertTrue(packedCount >= sim.activeOnStageCount)
     }
 }

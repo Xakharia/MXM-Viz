@@ -51,11 +51,11 @@ import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AppThemeStyle
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
-import com.example.model.DepthMaterial
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.AccentPaletteOptions
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.visualizer.DepthStageSettingsSection
 import com.example.ui.visualizer.DrumIndicatorStrip
 import com.example.ui.visualizer.VisualizerColorPaletteSelector
 import java.util.Locale
@@ -207,62 +207,11 @@ fun SettingsAndToolsScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Depth Stage", style = MaterialTheme.typography.titleMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Depth Strength", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = "%.2fx".format(Locale.US, config.depthStrength),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = config.depthStrength,
-                    onValueChange = { v ->
-                        onUpdateConfig { it.copy(depthStrength = v.coerceIn(0.0f, 2.0f)) }
-                    },
-                    valueRange = 0.0f..2.0f,
-                    modifier = Modifier.testTag("settings_depth_strength_slider")
-                )
-
-                Text("Material", style = MaterialTheme.typography.bodyMedium)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DepthMaterial.entries.forEach { mat ->
-                        FilterChip(
-                            selected = config.depthMaterial == mat,
-                            onClick = { onUpdateConfig { it.copy(depthMaterial = mat) } },
-                            label = { Text(mat.label, maxLines = 1) },
-                            modifier = Modifier.testTag("settings_depth_material_${mat.name}")
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Smoke Density", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = "%.2fx".format(Locale.US, config.smokeDensity),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = config.smokeDensity,
-                    onValueChange = { v ->
-                        onUpdateConfig { it.copy(smokeDensity = v.coerceIn(0.0f, 1.5f)) }
-                    },
-                    valueRange = 0.0f..1.5f,
-                    modifier = Modifier.testTag("settings_smoke_density_slider")
+                DepthStageSettingsSection(
+                    config = config,
+                    onUpdateConfig = onUpdateConfig,
+                    sliderTagPrefix = "settings_",
+                    materialTagPrefix = "settings_"
                 )
             }
         }
