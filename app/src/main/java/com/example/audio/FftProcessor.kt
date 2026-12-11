@@ -15,12 +15,60 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
     private val window = FloatArray(fftSize) { i ->
         (0.5f * (1f - cos(2.0 * PI * i / (fftSize - 1)))).toFloat()
     }
-    private val prevMagnitudes = FloatArray(fftSize / 2)
-    private val smoothedSpectrum = FloatArray(64)
-    private val fluxHistory = FloatArray(24)
-    private var fluxIndex = 0
-    private var beatEnvelope = 0f
-    private var lastBeatMs = 0L
+
+    private class FluxHistoryRing(capacity: Int = 36) {
+        private val buffer = FloatArray(capacity)
+        private var index = 0
+        private var count = 0
+        private var runningSum = 0f
+
+        fun mean(): Float = if (count == 0) 0f else runningSum / count
+
+        fun push(value: Float) {
+            if (count < buffer.size) {
+                buffer[index] = value
+                runningSum += value
+                count++
+            } else {
+                runningSum -= buffer[index]
+                buffer[index] = value
+                runningSum += value
+            }
+            index = (index + 1) % buffer.size
+        }
+    }
+
+    private class SignalPathState(initialHalfSize: Int) {
+        var prevMagnitudes = FloatArray(initialHalfSize)
+        val smoothedSpectrum = FloatArray(64)
+        val fluxHistory = FloatArray(24)
+        var fluxIndex = 0
+        var beatEnvelope = 0f
+        var lastBeatMs = -10_000L
+
+        val kickHistory = FluxHistoryRing(36)
+        val snareHistory = FluxHistoryRing(36)
+        val hatHistory = FluxHistoryRing(36)
+        var lastKickMs = -10_000L
+        var lastSnareMs = -10_000L
+        var lastHatMs = -10_000L
+        var kickEnv = 0f
+        var snareEnv = 0f
+        var hatEnv = 0f
+        var kickCount = 0
+        var snareCount = 0
+        var hatCount = 0
+        var lastFrameMs = -1L
+
+        fun ensurePrevSize(half: Int) {
+            if (prevMagnitudes.size < half) {
+                prevMagnitudes = FloatArray(half)
+            }
+        }
+    }
+
+    private val pcmState = SignalPathState(fftSize / 2)
+    private val fftBytesState = SignalPathState(fftSize / 2)
 
     private val bandBinRanges: Array<IntRange> = Array(64) { band ->
         val minFreq = 40.0
@@ -37,13 +85,17 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         pcm: ShortArray,
         length: Int,
         sensitivity: Float = 1.0f,
-        frequencyTilt: Float = 0f
+        frequencyTilt: Float = 0f,
+        drumSensitivity: Float = 1.0f,
+        nowMs: Long = System.currentTimeMillis()
     ): AudioAnalysisFrame = processInterleavedPcm16(
         pcm = pcm,
         length = length,
         channels = 1,
         sensitivity = sensitivity,
-        frequencyTilt = frequencyTilt
+        frequencyTilt = frequencyTilt,
+        drumSensitivity = drumSensitivity,
+        nowMs = nowMs
     )
 
     fun processInterleavedPcm16(
@@ -51,7 +103,9 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         length: Int,
         channels: Int = 1,
         sensitivity: Float = 1.0f,
-        frequencyTilt: Float = 0f
+        frequencyTilt: Float = 0f,
+        drumSensitivity: Float = 1.0f,
+        nowMs: Long = System.currentTimeMillis()
     ): AudioAnalysisFrame {
         val ch = channels.coerceAtLeast(1)
         val safeLen = length.coerceIn(0, pcm.size)
@@ -142,26 +196,45 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         fftInPlace(real, imag)
 
         val half = fftSize / 2
+        val state = pcmState
+        state.ensurePrevSize(half)
         var spectralFlux = 0f
         val magnitudes = FloatArray(half)
         for (i in 1 until half) {
             val mag = sqrt(real[i] * real[i] + imag[i] * imag[i]) / (fftSize * 0.25f)
             magnitudes[i] = mag
-            val diff = mag - prevMagnitudes[i]
+            val diff = mag - state.prevMagnitudes[i]
             if (diff > 0f) spectralFlux += diff
-            prevMagnitudes[i] = mag
         }
 
-        fluxHistory[fluxIndex] = spectralFlux
-        fluxIndex = (fluxIndex + 1) % fluxHistory.size
-        val avgFlux = fluxHistory.average().toFloat().coerceAtLeast(0.05f)
-        val now = System.currentTimeMillis()
-        val isBeat = spectralFlux > avgFlux * 1.48f && rms > 0.03f && (now - lastBeatMs > 170L)
+        val binHz = sampleRate.toFloat() / fftSize.toFloat()
+        updateDrumDetectors(
+            state = state,
+            magnitudes = magnitudes,
+            half = half,
+            binHz = binHz,
+            signalEnergy = rms,
+            drumSensitivity = drumSensitivity,
+            nowMs = nowMs,
+            kickNoiseFloor = 0.032f,
+            snareNoiseFloor = 0.024f,
+            hatNoiseFloor = 0.018f
+        )
+
+        for (i in 1 until half) {
+            state.prevMagnitudes[i] = magnitudes[i]
+        }
+
+        state.fluxHistory[state.fluxIndex] = spectralFlux
+        state.fluxIndex = (state.fluxIndex + 1) % state.fluxHistory.size
+        val avgFlux = state.fluxHistory.average().toFloat().coerceAtLeast(0.05f)
+        if (nowMs < state.lastBeatMs) state.lastBeatMs = nowMs - 200L
+        val isBeat = spectralFlux > avgFlux * 1.48f && rms > 0.03f && (nowMs - state.lastBeatMs > 170L)
         if (isBeat) {
-            lastBeatMs = now
-            beatEnvelope = 1f
+            state.lastBeatMs = nowMs
+            state.beatEnvelope = 1f
         } else {
-            beatEnvelope = (beatEnvelope * 0.86f).coerceAtLeast(0f)
+            state.beatEnvelope = (state.beatEnvelope * 0.86f).coerceAtLeast(0f)
         }
 
         val outSpectrum = FloatArray(64)
@@ -173,9 +246,9 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             val tiltFactor = 1f + frequencyTilt * ((b - 32f) / 32f) * 0.55f
             val scaled = (ln(1f + bandMax * 18f * sensitivity * tiltFactor) / ln(1f + 18f))
                 .coerceIn(0f, 1.35f)
-            val prev = smoothedSpectrum[b]
+            val prev = state.smoothedSpectrum[b]
             val smooth = if (scaled > prev) prev + (scaled - prev) * 0.55f else prev * 0.84f + scaled * 0.16f
-            smoothedSpectrum[b] = smooth
+            state.smoothedSpectrum[b] = smooth
             outSpectrum[b] = smooth.coerceIn(0f, 1f)
         }
 
@@ -190,7 +263,7 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             mid = mid,
             treble = treble,
             rms = (rms * 2.2f * sensitivity).coerceIn(0f, 1f),
-            beatIntensity = beatEnvelope,
+            beatIntensity = state.beatEnvelope,
             isBeat = isBeat,
             peakDb = peakDb,
             leftDb = leftDb,
@@ -203,7 +276,13 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             leftRmsLevel = dbToMeterLevel(leftRmsDb),
             rightRmsLevel = dbToMeterLevel(rightRmsDb),
             isTrueStereo = isTrueStereo,
-            timestampMs = now
+            kick = state.kickEnv,
+            snare = state.snareEnv,
+            hat = state.hatEnv,
+            kickCount = state.kickCount,
+            snareCount = state.snareCount,
+            hatCount = state.hatCount,
+            timestampMs = nowMs
         )
     }
 
@@ -213,21 +292,31 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         sensitivity: Float = 1.0f,
         frequencyTilt: Float = 0f,
         measuredPeakDb: Float? = null,
-        measuredRmsDb: Float? = null
+        measuredRmsDb: Float? = null,
+        sampleRateHz: Float = sampleRate.toFloat(),
+        fftCaptureSize: Int = fftBytes.size,
+        drumSensitivity: Float = 1.0f,
+        nowMs: Long = System.currentTimeMillis()
     ): AudioAnalysisFrame {
         val n = fftBytes.size / 2
         val half = n.coerceAtLeast(2)
+        val state = fftBytesState
+        state.ensurePrevSize(half)
         var spectralFlux = 0f
+        var magEnergySumSq = 0f
         val magnitudes = FloatArray(half)
         for (k in 1 until half) {
             val re = fftBytes[2 * k].toInt()
             val im = fftBytes[2 * k + 1].toInt()
             val mag = sqrt((re * re + im * im).toFloat()) / 128f
             magnitudes[k] = mag
-            val diff = mag - (prevMagnitudes.getOrElse(k) { 0f })
+            magEnergySumSq += mag * mag
+            val diff = mag - state.prevMagnitudes[k]
             if (diff > 0f) spectralFlux += diff
-            if (k < prevMagnitudes.size) prevMagnitudes[k] = mag
         }
+
+        val effectiveCapture = fftCaptureSize.coerceAtLeast(fftBytes.size).coerceAtLeast(4)
+        val binHz = sampleRateHz.coerceAtLeast(8000f) / effectiveCapture.toFloat()
 
         val outSpectrum = FloatArray(64)
         for (b in 0 until 64) {
@@ -235,9 +324,9 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             val tiltFactor = 1f + frequencyTilt * ((b - 32f) / 32f) * 0.55f
             val valNorm = (ln(1f + magnitudes[k] * 14f * sensitivity * tiltFactor) / ln(1f + 14f))
                 .coerceIn(0f, 1f)
-            val prev = smoothedSpectrum[b]
+            val prev = state.smoothedSpectrum[b]
             val smooth = if (valNorm > prev) prev + (valNorm - prev) * 0.5f else prev * 0.85f + valNorm * 0.15f
-            smoothedSpectrum[b] = smooth
+            state.smoothedSpectrum[b] = smooth
             outSpectrum[b] = smooth
         }
 
@@ -261,26 +350,38 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         }
 
         val fullRms = if (waveCount > 0) sqrt(waveSumSq / waveCount).toFloat().coerceIn(0f, 1f) else 0f
-        val now = System.currentTimeMillis()
-        fluxHistory[fluxIndex] = spectralFlux
-        fluxIndex = (fluxIndex + 1) % fluxHistory.size
-        val avgFlux = fluxHistory.average().toFloat().coerceAtLeast(0.05f)
-        val isBeat = spectralFlux > avgFlux * 1.45f && (now - lastBeatMs > 170L)
-        if (isBeat) {
-            lastBeatMs = now
-            beatEnvelope = 1f
-        } else {
-            beatEnvelope = (beatEnvelope * 0.86f).coerceAtLeast(0f)
+        val fftRmsEstimate = if (half > 2) {
+            sqrt(magEnergySumSq / (half - 1)).coerceIn(0f, 1f)
+        } else 0f
+
+        updateDrumDetectors(
+            state = state,
+            magnitudes = magnitudes,
+            half = half,
+            binHz = binHz,
+            signalEnergy = maxOf(fullRms, fftRmsEstimate),
+            drumSensitivity = drumSensitivity,
+            nowMs = nowMs,
+            kickNoiseFloor = 0.048f,
+            snareNoiseFloor = 0.036f,
+            hatNoiseFloor = 0.026f
+        )
+
+        for (k in 1 until half) {
+            state.prevMagnitudes[k] = magnitudes[k]
         }
 
-        // Fallback energy estimate from FFT magnitudes if waveformBytes is absent/unavailable
-        val fftRmsEstimate = if (waveCount == 0 && half > 2) {
-            var magSumSq = 0.0
-            for (k in 1 until half) {
-                magSumSq += magnitudes[k] * magnitudes[k]
-            }
-            sqrt(magSumSq / (half - 1)).toFloat().coerceIn(0f, 1f)
-        } else 0f
+        state.fluxHistory[state.fluxIndex] = spectralFlux
+        state.fluxIndex = (state.fluxIndex + 1) % state.fluxHistory.size
+        val avgFlux = state.fluxHistory.average().toFloat().coerceAtLeast(0.05f)
+        if (nowMs < state.lastBeatMs) state.lastBeatMs = nowMs - 200L
+        val isBeat = spectralFlux > avgFlux * 1.45f && (nowMs - state.lastBeatMs > 170L)
+        if (isBeat) {
+            state.lastBeatMs = nowMs
+            state.beatEnvelope = 1f
+        } else {
+            state.beatEnvelope = (state.beatEnvelope * 0.86f).coerceAtLeast(0f)
+        }
 
         val wavePeakDb = if (waveCount > 0) {
             (20f * log10(wavePeak.coerceAtLeast(1e-4f))).coerceIn(-60f, 0f)
@@ -306,7 +407,7 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             mid = averageRange(outSpectrum, 12, 40),
             treble = averageRange(outSpectrum, 40, 64),
             rms = (fullRms * 2f * sensitivity).coerceIn(0f, 1f),
-            beatIntensity = beatEnvelope,
+            beatIntensity = state.beatEnvelope,
             isBeat = isBeat,
             peakDb = monoPeakDb,
             leftDb = monoPeakDb,
@@ -319,8 +420,132 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             leftRmsLevel = monoRmsLvl,
             rightRmsLevel = monoRmsLvl,
             isTrueStereo = false,
-            timestampMs = now
+            kick = state.kickEnv,
+            snare = state.snareEnv,
+            hat = state.hatEnv,
+            kickCount = state.kickCount,
+            snareCount = state.snareCount,
+            hatCount = state.hatCount,
+            timestampMs = nowMs
         )
+    }
+
+    private fun updateDrumDetectors(
+        state: SignalPathState,
+        magnitudes: FloatArray,
+        half: Int,
+        binHz: Float,
+        signalEnergy: Float,
+        drumSensitivity: Float,
+        nowMs: Long,
+        kickNoiseFloor: Float,
+        snareNoiseFloor: Float,
+        hatNoiseFloor: Float
+    ) {
+        val sens = drumSensitivity.coerceIn(0.3f, 2.5f)
+        val dtMs = if (state.lastFrameMs >= 0L && nowMs >= state.lastFrameMs) {
+            (nowMs - state.lastFrameMs).coerceIn(0L, 500L)
+        } else {
+            16L
+        }
+        state.lastFrameMs = nowMs
+
+        if (nowMs < state.lastKickMs) state.lastKickMs = nowMs - KICK_COOLDOWN_MS
+        if (nowMs < state.lastSnareMs) state.lastSnareMs = nowMs - SNARE_COOLDOWN_MS
+        if (nowMs < state.lastHatMs) state.lastHatMs = nowMs - HAT_COOLDOWN_MS
+
+        val kickFlux = computePositiveBandFlux(magnitudes, state.prevMagnitudes, half, binHz, 35f, 130f)
+        val snareLowFlux = computePositiveBandFlux(magnitudes, state.prevMagnitudes, half, binHz, 180f, 400f)
+        val snareHighFlux = computePositiveBandFlux(magnitudes, state.prevMagnitudes, half, binHz, 1200f, 4000f)
+        val snareFlux = sqrt((snareLowFlux * snareHighFlux).coerceAtLeast(0f))
+        val hatFlux = computePositiveBandFlux(magnitudes, state.prevMagnitudes, half, binHz, 8000f, 15000f)
+
+        val notSilent = signalEnergy > 0.008f
+        val sensFloorScale = sens.coerceIn(0.35f, 1.75f)
+
+        val kickThreshold = maxOf(
+            kickNoiseFloor / sensFloorScale,
+            kickNoiseFloor * 0.55f + (state.kickHistory.mean() * 2.15f) / sens
+        )
+        val snareThreshold = maxOf(
+            snareNoiseFloor / sensFloorScale,
+            snareNoiseFloor * 0.55f + (state.snareHistory.mean() * 2.10f) / sens
+        )
+        val hatThreshold = maxOf(
+            hatNoiseFloor / sensFloorScale,
+            hatNoiseFloor * 0.55f + (state.hatHistory.mean() * 2.05f) / sens
+        )
+
+        val kickHit = notSilent &&
+            kickFlux > kickThreshold &&
+            (nowMs - state.lastKickMs) >= KICK_COOLDOWN_MS
+        val snareHit = notSilent &&
+            snareFlux > snareThreshold &&
+            (nowMs - state.lastSnareMs) >= SNARE_COOLDOWN_MS
+        val hatHit = notSilent &&
+            hatFlux > hatThreshold &&
+            (nowMs - state.lastHatMs) >= HAT_COOLDOWN_MS
+
+        state.kickHistory.push(kickFlux)
+        state.snareHistory.push(snareFlux)
+        state.hatHistory.push(hatFlux)
+
+        if (kickHit) {
+            state.lastKickMs = nowMs
+            state.kickEnv = 1f
+            state.kickCount++
+        } else if (dtMs > 0L && state.kickEnv > 0f) {
+            val decayed = state.kickEnv * kotlin.math.exp((-dtMs / KICK_DECAY_MS).toDouble()).toFloat()
+            state.kickEnv = if (decayed < 0.005f) 0f else decayed
+        }
+
+        if (snareHit) {
+            state.lastSnareMs = nowMs
+            state.snareEnv = 1f
+            state.snareCount++
+        } else if (dtMs > 0L && state.snareEnv > 0f) {
+            val decayed = state.snareEnv * kotlin.math.exp((-dtMs / SNARE_DECAY_MS).toDouble()).toFloat()
+            state.snareEnv = if (decayed < 0.005f) 0f else decayed
+        }
+
+        if (hatHit) {
+            state.lastHatMs = nowMs
+            state.hatEnv = 1f
+            state.hatCount++
+        } else if (dtMs > 0L && state.hatEnv > 0f) {
+            val decayed = state.hatEnv * kotlin.math.exp((-dtMs / HAT_DECAY_MS).toDouble()).toFloat()
+            state.hatEnv = if (decayed < 0.005f) 0f else decayed
+        }
+    }
+
+    private fun computePositiveBandFlux(
+        magnitudes: FloatArray,
+        prevMagnitudes: FloatArray,
+        half: Int,
+        binHz: Float,
+        minHz: Float,
+        maxHz: Float
+    ): Float {
+        if (binHz <= 0f || half <= 2) return 0f
+        val startBin = (minHz / binHz).toInt().coerceIn(1, half - 1)
+        val endBin = (maxHz / binHz).toInt().coerceIn(startBin, half - 1)
+        var positiveSum = 0f
+        for (k in startBin..endBin) {
+            val prev = if (k < prevMagnitudes.size) prevMagnitudes[k] else 0f
+            val diff = magnitudes[k] - prev
+            if (diff > 0f) positiveSum += diff
+        }
+        val binCount = (endBin - startBin + 1).coerceAtLeast(1)
+        return positiveSum / sqrt(binCount.toFloat())
+    }
+
+    private companion object {
+        const val KICK_COOLDOWN_MS = 180L
+        const val SNARE_COOLDOWN_MS = 150L
+        const val HAT_COOLDOWN_MS = 70L
+        const val KICK_DECAY_MS = 115f
+        const val SNARE_DECAY_MS = 90f
+        const val HAT_DECAY_MS = 60f
     }
 
     private fun dbToMeterLevel(db: Float): Float = ((db + 48f) / 48f).coerceIn(0f, 1f)

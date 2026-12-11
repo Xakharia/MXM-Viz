@@ -88,8 +88,11 @@ import com.example.ui.lyrics.CinemaKineticLyricsOverlay
 import com.example.ui.lyrics.ModernKineticLyricsOverlay
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.visualizer.DepthTiltController
+import com.example.ui.visualizer.DepthVisualizerSurface
 import com.example.ui.visualizer.LoopedVideoBackgroundSurface
 import com.example.ui.visualizer.VisualizerCanvas
+import com.example.ui.visualizer.depthTwoFingerTiltGesture
 import com.example.ui.visualizer.smoothAudioFrame
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -300,6 +303,7 @@ fun CarDashboardScreen(
                                 .fillMaxWidth()
                                 .clipToBounds()
                                 .testTag("visualizer_touch_surface")
+                                .depthTwoFingerTiltGesture(config.activeStyle.isDepthStage)
                                 .pointerInput(config.styleIndex, config.favoritesOnlyMode) {
                                     detectDragGestures(
                                         onDragStart = {
@@ -323,7 +327,9 @@ fun CarDashboardScreen(
                                             }
                                         },
                                         onDragEnd = {
-                                            if (abs(totalDx) > abs(totalDy) && abs(totalDx) > 64f) {
+                                            val suppressTwoFingerRelease =
+                                                config.activeStyle.isDepthStage && DepthTiltController.isRecentMultiTouch()
+                                            if (!suppressTwoFingerRelease && abs(totalDx) > abs(totalDy) && abs(totalDx) > 64f) {
                                                 val delta = if (totalDx < 0f) 1 else -1
                                                 onCycleVisualizer(delta)
                                                 val list = config.displayableStyles()
@@ -381,6 +387,14 @@ fun CarDashboardScreen(
                                 LoopedVideoBackgroundSurface(
                                     video = config.activeVideo(),
                                     trackMotion = config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.cinemaMatchVideoMotion,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else if (config.activeStyle.isDepthStage) {
+                                DepthVisualizerSurface(
+                                    frameProvider = { renderedFrameState.value },
+                                    config = config,
+                                    albumBitmap = albumBitmap,
+                                    albumColors = albumColors,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {

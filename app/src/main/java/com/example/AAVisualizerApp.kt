@@ -103,6 +103,7 @@ class AppContainer(private val context: Context) {
         scope.launch {
             visualizerConfig.collect { cfg ->
                 analysisEngine.sensitivity = cfg.sensitivity
+                analysisEngine.drumSensitivity = cfg.drumSensitivity
                 analysisEngine.frequencyTilt = cfg.frequencyTilt
                 targetFps = cfg.targetFps
             }

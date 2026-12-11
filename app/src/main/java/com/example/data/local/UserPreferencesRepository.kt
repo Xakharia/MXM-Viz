@@ -16,6 +16,7 @@ import com.example.model.AppThemeStyle
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.DepthMaterial
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
@@ -44,12 +45,16 @@ class UserPreferencesRepository(private val context: Context) {
         val ALBUM_ART_BG = booleanPreferencesKey("album_art_bg")
         val INTENSITY = floatPreferencesKey("intensity")
         val SENSITIVITY = floatPreferencesKey("sensitivity")
+        val DRUM_SENSITIVITY = floatPreferencesKey("drum_sensitivity")
         val FREQ_TILT = floatPreferencesKey("freq_tilt")
         val ANIM_SPEED = floatPreferencesKey("anim_speed")
         val TARGET_FPS = intPreferencesKey("target_fps")
         val GLOW_BLUR = floatPreferencesKey("glow_blur")
         val BRIGHTNESS = floatPreferencesKey("brightness")
         val TRANSPARENCY = floatPreferencesKey("transparency")
+        val DEPTH_STRENGTH = floatPreferencesKey("depth_strength")
+        val DEPTH_MATERIAL = stringPreferencesKey("depth_material")
+        val SMOKE_DENSITY = floatPreferencesKey("smoke_density")
         val SHOW_TRACK = booleanPreferencesKey("show_track")
         val SHOW_LYRICS = booleanPreferencesKey("show_lyrics")
         val SHOW_CLOCK = booleanPreferencesKey("show_clock")
@@ -124,12 +129,18 @@ class UserPreferencesRepository(private val context: Context) {
             showAlbumArtBg = prefs[Keys.ALBUM_ART_BG] ?: true,
             intensity = prefs[Keys.INTENSITY] ?: 1.0f,
             sensitivity = prefs[Keys.SENSITIVITY] ?: 1.1f,
+            drumSensitivity = (prefs[Keys.DRUM_SENSITIVITY] ?: 1.0f).coerceIn(0.3f, 2.5f),
             frequencyTilt = prefs[Keys.FREQ_TILT] ?: 0.0f,
             animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
             targetFps = validFps,
             glowBlur = (prefs[Keys.GLOW_BLUR] ?: 0.72f).coerceIn(0f, 1f),
             brightness = prefs[Keys.BRIGHTNESS] ?: 1.0f,
             transparency = prefs[Keys.TRANSPARENCY] ?: 0.9f,
+            depthStrength = (prefs[Keys.DEPTH_STRENGTH] ?: 1.0f).coerceIn(0.0f, 2.0f),
+            depthMaterial = prefs[Keys.DEPTH_MATERIAL]?.let {
+                runCatching { DepthMaterial.valueOf(it) }.getOrNull()
+            } ?: DepthMaterial.SAND,
+            smokeDensity = (prefs[Keys.SMOKE_DENSITY] ?: 0.72f).coerceIn(0.0f, 1.5f),
             showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
             showLyricsOverlay = prefs[Keys.SHOW_LYRICS] ?: true,
             showClockOverlay = prefs[Keys.SHOW_CLOCK] ?: true,
@@ -217,12 +228,16 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.ALBUM_ART_BG] = updated.showAlbumArtBg
             prefs[Keys.INTENSITY] = updated.intensity
             prefs[Keys.SENSITIVITY] = updated.sensitivity
+            prefs[Keys.DRUM_SENSITIVITY] = updated.drumSensitivity.coerceIn(0.3f, 2.5f)
             prefs[Keys.FREQ_TILT] = updated.frequencyTilt
             prefs[Keys.ANIM_SPEED] = updated.animationSpeed
             prefs[Keys.TARGET_FPS] = validFps
             prefs[Keys.GLOW_BLUR] = updated.glowBlur.coerceIn(0f, 1f)
             prefs[Keys.BRIGHTNESS] = updated.brightness
             prefs[Keys.TRANSPARENCY] = updated.transparency
+            prefs[Keys.DEPTH_STRENGTH] = updated.depthStrength.coerceIn(0.0f, 2.0f)
+            prefs[Keys.DEPTH_MATERIAL] = updated.depthMaterial.name
+            prefs[Keys.SMOKE_DENSITY] = updated.smokeDensity.coerceIn(0.0f, 1.5f)
             prefs[Keys.SHOW_TRACK] = updated.showTrackOverlay
             prefs[Keys.SHOW_LYRICS] = updated.showLyricsOverlay
             prefs[Keys.SHOW_CLOCK] = updated.showClockOverlay

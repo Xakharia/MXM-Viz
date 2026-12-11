@@ -105,6 +105,7 @@ import androidx.core.content.ContextCompat
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
+import com.example.model.DepthMaterial
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricsUiState
 import com.example.model.ModernLyricAnimationStyle
@@ -488,6 +489,7 @@ fun VisualizerScreen(
         ModalBottomSheet(onDismissRequest = { showCustomizeSheet = false }) {
             VisualizerCustomizationSheet(
                 config = config,
+                frame = frame,
                 albumColors = albumColors,
                 onUpdateConfig = onUpdateConfig
             )
@@ -551,13 +553,18 @@ private fun VisualizerStageCard(
 
     Surface(
         modifier = modifier
+            .depthTwoFingerTiltGesture(config.activeStyle.isDepthStage)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragAccumulator = 0f },
                     onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
                     onDragEnd = {
-                        if (dragAccumulator > 64f) onCycleVisualizer(-1)
-                        else if (dragAccumulator < -64f) onCycleVisualizer(1)
+                        val suppressTwoFingerRelease =
+                            config.activeStyle.isDepthStage && DepthTiltController.isRecentMultiTouch()
+                        if (!suppressTwoFingerRelease) {
+                            if (dragAccumulator > 64f) onCycleVisualizer(-1)
+                            else if (dragAccumulator < -64f) onCycleVisualizer(1)
+                        }
                         dragAccumulator = 0f
                     }
                 )
@@ -628,6 +635,14 @@ private fun VisualizerStageCard(
                         }
                     }
                 }
+            } else if (config.activeStyle.isDepthStage) {
+                DepthVisualizerSurface(
+                    frameProvider = frameProvider,
+                    config = config,
+                    albumBitmap = albumBitmap,
+                    albumColors = albumColors,
+                    modifier = Modifier.fillMaxSize()
+                )
             } else {
                 if (config.showAlbumArtBg &&
                     albumBitmap != null &&
@@ -849,7 +864,11 @@ private fun VisualizerStageCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DrumIndicatorStrip(frame = frameProvider(), compact = true)
                         EnergyBadge("BASS", bass, MaterialTheme.colorScheme.primary)
                         EnergyBadge("MID", mid, MaterialTheme.colorScheme.secondary)
                         EnergyBadge("HIGH", treble, MaterialTheme.colorScheme.tertiary)
@@ -857,6 +876,87 @@ private fun VisualizerStageCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun DrumIndicatorStrip(
+    frame: AudioAnalysisFrame,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DrumIndicatorLed(
+            label = if (compact) "K" else "KICK",
+            intensity = frame.kick,
+            activeColor = Color(0xFFFF3D57),
+            compact = compact,
+            modifier = Modifier.testTag("kick_indicator_light")
+        )
+        DrumIndicatorLed(
+            label = if (compact) "S" else "SNARE",
+            intensity = frame.snare,
+            activeColor = Color(0xFF00E5FF),
+            compact = compact,
+            modifier = Modifier.testTag("snare_indicator_light")
+        )
+        DrumIndicatorLed(
+            label = if (compact) "H" else "HAT",
+            intensity = frame.hat,
+            activeColor = Color(0xFFFFD54F),
+            compact = compact,
+            modifier = Modifier.testTag("hat_indicator_light")
+        )
+    }
+}
+
+@Composable
+private fun DrumIndicatorLed(
+    label: String,
+    intensity: Float,
+    activeColor: Color,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val level = intensity.coerceIn(0f, 1f)
+    val litColor = if (level > 0.08f) {
+        activeColor.copy(alpha = (0.35f + level * 0.65f).coerceIn(0f, 1f))
+    } else {
+        Color.White.copy(alpha = 0.14f)
+    }
+    Row(
+        modifier = modifier
+            .background(
+                color = if (compact) Color.Black.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.06f),
+                shape = RoundedCornerShape(50)
+            )
+            .border(
+                width = 1.dp,
+                color = if (level > 0.2f) activeColor.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(50)
+            )
+            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 3.dp else 5.dp)
+            .semantics { contentDescription = "$label drum indicator" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (compact) 7.dp else 9.dp)
+                .clip(CircleShape)
+                .background(litColor)
+        )
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = if (compact) 9.sp else 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (level > 0.2f) activeColor else Color.White.copy(alpha = 0.72f)
+        )
     }
 }
 
@@ -1001,6 +1101,7 @@ private fun StyleSelectorSection(
 @Composable
 private fun VisualizerCustomizationSheet(
     config: VisualizerConfig,
+    frame: AudioAnalysisFrame,
     albumColors: Pair<Color?, Color?>,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit
 ) {
@@ -1047,6 +1148,34 @@ private fun VisualizerCustomizationSheet(
         SliderParam("Sensitivity", config.sensitivity, 0.3f..2.5f) { v ->
             onUpdateConfig { it.copy(sensitivity = v) }
         }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Drum Onset Detection", style = MaterialTheme.typography.labelLarge)
+                    DrumIndicatorStrip(frame = frame, compact = false)
+                }
+                SliderParam(
+                    label = "Drum Sensitivity",
+                    value = config.drumSensitivity,
+                    range = 0.3f..2.5f,
+                    sliderModifier = Modifier.testTag("drum_sensitivity_slider")
+                ) { v ->
+                    onUpdateConfig { it.copy(drumSensitivity = v) }
+                }
+            }
+        }
         SliderParam("Frequency Response Tilt", config.frequencyTilt, -1.0f..1.0f) { v ->
             onUpdateConfig { it.copy(frequencyTilt = v) }
         }
@@ -1058,6 +1187,38 @@ private fun VisualizerCustomizationSheet(
         }
         SliderParam("Transparency", config.transparency, 0.2f..1.0f) { v ->
             onUpdateConfig { it.copy(transparency = v) }
+        }
+        SliderParam(
+            label = "Depth Strength",
+            value = config.depthStrength,
+            range = 0.0f..2.0f,
+            sliderModifier = Modifier.testTag("depth_strength_slider")
+        ) { v ->
+            onUpdateConfig { it.copy(depthStrength = v) }
+        }
+        Text("Depth Material", style = MaterialTheme.typography.labelLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DepthMaterial.entries.forEach { mat ->
+                FilterChip(
+                    selected = config.depthMaterial == mat,
+                    onClick = { onUpdateConfig { it.copy(depthMaterial = mat) } },
+                    label = { Text(mat.label, maxLines = 1) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("sheet_depth_material_${mat.name}")
+                )
+            }
+        }
+        SliderParam(
+            label = "Smoke Density",
+            value = config.smokeDensity,
+            range = 0.0f..1.5f,
+            sliderModifier = Modifier.testTag("smoke_density_slider")
+        ) { v ->
+            onUpdateConfig { it.copy(smokeDensity = v) }
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -1076,7 +1237,13 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 }
 
 @Composable
-private fun SliderParam(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+private fun SliderParam(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    sliderModifier: Modifier = Modifier,
+    onChange: (Float) -> Unit
+) {
     Column {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
@@ -1086,7 +1253,7 @@ private fun SliderParam(label: String, value: Float, range: ClosedFloatingPointR
                 color = MaterialTheme.colorScheme.primary
             )
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = sliderModifier)
     }
 }
 
@@ -1312,13 +1479,18 @@ private fun FullscreenVisualizerStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .depthTwoFingerTiltGesture(config.activeStyle.isDepthStage)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccum = 0f },
                         onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
                         onDragEnd = {
-                            if (dragAccum > 64f) onCycleVisualizer(-1)
-                            else if (dragAccum < -64f) onCycleVisualizer(1)
+                            val suppressTwoFingerRelease =
+                                config.activeStyle.isDepthStage && DepthTiltController.isRecentMultiTouch()
+                            if (!suppressTwoFingerRelease) {
+                                if (dragAccum > 64f) onCycleVisualizer(-1)
+                                else if (dragAccum < -64f) onCycleVisualizer(1)
+                            }
                             dragAccum = 0f
                         }
                     )
@@ -1360,6 +1532,14 @@ private fun FullscreenVisualizerStage(
                 LoopedVideoBackgroundSurface(
                     video = config.activeVideo(),
                     trackMotion = config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.cinemaMatchVideoMotion,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (config.activeStyle.isDepthStage) {
+                DepthVisualizerSurface(
+                    frameProvider = frameProvider,
+                    config = config,
+                    albumBitmap = albumBitmap,
+                    albumColors = albumColors,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

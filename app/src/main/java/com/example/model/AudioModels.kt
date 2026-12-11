@@ -62,6 +62,12 @@ data class AudioAnalysisFrame(
     val leftRmsLevel: Float = 0f,
     val rightRmsLevel: Float = 0f,
     val isTrueStereo: Boolean = false,
+    val kick: Float = 0f,
+    val snare: Float = 0f,
+    val hat: Float = 0f,
+    val kickCount: Int = 0,
+    val snareCount: Int = 0,
+    val hatCount: Int = 0,
     val timestampMs: Long = System.currentTimeMillis()
 ) {
     override fun equals(other: Any?): Boolean {
@@ -74,7 +80,13 @@ data class AudioAnalysisFrame(
             rightDb == other.rightDb &&
             leftRmsDb == other.leftRmsDb &&
             rightRmsDb == other.rightRmsDb &&
-            isTrueStereo == other.isTrueStereo
+            isTrueStereo == other.isTrueStereo &&
+            kick == other.kick &&
+            snare == other.snare &&
+            hat == other.hat &&
+            kickCount == other.kickCount &&
+            snareCount == other.snareCount &&
+            hatCount == other.hatCount
     }
 
     override fun hashCode(): Int {
@@ -84,6 +96,12 @@ data class AudioAnalysisFrame(
         result = 31 * result + rightDb.hashCode()
         result = 31 * result + leftRmsDb.hashCode()
         result = 31 * result + rightRmsDb.hashCode()
+        result = 31 * result + kick.hashCode()
+        result = 31 * result + snare.hashCode()
+        result = 31 * result + hat.hashCode()
+        result = 31 * result + kickCount
+        result = 31 * result + snareCount
+        result = 31 * result + hatCount
         return result
     }
 }

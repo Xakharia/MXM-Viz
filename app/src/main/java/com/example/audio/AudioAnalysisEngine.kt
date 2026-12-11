@@ -44,6 +44,7 @@ class AudioAnalysisEngine(private val context: Context) {
     val hasActiveProjection: StateFlow<Boolean> = _hasActiveProjection.asStateFlow()
 
     @Volatile var sensitivity: Float = 1.1f
+    @Volatile var drumSensitivity: Float = 1.0f
     @Volatile var frequencyTilt: Float = 0.0f
 
     private var captureJob: Job? = null
@@ -58,7 +59,8 @@ class AudioAnalysisEngine(private val context: Context) {
                 length = length,
                 channels = channels,
                 sensitivity = sensitivity,
-                frequencyTilt = frequencyTilt
+                frequencyTilt = frequencyTilt,
+                drumSensitivity = drumSensitivity
             )
         }
     }
@@ -122,8 +124,15 @@ class AudioAnalysisEngine(private val context: Context) {
                 "Output Mix Active (Stereo)"
             }
             captureJob = scope.launch {
-                val fft = ByteArray(vis.captureSize)
-                val wave = ByteArray(vis.captureSize)
+                val captureSize = vis.captureSize
+                val rawRate = runCatching { vis.samplingRate }.getOrDefault(44_100_000)
+                val visSampleRateHz = when {
+                    rawRate >= 1_000_000 -> rawRate / 1000f
+                    rawRate in 8_000..192_000 -> rawRate.toFloat()
+                    else -> 44100f
+                }
+                val fft = ByteArray(captureSize)
+                val wave = ByteArray(captureSize)
                 val peakRms = Visualizer.MeasurementPeakRms()
                 while (isActive) {
                     val r1 = vis.getFft(fft)
@@ -146,7 +155,10 @@ class AudioAnalysisEngine(private val context: Context) {
                             sensitivity = sensitivity,
                             frequencyTilt = frequencyTilt,
                             measuredPeakDb = measuredPeakDb,
-                            measuredRmsDb = measuredRmsDb
+                            measuredRmsDb = measuredRmsDb,
+                            sampleRateHz = visSampleRateHz,
+                            fftCaptureSize = captureSize,
+                            drumSensitivity = drumSensitivity
                         )
                     }
                     delay(16)
@@ -234,7 +246,8 @@ class AudioAnalysisEngine(private val context: Context) {
                             length = read,
                             channels = channelCount,
                             sensitivity = sensitivity,
-                            frequencyTilt = frequencyTilt
+                            frequencyTilt = frequencyTilt,
+                            drumSensitivity = drumSensitivity
                         )
                     }
                 }
@@ -307,7 +320,8 @@ class AudioAnalysisEngine(private val context: Context) {
                             length = read,
                             channels = channelCount,
                             sensitivity = sensitivity,
-                            frequencyTilt = frequencyTilt
+                            frequencyTilt = frequencyTilt,
+                            drumSensitivity = drumSensitivity
                         )
                     }
                 }

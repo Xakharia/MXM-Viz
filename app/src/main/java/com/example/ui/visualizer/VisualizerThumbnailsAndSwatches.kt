@@ -341,18 +341,61 @@ private fun renderStaticStyleThumbnail(
         size = Size(widthPx.toFloat(), heightPx.toFloat())
     ) {
         drawRect(color = bgColor, size = size)
-        renderVisualizerFrame(
-            frame = sampleFrame,
-            config = previewConfig,
-            phase = 1.35f,
-            peaks = peaks,
-            albumPrimary = albumPrimary,
-            albumSecondary = albumSecondary,
-            albumImageBitmap = null,
-            isGlowPass = false
-        )
+        if (style == VisualizerStyle.DEPTH_STAGE) {
+            drawDepthStageThumbnail(
+                primary = albumPrimary ?: Color(previewConfig.customAccentHex),
+                secondary = albumSecondary ?: Color(0xFF7C4DFF)
+            )
+        } else {
+            renderVisualizerFrame(
+                frame = sampleFrame,
+                config = previewConfig,
+                phase = 1.35f,
+                peaks = peaks,
+                albumPrimary = albumPrimary,
+                albumSecondary = albumSecondary,
+                albumImageBitmap = null,
+                isGlowPass = false
+            )
+        }
     }
     return bitmap
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDepthStageThumbnail(
+    primary: Color,
+    secondary: Color
+) {
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(primary.copy(alpha = 0.28f), secondary.copy(alpha = 0.14f), Color.Transparent),
+            center = Offset(size.width * 0.5f, size.height * 0.45f),
+            radius = size.width * 0.65f
+        )
+    )
+    val cols = 26
+    val rows = 18
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.52f
+    for (r in 0 until rows) {
+        val ny = (r / (rows - 1f)) * 2f - 1f
+        for (c in 0 until cols) {
+            val nx = (c / (cols - 1f)) * 2f - 1f
+            val dist = kotlin.math.sqrt(nx * nx + ny * ny)
+            val elevation = kotlin.math.exp((-dist * dist * 1.45f).toDouble()).toFloat()
+            val persp = 1f / (1f - elevation * 0.24f)
+            val px = cx + nx * size.width * 0.36f * persp
+            val py = cy + ny * size.height * 0.34f * persp - elevation * size.height * 0.10f
+            val t = ((nx + 1f) * 0.5f * 0.7f + (1f - dist).coerceIn(0f, 1f) * 0.3f).coerceIn(0f, 1f)
+            val dotColor = androidx.compose.ui.graphics.lerp(secondary, primary, t)
+                .copy(alpha = (0.35f + elevation * 0.65f).coerceIn(0f, 1f))
+            drawCircle(
+                color = dotColor,
+                radius = 1.8f + elevation * 2.4f,
+                center = Offset(px, py)
+            )
+        }
+    }
 }
 
 private fun buildThumbnailSampleFrame(): AudioAnalysisFrame {

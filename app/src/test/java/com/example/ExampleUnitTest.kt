@@ -29,6 +29,7 @@ import com.example.model.decodeUserVideoItems
 import com.example.model.encodeUserVideoItems
 import com.example.service.MediaSessionBridge
 import com.example.model.CinemaKineticPreset
+import com.example.model.DepthMaterial
 import com.example.model.VideoMotionFrame
 import com.example.ui.lyrics.buildTimedWordPairsForLine
 import com.example.ui.lyrics.buildTimedWordsForLine
@@ -40,6 +41,9 @@ import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.resolveBigLyricColors
 import com.example.ui.lyrics.selectCinemaPresetForLine
 import com.example.ui.theme.toComposeFontFamily
+import com.example.ui.visualizer.DepthAdaptiveQuality
+import com.example.ui.visualizer.DepthFieldProcessor
+import com.example.ui.visualizer.FireSparkSystem
 import com.example.ui.visualizer.computeVideoFillTransform
 import com.example.ui.visualizer.computeVideoMotionEstimate
 import com.example.ui.visualizer.smoothAudioFrame
@@ -56,17 +60,20 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas20UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas21UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(20, styles.size)
-        assertEquals(20, styles.map { it.index }.distinct().size)
+        assertEquals(21, styles.size)
+        assertEquals(21, styles.map { it.index }.distinct().size)
         assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[15])
         assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[16])
         assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[17])
         assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[18])
         assertEquals(VisualizerStyle.VIDEO_BACKGROUND, styles[19])
+        assertEquals(VisualizerStyle.DEPTH_STAGE, styles[20])
         assertEquals(VisualizerCategory.VIDEO, VisualizerStyle.VIDEO_BACKGROUND.category)
+        assertEquals(VisualizerCategory.DEPTH, VisualizerStyle.DEPTH_STAGE.category)
         assertTrue(VisualizerStyle.VIDEO_BACKGROUND.isVideoBackground)
+        assertTrue(VisualizerStyle.DEPTH_STAGE.isDepthStage)
 
         val removedNames = setOf(
             "STORM_VIOLET_ROSE",
@@ -84,14 +91,14 @@ class ExampleUnitTest {
         )
         assertTrue(styles.none { it.name in removedNames })
 
-        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 18, 19), favoritesOnlyMode = false)
-        assertEquals(20, cfgAll.displayableStyles().size)
+        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 18, 20), favoritesOnlyMode = false)
+        assertEquals(21, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
-        assertEquals(listOf(2, 5, 18, 19), cfgFavOnly.displayableStyles().map { it.index })
+        assertEquals(listOf(2, 5, 18, 20), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(20, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(21, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test
@@ -727,5 +734,164 @@ class ExampleUnitTest {
         assertTrue(plan.scales[0] < WordZoomLevel.ZOOM_4X.inactiveScale)
         assertTrue(plan.scales[2] > plan.scales[1])
         assertTrue(plan.scales[2] > plan.scales[0])
+    }
+
+    @Test
+    fun drumDetectionSeparatesKickSnareAndHatWithCooldownsAndUnsmoothedPassThrough() {
+        val fft = FftProcessor(fftSize = 1024, sampleRate = 44100)
+        val silence = ShortArray(1024)
+
+        // Silence never triggers any drum hit
+        val silentFrame1 = fft.processInterleavedPcm16(silence, silence.size, channels = 1, nowMs = 1000L)
+        val silentFrame2 = fft.processInterleavedPcm16(silence, silence.size, channels = 1, nowMs = 1030L)
+        assertEquals(0, silentFrame1.kickCount)
+        assertEquals(0, silentFrame2.snareCount)
+        assertEquals(0, silentFrame2.hatCount)
+        assertEquals(0f, silentFrame2.kick, 0.001f)
+
+        // Kick onset (70 Hz in 35-130 Hz) triggers kick without false-triggering snare
+        val kickPcm = ShortArray(1024) { i ->
+            (sin(2.0 * PI * 70.0 * i / 44100.0) * 28000.0).toInt().toShort()
+        }
+        val kickHit = fft.processInterleavedPcm16(kickPcm, kickPcm.size, channels = 1, nowMs = 1200L)
+        assertEquals(1, kickHit.kickCount)
+        assertEquals(1f, kickHit.kick, 0.001f)
+        assertEquals(0, kickHit.snareCount)
+
+        // Cooldown prevents re-trigger within 180ms; silence after decays kick envelope by elapsed ms
+        val kickDecayed = fft.processInterleavedPcm16(silence, silence.size, channels = 1, nowMs = 1260L)
+        assertEquals(1, kickDecayed.kickCount)
+        assertTrue("Expected kick envelope to decay below 1.0, got ${kickDecayed.kick}", kickDecayed.kick in 0.1f..0.9f)
+
+        // Snare onset requires BOTH 180-400 Hz AND 1200-4000 Hz together (260 Hz + 2400 Hz)
+        val snarePcm = ShortArray(1024) { i ->
+            val low = sin(2.0 * PI * 260.0 * i / 44100.0) * 16000.0
+            val high = sin(2.0 * PI * 2400.0 * i / 44100.0) * 16000.0
+            (low + high).toInt().toShort()
+        }
+        fft.processInterleavedPcm16(silence, silence.size, channels = 1, nowMs = 1400L)
+        val snareHit = fft.processInterleavedPcm16(snarePcm, snarePcm.size, channels = 1, nowMs = 1500L)
+        assertEquals(1, snareHit.snareCount)
+        assertEquals(1f, snareHit.snare, 0.001f)
+
+        // Hi-hat onset (10.5 kHz in 8000-15000 Hz)
+        val hatPcm = ShortArray(1024) { i ->
+            (sin(2.0 * PI * 10500.0 * i / 44100.0) * 24000.0).toInt().toShort()
+        }
+        fft.processInterleavedPcm16(silence, silence.size, channels = 1, nowMs = 1600L)
+        val hatHit = fft.processInterleavedPcm16(hatPcm, hatPcm.size, channels = 1, nowMs = 1650L)
+        assertEquals(1, hatHit.hatCount)
+        assertEquals(1f, hatHit.hat, 0.001f)
+
+        // Separate processFftBytes path preserves independent history & calculates Hz/bin from real capture size
+        val captureSize = 1024
+        val sampleRateHz = 44100f
+        val binHz = sampleRateHz / captureSize.toFloat() // ~43.066 Hz/bin
+        val silentFft = ByteArray(captureSize)
+        val waveActive = ByteArray(captureSize) { idx -> if (idx % 2 == 0) 200.toByte() else 56.toByte() }
+        fft.processFftBytes(silentFft, ByteArray(captureSize) { 128.toByte() }, sampleRateHz = sampleRateHz, fftCaptureSize = captureSize, nowMs = 2000L)
+
+        // Inject bin around 86 Hz (kick bin ~2)
+        val kickBin = (86f / binHz).toInt()
+        val kickFft = ByteArray(captureSize).apply {
+            this[kickBin * 2] = 90.toByte()
+        }
+        val fftKickFrame = fft.processFftBytes(kickFft, waveActive, sampleRateHz = sampleRateHz, fftCaptureSize = captureSize, nowMs = 2250L)
+        assertEquals(1, fftKickFrame.kickCount)
+        assertEquals(1f, fftKickFrame.kick, 0.001f)
+
+        // Inject high hat bin around 10,000 Hz
+        val hatBin = (10000f / binHz).toInt()
+        val hatFft = ByteArray(captureSize).apply {
+            this[hatBin * 2] = 90.toByte()
+        }
+        val fftHatFrame = fft.processFftBytes(hatFft, waveActive, sampleRateHz = sampleRateHz, fftCaptureSize = captureSize, nowMs = 2350L)
+        assertEquals(1, fftHatFrame.hatCount)
+        assertEquals(1f, fftHatFrame.hat, 0.001f)
+
+        // smoothAudioFrame must pass drum envelopes & counts through unsmoothed
+        val smoothed = smoothAudioFrame(
+            current = AudioAnalysisFrame(kick = 0f, snare = 0f, hat = 0f, kickCount = 0, snareCount = 0, hatCount = 0),
+            target = AudioAnalysisFrame(kick = 0.92f, snare = 0.77f, hat = 0.64f, kickCount = 4, snareCount = 3, hatCount = 7),
+            dtSec = 1f / 60f
+        )
+        assertEquals(0.92f, smoothed.kick, 0.0001f)
+        assertEquals(0.77f, smoothed.snare, 0.0001f)
+        assertEquals(0.64f, smoothed.hat, 0.0001f)
+        assertEquals(4, smoothed.kickCount)
+        assertEquals(3, smoothed.snareCount)
+        assertEquals(7, smoothed.hatCount)
+    }
+
+    @Test
+    fun depthMeshMaterialsSparksAndAdaptivePerformanceScalingWorkCorrectly() {
+        val cfg = VisualizerConfig()
+        assertEquals(1.0f, cfg.depthStrength, 0.001f)
+        assertEquals(DepthMaterial.SAND, cfg.depthMaterial)
+        assertEquals(0.72f, cfg.smokeDensity, 0.001f)
+        assertEquals(1.0f, cfg.drumSensitivity, 0.001f)
+
+        assertEquals(DepthMaterial.WATER, DepthMaterial.SAND.next())
+        assertEquals(DepthMaterial.FIRE, DepthMaterial.WATER.next())
+        assertEquals(DepthMaterial.SMOKE, DepthMaterial.FIRE.next())
+        assertEquals(DepthMaterial.SAND, DepthMaterial.SMOKE.next())
+
+        // Fallback particle mesh generates 250x250 = 62,500 particles with center bias + blurred brightness
+        val mesh = DepthFieldProcessor.buildParticleMesh(
+            albumBitmap = null,
+            primaryRgb = floatArrayOf(0f, 0.9f, 1f),
+            secondaryRgb = floatArrayOf(0.5f, 0.25f, 1f),
+            gridSide = DepthFieldProcessor.DEFAULT_GRID_SIDE
+        )
+        assertEquals(250, mesh.side)
+        assertEquals(62_500, mesh.particleCount)
+        assertEquals(DepthFieldProcessor.FLOATS_PER_VERTEX, mesh.floatsPerVertex)
+
+        // Blurred luma + center bias gives center higher depth than dark outer corner
+        val side = 32
+        val luma = FloatArray(side * side) { idx ->
+            val x = idx % side
+            val y = idx / side
+            if (x in 12..20 && y in 12..20) 1f else 0.1f
+        }
+        val depthMap = DepthFieldProcessor.estimateDepthFromLumaWithCenterBias(luma, side, blurRadius = 3)
+        val centerDepth = depthMap[(side / 2) * side + (side / 2)]
+        val cornerDepth = depthMap[0]
+        assertTrue("Expected center depth ($centerDepth) > corner depth ($cornerDepth)", centerDepth > cornerDepth + 0.3f)
+
+        // Fire spark system spawns bursts and steps upward + fades
+        val sparks = FireSparkSystem(maxSparks = 32)
+        sparks.spawnBurst(count = 10, depthStrength = 1.0f, intensity = 1.0f)
+        val activeAtStart = sparks.stepAndBuildBuffer(dtSec = 0.016f, phase = 0.1f)
+        assertEquals(10, activeAtStart)
+        val y0 = sparks.vertexBuffer.get(1)
+        val life0 = sparks.vertexBuffer.get(3)
+        sparks.stepAndBuildBuffer(dtSec = 0.25f, phase = 0.4f)
+        val y1 = sparks.vertexBuffer.get(1)
+        val life1 = sparks.vertexBuffer.get(3)
+        assertTrue("Expected spark to rise (y1=$y1 > y0=$y0)", y1 > y0)
+        assertTrue("Expected spark life to fade (life1=$life1 < life0=$life0)", life1 < life0)
+
+        // Section 5 Adaptive Quality drops particle count & smoke layer count on FPS drops, and recovers on smooth FPS
+        val quality = DepthAdaptiveQuality()
+        assertEquals(0, quality.qualityTier)
+        assertEquals(62_500, quality.activeParticleCount(62_500))
+        assertEquals(6, quality.activeSmokeLayers)
+
+        // Simulate sustained slow frames (~22 FPS on 60 FPS target)
+        repeat(150) {
+            quality.recordFrame(frameIntervalMs = 45f, targetFps = 60)
+        }
+        assertEquals(3, quality.qualityTier)
+        assertEquals(15_625, quality.activeParticleCount(62_500))
+        assertEquals(2, quality.activeSmokeLayers)
+
+        // Simulate sustained smooth 60 FPS frames -> steps back up cleanly to Tier 0
+        repeat(800) {
+            quality.recordFrame(frameIntervalMs = 16.5f, targetFps = 60)
+        }
+        assertEquals(0, quality.qualityTier)
+        assertEquals(62_500, quality.activeParticleCount(62_500))
+        assertEquals(6, quality.activeSmokeLayers)
     }
 }

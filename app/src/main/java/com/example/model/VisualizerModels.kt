@@ -13,7 +13,8 @@ enum class VisualizerCategory(val label: String) {
     GEOMETRIC("Geometric"),
     PSYCHEDELIC("Psychedelic"),
     RETRO("Retro 2000s"),
-    VIDEO("Video")
+    VIDEO("Video"),
+    DEPTH("Depth")
 }
 
 enum class VisualizerStyle(
@@ -41,7 +42,8 @@ enum class VisualizerStyle(
     STEREO_LED_HORIZONTAL(16, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
     VFD_STEREO_VU(17, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
     GOLD_WATTS_VU(18, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
-    VIDEO_BACKGROUND(19, "Video Background", VisualizerCategory.VIDEO, "Fullscreen seamless looped video background");
+    VIDEO_BACKGROUND(19, "Video Background", VisualizerCategory.VIDEO, "Fullscreen seamless looped video background"),
+    DEPTH_STAGE(20, "Depth Stage", VisualizerCategory.DEPTH, "OpenGL 3D depth-mapped particle & atmospheric material stage");
 
     val isStereoMeter: Boolean
         get() = this == STEREO_LED_VERTICAL ||
@@ -51,6 +53,9 @@ enum class VisualizerStyle(
 
     val isVideoBackground: Boolean
         get() = this == VIDEO_BACKGROUND
+
+    val isDepthStage: Boolean
+        get() = this == DEPTH_STAGE
 }
 
 @Immutable
@@ -259,6 +264,15 @@ enum class WordZoomLevel(
     fun next(): WordZoomLevel = entries[(ordinal + 1) % entries.size]
 }
 
+enum class DepthMaterial(val label: String) {
+    SAND("Sand"),
+    WATER("Water"),
+    FIRE("Fire"),
+    SMOKE("Smoke");
+
+    fun next(): DepthMaterial = entries[(ordinal + 1) % entries.size]
+}
+
 val ALLOWED_FPS_OPTIONS = listOf(30, 60, 90)
 
 @Immutable
@@ -270,12 +284,16 @@ data class VisualizerConfig(
     val showAlbumArtBg: Boolean = true,
     val intensity: Float = 1.0f,
     val sensitivity: Float = 1.1f,
+    val drumSensitivity: Float = 1.0f,
     val frequencyTilt: Float = 0.0f,
     val animationSpeed: Float = 1.0f,
     val targetFps: Int = 60,
     val glowBlur: Float = 0.72f,
     val brightness: Float = 1.0f,
     val transparency: Float = 0.9f,
+    val depthStrength: Float = 1.0f,
+    val depthMaterial: DepthMaterial = DepthMaterial.SAND,
+    val smokeDensity: Float = 0.72f,
     val showTrackOverlay: Boolean = true,
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,

@@ -465,6 +465,7 @@ fun AAVisualizerRoot(
                             activeSource = activeSource,
                             engineStatus = engineStatus,
                             config = config,
+                            frame = frame,
                             albumColors = albumColors,
                             onSelectInputSource = viewModel::switchInputSource,
                             onPickLocalFile = viewModel::playLocalAudioUri,

@@ -75,7 +75,7 @@ fun VisualizerCanvas(
     albumBitmap: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
-    if (config.activeStyle.isVideoBackground) {
+    if (config.activeStyle.isVideoBackground || config.activeStyle.isDepthStage) {
         Box(modifier = modifier)
         return
     }
@@ -186,7 +186,13 @@ fun smoothAudioFrame(
         mid = smoothScalar(current.mid, target.mid, metricAttack, metricRelease).coerceIn(0f, 1f),
         treble = smoothScalar(current.treble, target.treble, metricAttack, metricRelease).coerceIn(0f, 1f),
         rms = smoothScalar(current.rms, target.rms, metricAttack, metricRelease).coerceIn(0f, 1f),
-        beatIntensity = smoothScalar(current.beatIntensity, target.beatIntensity, metricAttack, 1f - exp(-9f * dt)).coerceIn(0f, 1f)
+        beatIntensity = smoothScalar(current.beatIntensity, target.beatIntensity, metricAttack, 1f - exp(-9f * dt)).coerceIn(0f, 1f),
+        kick = target.kick,
+        snare = target.snare,
+        hat = target.hat,
+        kickCount = target.kickCount,
+        snareCount = target.snareCount,
+        hatCount = target.hatCount
     )
 }
 
@@ -413,7 +419,7 @@ fun DrawScope.renderVisualizerFrame(
         }
     }
 
-    if (glow > 0.05f && isGlowPass && !config.activeStyle.isVideoBackground) {
+    if (glow > 0.05f && isGlowPass && !config.activeStyle.isVideoBackground && !config.activeStyle.isDepthStage) {
         // Soft ambient beat-reactive bloom halo behind the active visualizer
         val center = Offset(size.width * 0.5f, size.height * 0.52f)
         val bloomRadius = min(size.width, size.height) * (0.55f + frame.bass * 0.22f + frame.beatIntensity * 0.14f)
@@ -465,6 +471,7 @@ fun DrawScope.renderVisualizerFrame(
             glow = glow
         )
         VisualizerStyle.VIDEO_BACKGROUND -> Unit
+        VisualizerStyle.DEPTH_STAGE -> Unit
     }
 }
 
