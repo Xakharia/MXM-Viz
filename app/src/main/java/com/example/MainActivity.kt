@@ -457,7 +457,9 @@ fun AAVisualizerRoot(
                             wordGapScale = config.wordGapScale,
                             onSelectWordZoomLevel = viewModel::setWordZoomLevel,
                             onSetWordGapScale = viewModel::setWordGapScale,
-                            onSeekTo = viewModel::seekTo
+                            onSeekTo = viewModel::seekTo,
+                            config = config,
+                            albumBitmap = albumBitmap
                         )
                     }
                     composable(ROUTE_SETTINGS) {
@@ -466,6 +468,9 @@ fun AAVisualizerRoot(
                             engineStatus = engineStatus,
                             config = config,
                             frame = frame,
+                            playback = playback,
+                            lyricsState = lyricsState,
+                            albumBitmap = albumBitmap,
                             albumColors = albumColors,
                             onSelectInputSource = viewModel::switchInputSource,
                             onPickLocalFile = viewModel::playLocalAudioUri,

@@ -12,12 +12,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -61,17 +62,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
@@ -82,16 +81,14 @@ import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
-import com.example.model.VisualizerStyle
 import com.example.ui.lyrics.BigVisualizerLyricsOverlay
 import com.example.ui.lyrics.CinemaKineticLyricsOverlay
 import com.example.ui.lyrics.ModernKineticLyricsOverlay
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.DepthTiltController
-import com.example.ui.visualizer.DepthVisualizerSurface
-import com.example.ui.visualizer.LoopedVideoBackgroundSurface
-import com.example.ui.visualizer.VisualizerCanvas
+import com.example.ui.visualizer.StagePreviewArbitrator
+import com.example.ui.visualizer.VisualizerStageHost
 import com.example.ui.visualizer.depthLyricOverlayTilt
 import com.example.ui.visualizer.depthTwoFingerTiltGesture
 import com.example.ui.visualizer.smoothAudioFrame
@@ -158,7 +155,10 @@ fun CarDashboardScreen(
     var showHud by remember { mutableStateOf(true) }
     var showTopBar by remember { mutableStateOf(true) }
     var topBarInteractionTick by remember { mutableIntStateOf(0) }
+    var playerMenuInteractionTick by remember { mutableIntStateOf(0) }
+    var isPlayerMenuIdle by remember { mutableStateOf(false) }
     var dismissedStereoCapturePrompt by remember { mutableStateOf(false) }
+    val hasActivePreview by StagePreviewArbitrator.hasActivePreview.collectAsStateWithLifecycle()
 
     val projectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -229,6 +229,19 @@ fun CarDashboardScreen(
         }
     }
 
+    LaunchedEffect(playerMenuInteractionTick, showHud, isFullscreen) {
+        isPlayerMenuIdle = false
+        if (showHud) {
+            delay(5_000L)
+            isPlayerMenuIdle = true
+        }
+    }
+    val playerMenuAlpha by animateFloatAsState(
+        targetValue = if (isPlayerMenuIdle) 0.20f else 1.0f,
+        animationSpec = tween(durationMillis = 550),
+        label = "playerMenuIdleAlpha"
+    )
+
     LaunchedEffect(volumeBannerPercent) {
         if (volumeBannerPercent != null) {
             delay(1600)
@@ -298,14 +311,18 @@ fun CarDashboardScreen(
                     val landscapeMaxW = (maxWidth * 0.44f).coerceAtLeast(180.dp)
                     val landscapeMaxH = (maxHeight * 0.44f).coerceAtLeast(110.dp)
 
+                    val allowTiltGesture = config.activeStyle.isDepthFamily ||
+                        (config.activeStyle.isStereoMeter && config.stereo3dDepthEnabled) ||
+                        (config.showLyricsOverlay && lyricsState.lyrics != null)
+
                     val visualizerTouchBox: @Composable (Modifier) -> Unit = { boxModifier ->
                         Box(
                             modifier = boxModifier
                                 .fillMaxWidth()
                                 .clipToBounds()
                                 .testTag("visualizer_touch_surface")
-                                .depthTwoFingerTiltGesture(config.activeStyle.isDepthStage)
-                                .pointerInput(config.styleIndex, config.favoritesOnlyMode) {
+                                .depthTwoFingerTiltGesture(allowTiltGesture)
+                                .pointerInput(config.styleIndex, config.favoritesOnlyMode, allowTiltGesture) {
                                     detectDragGestures(
                                         onDragStart = {
                                             totalDx = 0f
@@ -329,7 +346,7 @@ fun CarDashboardScreen(
                                         },
                                         onDragEnd = {
                                             val suppressTwoFingerRelease =
-                                                config.activeStyle.isDepthStage && DepthTiltController.isRecentMultiTouch()
+                                                allowTiltGesture && DepthTiltController.isRecentMultiTouch()
                                             if (!suppressTwoFingerRelease && abs(totalDx) > abs(totalDy) && abs(totalDx) > 64f) {
                                                 val delta = if (totalDx < 0f) 1 else -1
                                                 onCycleVisualizer(delta)
@@ -356,6 +373,7 @@ fun CarDashboardScreen(
                                             showHud = !showHud
                                             if (showHud) {
                                                 topBarInteractionTick++
+                                                playerMenuInteractionTick++
                                             }
                                         },
                                         onDoubleTap = { offset ->
@@ -384,46 +402,21 @@ fun CarDashboardScreen(
                                     )
                                 }
                         ) {
-                            if (config.activeStyle.isVideoBackground) {
-                                LoopedVideoBackgroundSurface(
-                                    video = config.activeVideo(),
-                                    trackMotion = config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.cinemaMatchVideoMotion,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else if (config.activeStyle.isDepthStage) {
-                                DepthVisualizerSurface(
-                                    frameProvider = { renderedFrameState.value },
-                                    config = config,
-                                    albumBitmap = albumBitmap,
-                                    albumColors = albumColors,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                if (config.showAlbumArtBg &&
-                                    albumBitmap != null &&
-                                    !config.useOledBlackBg &&
-                                    config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
-                                    config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
-                                ) {
-                                    Image(
-                                        bitmap = albumBitmap.asImageBitmap(),
-                                        contentDescription = "Album artwork backdrop",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize().alpha(0.22f)
-                                    )
-                                }
-
-                                VisualizerCanvas(
-                                    frameProvider = { renderedFrameState.value },
-                                    config = config,
-                                    phaseProvider = { phaseState.floatValue },
-                                    peaks = peaks,
-                                    albumPrimary = albumColors.first,
-                                    albumSecondary = albumColors.second,
-                                    albumBitmap = albumBitmap,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
+                            VisualizerStageHost(
+                                frameProvider = { renderedFrameState.value },
+                                config = config,
+                                phaseProvider = { phaseState.floatValue },
+                                peaks = peaks,
+                                albumBitmap = albumBitmap,
+                                albumColors = albumColors,
+                                playback = playback,
+                                lyricsState = lyricsState,
+                                compactLyrics = false,
+                                trackVideoMotion = config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.cinemaMatchVideoMotion,
+                                isFullscreenStage = true,
+                                paused = hasActivePreview,
+                                modifier = Modifier.fillMaxSize()
+                            )
 
                             if (config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
                                 config.showBigVisualizerLyrics &&
@@ -445,16 +438,13 @@ fun CarDashboardScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .depthLyricOverlayTilt(
-                                            enabled = config.activeStyle.isDepthStage,
+                                            enabled = true,
                                             depthStrength = config.depthStrength
                                         )
                                 )
                             }
 
-                            val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
-                                config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
-                                config.activeStyle == VisualizerStyle.VFD_STEREO_VU ||
-                                config.activeStyle == VisualizerStyle.GOLD_WATTS_VU
+                            val isStereoStyle = config.activeStyle.isStereoMeter
                             if (showHud &&
                                 isStereoStyle &&
                                 activeSource == AudioInputSource.EXTERNAL_SESSION &&
@@ -603,7 +593,7 @@ fun CarDashboardScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .depthLyricOverlayTilt(
-                                            enabled = config.activeStyle.isDepthStage,
+                                            enabled = true,
                                             depthStrength = config.depthStrength
                                         )
                                 ) {
@@ -695,16 +685,20 @@ fun CarDashboardScreen(
                                 CarAutoTopBar(
                                     config = config,
                                     isFullscreen = isFullscreen,
+                                    glassStyleEnabled = config.playerMenuGlassEnabled,
                                     onToggleFavorite = { idx ->
                                         topBarInteractionTick++
+                                        playerMenuInteractionTick++
                                         onToggleFavorite(idx)
                                     },
                                     onSetFavoritesOnly = { enabled ->
                                         topBarInteractionTick++
+                                        playerMenuInteractionTick++
                                         onSetFavoritesOnly(enabled)
                                     },
                                     onToggleFullscreen = {
                                         topBarInteractionTick++
+                                        playerMenuInteractionTick++
                                         onSetFullscreen(!isFullscreen)
                                     },
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -725,6 +719,9 @@ fun CarDashboardScreen(
                                     playback = playback,
                                     activeSource = activeSource,
                                     albumBitmap = albumBitmap,
+                                    glassStyleEnabled = config.playerMenuGlassEnabled,
+                                    playerMenuAlpha = playerMenuAlpha,
+                                    onPlayerMenuInteract = { playerMenuInteractionTick++ },
                                     onPrevTrack = onPrevTrack,
                                     onTogglePlayPause = onTogglePlayPause,
                                     onNextTrack = onNextTrack,
@@ -748,16 +745,20 @@ fun CarDashboardScreen(
                                 CarAutoTopBar(
                                     config = config,
                                     isFullscreen = isFullscreen,
+                                    glassStyleEnabled = config.playerMenuGlassEnabled,
                                     onToggleFavorite = { idx ->
                                         topBarInteractionTick++
+                                        playerMenuInteractionTick++
                                         onToggleFavorite(idx)
                                     },
                                     onSetFavoritesOnly = { enabled ->
                                         topBarInteractionTick++
+                                        playerMenuInteractionTick++
                                         onSetFavoritesOnly(enabled)
                                     },
                                     onToggleFullscreen = {
                                         topBarInteractionTick++
+                                        playerMenuInteractionTick++
                                         onSetFullscreen(!isFullscreen)
                                     },
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -776,7 +777,7 @@ fun CarDashboardScreen(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .depthLyricOverlayTilt(
-                                                enabled = config.activeStyle.isDepthStage,
+                                                enabled = true,
                                                 depthStrength = config.depthStrength
                                             )
                                     ) {
@@ -849,6 +850,9 @@ fun CarDashboardScreen(
                                     allLines = lyricsState.lyrics?.lines.orEmpty(),
                                     syncOffsetMs = lyricsState.syncOffsetMs,
                                     isSyncedLyrics = lyricsState.lyrics?.isSynced == true,
+                                    glassStyleEnabled = config.playerMenuGlassEnabled,
+                                    playerMenuAlpha = playerMenuAlpha,
+                                    onPlayerMenuInteract = { playerMenuInteractionTick++ },
                                     onPrevTrack = onPrevTrack,
                                     onTogglePlayPause = onTogglePlayPause,
                                     onNextTrack = onNextTrack,

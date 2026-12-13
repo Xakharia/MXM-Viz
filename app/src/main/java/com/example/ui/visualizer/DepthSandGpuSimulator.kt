@@ -234,7 +234,7 @@ internal class DepthSandGpuSimulator(
         GLES20.glUseProgram(integrateProgram)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uDt"), dt)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uDepthStrength"), params.depthStrength)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uPlaneScale"), params.planeScale)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(integrateProgram, "uPlaneScale"), params.planeScale, params.planeScaleY)
         GLES20.glUniform3f(GLES20.glGetUniformLocation(integrateProgram, "uGravity"), params.gravityX, params.gravityY, params.gravityZ)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uWeight"), params.weight)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uThickness"), params.thickness)
@@ -259,7 +259,7 @@ internal class DepthSandGpuSimulator(
             GLES31.glMemoryBarrier(GLES31.GL_SHADER_STORAGE_BARRIER_BIT)
 
             GLES20.glUseProgram(collideProgram)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(collideProgram, "uPlaneScale"), params.planeScale)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(collideProgram, "uPlaneScale"), params.planeScale, params.planeScaleY)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(collideProgram, "uThickness"), params.thickness)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(collideProgram, "uMaxGrains"), maxGrains)
             GLES31.glDispatchCompute(grainGroups, 1, 1)
@@ -268,7 +268,7 @@ internal class DepthSandGpuSimulator(
             GLES20.glUseProgram(applyPbdProgram)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(applyPbdProgram, "uDt"), dt)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(applyPbdProgram, "uDepthStrength"), params.depthStrength)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(applyPbdProgram, "uPlaneScale"), params.planeScale)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(applyPbdProgram, "uPlaneScale"), params.planeScale, params.planeScaleY)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(applyPbdProgram, "uMaxGrains"), maxGrains)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(applyPbdProgram, "uHeightSide"), heightFieldSide)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(applyPbdProgram, "uHeightTex"), 1)
@@ -406,7 +406,7 @@ internal class DepthSandGpuSimulator(
 
             uniform float uDt;
             uniform float uDepthStrength;
-            uniform float uPlaneScale;
+            uniform vec2 uPlaneScale;
             uniform vec3 uGravity;
             uniform float uWeight;
             uniform float uThickness;
@@ -426,8 +426,8 @@ internal class DepthSandGpuSimulator(
                 Grain g = grains[idx];
                 if (g.meta.z < 0.5) return;
 
-                float effPlane = max(0.1, uPlaneScale);
-                float invPlane = 1.0 / effPlane;
+                vec2 effPlane = max(vec2(0.1), uPlaneScale);
+                vec2 invPlane = 1.0 / effPlane;
                 float gravAccel = 3.25 * uWeight;
 
                 prevPos[idx] = g.posRadius;
@@ -473,24 +473,24 @@ internal class DepthSandGpuSimulator(
                 float hR = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x + eps, g.posRadius.y).x * uDepthStrength * 0.58;
                 float hD = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x, g.posRadius.y - eps).x * uDepthStrength * 0.58;
                 float hU = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x, g.posRadius.y + eps).x * uDepthStrength * 0.58;
-                float wStep = max(0.0001, 2.0 * eps * effPlane);
-                vec3 surfN = normalize(vec3(-(hR - hL) / wStep, -(hU - hD) / wStep, 1.0));
+                vec2 wStep = max(vec2(0.0001), 2.0 * eps * effPlane);
+                vec3 surfN = normalize(vec3(-(hR - hL) / wStep.x, -(hU - hD) / wStep.y, 1.0));
 
-                g.posRadius.x += vel.x * invPlane * uDt;
-                g.posRadius.y += vel.y * invPlane * uDt;
+                g.posRadius.x += vel.x * invPlane.x * uDt;
+                g.posRadius.y += vel.y * invPlane.y * uDt;
                 g.posRadius.z += vel.z * uDt;
 
                 // Resolve surface collision along 3D surface normal N
                 float signedDist = (g.posRadius.z - surfZ) * surfN.z;
                 if (signedDist <= g.posRadius.w) {
                     float pen = g.posRadius.w - signedDist;
-                    g.posRadius.x += surfN.x * pen * invPlane;
-                    g.posRadius.y += surfN.y * pen * invPlane;
+                    g.posRadius.x += surfN.x * pen * invPlane.x;
+                    g.posRadius.y += surfN.y * pen * invPlane.y;
                     g.posRadius.z += surfN.z * pen;
 
                     vec3 deltaW = vec3(
-                        (g.posRadius.x - prevPos[idx].x) * effPlane,
-                        (g.posRadius.y - prevPos[idx].y) * effPlane,
+                        (g.posRadius.x - prevPos[idx].x) * effPlane.x,
+                        (g.posRadius.y - prevPos[idx].y) * effPlane.y,
                         g.posRadius.z - prevPos[idx].z
                     );
                     vec3 tanD = deltaW - dot(deltaW, surfN) * surfN;
@@ -510,8 +510,8 @@ internal class DepthSandGpuSimulator(
                             }
                         } else {
                             float slipScale = max(0.0, 1.0 - (muD * normalDisp) / tanMag);
-                            g.posRadius.x = prevPos[idx].x + tanD.x * slipScale * invPlane;
-                            g.posRadius.y = prevPos[idx].y + tanD.y * slipScale * invPlane;
+                            g.posRadius.x = prevPos[idx].x + tanD.x * slipScale * invPlane.x;
+                            g.posRadius.y = prevPos[idx].y + tanD.y * slipScale * invPlane.y;
                             g.posRadius.z = prevPos[idx].z + tanD.z * slipScale;
                         }
                     }
@@ -564,7 +564,7 @@ internal class DepthSandGpuSimulator(
             layout(std430, binding = 3) buffer CellHeads { int cellHead[]; };
             layout(std430, binding = 4) buffer NextGrain { int nextGrain[]; };
 
-            uniform float uPlaneScale;
+            uniform vec2 uPlaneScale;
             uniform float uThickness;
             uniform int uMaxGrains;
 
@@ -577,8 +577,8 @@ internal class DepthSandGpuSimulator(
                     return;
                 }
 
-                float effPlane = max(0.1, uPlaneScale);
-                float invPlane = 1.0 / effPlane;
+                vec2 effPlane = max(vec2(0.1), uPlaneScale);
+                vec2 invPlane = 1.0 / effPlane;
                 float muS = clamp(0.36 * uThickness, 0.08, 1.05);
                 float muD = clamp(0.22 * uThickness, 0.05, 0.80);
 
@@ -603,8 +603,8 @@ internal class DepthSandGpuSimulator(
                                 Grain o = grains[j];
                                 if (o.meta.z > 0.5) {
                                     vec3 dW = vec3(
-                                        (g.posRadius.x - o.posRadius.x) * effPlane,
-                                        (g.posRadius.y - o.posRadius.y) * effPlane,
+                                        (g.posRadius.x - o.posRadius.x) * effPlane.x,
+                                        (g.posRadius.y - o.posRadius.y) * effPlane.y,
                                         g.posRadius.z - o.posRadius.z
                                     );
                                     float minD = g.posRadius.w + o.posRadius.w;
@@ -619,8 +619,8 @@ internal class DepthSandGpuSimulator(
 
                                         vec3 oPrev = prevPos[j].xyz;
                                         vec3 rel = vec3(
-                                            ((g.posRadius.x - pPrev.x) - (o.posRadius.x - oPrev.x)) * effPlane,
-                                            ((g.posRadius.y - pPrev.y) - (o.posRadius.y - oPrev.y)) * effPlane,
+                                            ((g.posRadius.x - pPrev.x) - (o.posRadius.x - oPrev.x)) * effPlane.x,
+                                            ((g.posRadius.y - pPrev.y) - (o.posRadius.y - oPrev.y)) * effPlane.y,
                                             (g.posRadius.z - pPrev.z) - (o.posRadius.z - oPrev.z)
                                         );
                                         vec3 tanD = rel - dot(rel, n) * n;
@@ -632,7 +632,7 @@ internal class DepthSandGpuSimulator(
                                             push -= tanD * fric;
                                         }
 
-                                        totalCorr += vec3(push.x * invPlane, push.y * invPlane, push.z);
+                                        totalCorr += vec3(push.x * invPlane.x, push.y * invPlane.y, push.z);
                                         count += 1.0;
                                     }
                                 }
@@ -659,7 +659,7 @@ internal class DepthSandGpuSimulator(
 
             uniform float uDt;
             uniform float uDepthStrength;
-            uniform float uPlaneScale;
+            uniform vec2 uPlaneScale;
             uniform int uMaxGrains;
             uniform int uHeightSide;
             uniform sampler2D uHeightTex;
@@ -672,7 +672,7 @@ internal class DepthSandGpuSimulator(
                 Grain g = grains[idx];
                 if (g.meta.z < 0.5) return;
 
-                float effPlane = max(0.1, uPlaneScale);
+                vec2 effPlane = max(vec2(0.1), uPlaneScale);
                 g.posRadius.xyz += corr[idx].xyz;
                 g.posRadius.xy = clamp(g.posRadius.xy, vec2(-0.98), vec2(0.98));
 
@@ -686,8 +686,8 @@ internal class DepthSandGpuSimulator(
                 float invDt = 1.0 / max(0.004, uDt);
                 vec3 pPrev = prevPos[idx].xyz;
                 vec3 newVel = vec3(
-                    (g.posRadius.x - pPrev.x) * effPlane * invDt,
-                    (g.posRadius.y - pPrev.y) * effPlane * invDt,
+                    (g.posRadius.x - pPrev.x) * effPlane.x * invDt,
+                    (g.posRadius.y - pPrev.y) * effPlane.y * invDt,
                     (g.posRadius.z - pPrev.z) * invDt
                 );
                 float wallEps = 0.00005;

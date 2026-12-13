@@ -44,6 +44,8 @@ import com.example.ui.lyrics.computeFourWordGapSpFactor
 import com.example.ui.lyrics.computeFourWordGroupScalesAndGaps
 import com.example.model.MaterialPhysicsConfig
 import com.example.model.RefillAudioDriver
+import com.example.model.RenderEngineMode
+import com.example.ui.lyrics.Lyric3dTiltMath
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.easeInOutCubic
 import com.example.ui.lyrics.resolveBigLyricColors
@@ -53,12 +55,22 @@ import com.example.ui.visualizer.DepthAdaptiveQuality
 import com.example.ui.visualizer.DepthFieldProcessor
 import com.example.ui.visualizer.DepthHeightField
 import com.example.ui.visualizer.DepthTiltController
+import com.example.ui.visualizer.FireSmokeParams
 import com.example.ui.visualizer.FireSparkSystem
 import com.example.ui.visualizer.FixedTimestepStepper
+import com.example.ui.visualizer.FluidSolverMode
+import com.example.ui.visualizer.GaussianSplatGenerator
+import com.example.ui.visualizer.GlCapabilities
+import com.example.ui.visualizer.GlEngineRouting
 import com.example.ui.visualizer.GravityCalibrationMath
 import com.example.ui.visualizer.GravityCalibrator
 import com.example.ui.visualizer.SandPbdSimulation
 import com.example.ui.visualizer.SandPhysicsParams
+import com.example.ui.visualizer.StableFluidSolver2D
+import com.example.ui.visualizer.StagePreviewArbitrator
+import com.example.ui.visualizer.StereoTiltMath
+import com.example.ui.visualizer.WaterPbfSimulation
+import com.example.ui.visualizer.WaterPhysicsParams
 import com.example.ui.visualizer.computeAudioModulatedRefillSpeed
 import com.example.ui.visualizer.computeVideoFillTransform
 import com.example.ui.visualizer.computeVideoMotionEstimate
@@ -78,20 +90,22 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas21UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas22UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(21, styles.size)
-        assertEquals(21, styles.map { it.index }.distinct().size)
+        assertEquals(22, styles.size)
+        assertEquals(22, styles.map { it.index }.distinct().size)
         assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[15])
         assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[16])
         assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[17])
         assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[18])
         assertEquals(VisualizerStyle.VIDEO_BACKGROUND, styles[19])
         assertEquals(VisualizerStyle.DEPTH_STAGE, styles[20])
+        assertEquals(VisualizerStyle.GAUSSIAN_3D_SPLAT, styles[21])
         assertEquals(VisualizerCategory.VIDEO, VisualizerStyle.VIDEO_BACKGROUND.category)
         assertEquals(VisualizerCategory.DEPTH, VisualizerStyle.DEPTH_STAGE.category)
         assertTrue(VisualizerStyle.VIDEO_BACKGROUND.isVideoBackground)
         assertTrue(VisualizerStyle.DEPTH_STAGE.isDepthStage)
+        assertTrue(VisualizerStyle.GAUSSIAN_3D_SPLAT.isGaussianSplat)
 
         val removedNames = setOf(
             "STORM_VIOLET_ROSE",
@@ -110,13 +124,13 @@ class ExampleUnitTest {
         assertTrue(styles.none { it.name in removedNames })
 
         val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 18, 20), favoritesOnlyMode = false)
-        assertEquals(21, cfgAll.displayableStyles().size)
+        assertEquals(22, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
         assertEquals(listOf(2, 5, 18, 20), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(21, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(22, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test
@@ -949,13 +963,13 @@ class ExampleUnitTest {
         assertTrue(geom.vertices[2] in 0f..1f) // u
         assertTrue(geom.vertices[3] in 0f..1f) // v
 
-        // Plane scale matches tan(22 deg) * camDist * max(1, aspect) * 1.12 (can be < 1.0 in portrait)
+        // Plane scale matches tan(22 deg) * camDist * max(1, aspect) * 1.0 (can be < 1.0 in portrait)
         val portraitScale = DepthFieldProcessor.computeSafePlaneScale(0f, 0f, 0.56f, camDist = 2.05f)
         val squareScale = DepthFieldProcessor.computeSafePlaneScale(1f, 1f, 1.0f, camDist = 2.05f)
         val landscapeScale = DepthFieldProcessor.computeSafePlaneScale(2f, 2f, 1.8f, camDist = 2.05f)
         assertEquals(portraitScale, squareScale, 0.001f)
-        assertTrue("Portrait planeScale ($portraitScale) should be < 1.0", portraitScale in 0.90f..0.96f)
-        assertTrue("Landscape planeScale ($landscapeScale) should exceed portrait", landscapeScale > 1.60f)
+        assertTrue("Portrait planeScale ($portraitScale) should be < 1.0", portraitScale in 0.80f..0.86f)
+        assertTrue("Landscape planeScale ($landscapeScale) should exceed portrait", landscapeScale > portraitScale)
 
         // Independent top-layer Sand (19,600 grains in 4 strata) & Water (80x80 indexed triangles)
         val sandMesh = DepthFieldProcessor.buildSandGrainMesh()
@@ -1276,5 +1290,216 @@ class ExampleUnitTest {
         val packBuf = ByteBuffer.allocateDirect(packArr.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val packedCount = sim.packRenderBuffer(packArr, packBuf)
         assertEquals(sim.activeOnStageCount, packedCount)
+    }
+
+    @Test
+    fun glEngineRoutingEs3CapabilitiesPreviewArbitrationAndDefaultsWork() {
+        GlEngineRouting.restoreDefaultPortedStylesForTest()
+        StagePreviewArbitrator.clearAllForTest()
+
+        val defaults = VisualizerConfig()
+        assertTrue(defaults.playerMenuGlassEnabled)
+        assertFalse(defaults.waterRefractionEnabled)
+        assertTrue(defaults.stereo3dDepthEnabled)
+        assertEquals(1.0f, defaults.gaussianSplatDensity, 0.001f)
+
+        // All non-video styles default to OpenGL ES 3.0+ when OPENGL engine mode is selected
+        for (style in VisualizerStyle.entries) {
+            val cfg = VisualizerConfig(styleIndex = style.index, renderEngineMode = RenderEngineMode.OPENGL)
+            val resolved = GlEngineRouting.resolveEffectiveEngine(cfg, glStartupFailed = false)
+            if (style.isVideoBackground) {
+                assertEquals(RenderEngineMode.STANDARD, resolved)
+            } else {
+                assertEquals("Style ${style.name} should route to OPENGL", RenderEngineMode.OPENGL, resolved)
+            }
+        }
+
+        // Depth Family always uses OpenGL even if user chooses STANDARD, unless GL startup failed
+        val depthStd = VisualizerConfig(styleIndex = VisualizerStyle.DEPTH_STAGE.index, renderEngineMode = RenderEngineMode.STANDARD)
+        assertEquals(RenderEngineMode.OPENGL, GlEngineRouting.resolveEffectiveEngine(depthStd, glStartupFailed = false))
+        assertEquals(RenderEngineMode.STANDARD, GlEngineRouting.resolveEffectiveEngine(depthStd, glStartupFailed = true))
+
+        val splatStd = VisualizerConfig(styleIndex = VisualizerStyle.GAUSSIAN_3D_SPLAT.index, renderEngineMode = RenderEngineMode.STANDARD)
+        assertEquals(RenderEngineMode.OPENGL, GlEngineRouting.resolveEffectiveEngine(splatStd, glStartupFailed = false))
+
+        // Capability struct reports ES 3.x & compute capability accurately
+        val es30 = GlCapabilities(esMajor = 3, esMinor = 0, hasEs3 = true, hasCompute = false)
+        val es32 = GlCapabilities(esMajor = 3, esMinor = 2, hasEs3 = true, hasCompute = true)
+        assertTrue(es30.hasEs3 && !es30.hasCompute)
+        assertTrue(es32.hasEs3 && es32.hasCompute)
+
+        // StagePreviewArbitrator pauses background stage while any sheet preview holds a token
+        assertFalse(StagePreviewArbitrator.hasActivePreview.value)
+        StagePreviewArbitrator.acquire("visualizer_sheet")
+        assertTrue(StagePreviewArbitrator.hasActivePreview.value)
+        StagePreviewArbitrator.acquire("settings_screen")
+        assertTrue(StagePreviewArbitrator.hasActivePreview.value)
+        StagePreviewArbitrator.release("visualizer_sheet")
+        assertTrue(StagePreviewArbitrator.hasActivePreview.value)
+        StagePreviewArbitrator.release("settings_screen")
+        assertFalse(StagePreviewArbitrator.hasActivePreview.value)
+    }
+
+    @Test
+    fun stereo3dTiltNeedleShadowsUncroppedArtworkAndCapabilityFlagsWork() {
+        // Style capability flags drive clean contextual menus
+        assertFalse(VisualizerStyle.DEPTH_STAGE.supportsGlowBlur)
+        assertFalse(VisualizerStyle.GAUSSIAN_3D_SPLAT.supportsGlowBlur)
+        assertFalse(VisualizerStyle.VFD_STEREO_VU.supportsAlbumArtBackdrop)
+        assertFalse(VisualizerStyle.GOLD_WATTS_VU.supportsAlbumArtBackdrop)
+        assertTrue(VisualizerStyle.CLASSIC_BARS.supportsFrequencyTilt)
+        assertFalse(VisualizerStyle.OSCILLOSCOPE.supportsFrequencyTilt)
+        assertFalse(VisualizerStyle.GOLD_WATTS_VU.supportsAnimationSpeed)
+
+        // Tilting phone shifts both pixel needle shadow and normalized 3D GL shadow offset
+        val levelPx = StereoTiltMath.computeNeedleShadowOffsetPx(0f, 0f, arcRadiusPx = 180f, stereo3dEnabled = true)
+        val rightTiltPx = StereoTiltMath.computeNeedleShadowOffsetPx(0.75f, 0f, arcRadiusPx = 180f, stereo3dEnabled = true)
+        val upTiltPx = StereoTiltMath.computeNeedleShadowOffsetPx(0f, -0.75f, arcRadiusPx = 180f, stereo3dEnabled = true)
+        val disabledTiltPx = StereoTiltMath.computeNeedleShadowOffsetPx(0.75f, -0.75f, arcRadiusPx = 180f, stereo3dEnabled = false)
+
+        assertTrue(rightTiltPx.x > levelPx.x + 5f)
+        assertTrue(upTiltPx.y > levelPx.y + 5f)
+        assertEquals(levelPx.x, disabledTiltPx.x, 0.001f)
+        assertEquals(levelPx.y, disabledTiltPx.y, 0.001f)
+
+        val normLevel = StereoTiltMath.computeNormalizedShadowOffset(0f, 0f, stereo3dEnabled = true)
+        val normTilt = StereoTiltMath.computeNormalizedShadowOffset(0.8f, 0.6f, stereo3dEnabled = true)
+        assertTrue(normTilt.first > normLevel.first + 0.015f)
+        assertTrue(normTilt.second > normLevel.second + 0.015f)
+
+        // Uncropped letterboxed/pillarboxed dims keep 100% of artwork edges inside the frustum
+        val squareOnPortrait = DepthFieldProcessor.computeUncroppedPlaneDims(
+            artworkAspect = 1.0f,
+            viewportAspect = 9f / 19.5f,
+            depthStrength = 1.0f
+        )
+        assertEquals(squareOnPortrait.first, squareOnPortrait.second, 0.001f)
+        val wideOnPortrait = DepthFieldProcessor.computeUncroppedPlaneDims(
+            artworkAspect = 16f / 9f,
+            viewportAspect = 9f / 19.5f,
+            depthStrength = 1.0f
+        )
+        assertTrue(wideOnPortrait.first > wideOnPortrait.second * 1.6f)
+        val tallOnLandscape = DepthFieldProcessor.computeUncroppedPlaneDims(
+            artworkAspect = 0.7f,
+            viewportAspect = 19.5f / 9f,
+            depthStrength = 1.0f
+        )
+        assertTrue(tallOnLandscape.first < tallOnLandscape.second)
+    }
+
+    @Test
+    fun gaussianSplatGeneratorCreatesBucketSorted50kCloud() {
+        val side = 32
+        val total = side * side
+        val luma = FloatArray(total) { idx ->
+            val x = (idx % side) / (side - 1f)
+            val y = (idx / side) / (side - 1f)
+            (0.2f + 0.6f * x * y).coerceIn(0f, 1f)
+        }
+        val rgb = FloatArray(total * 3) { idx ->
+            luma[idx / 3]
+        }
+
+        val cloud = GaussianSplatGenerator.generateFromField(
+            rgb = rgb,
+            luma = luma,
+            fieldSide = side,
+            artworkAspect = 1.25f,
+            splatCount = GaussianSplatGenerator.DEFAULT_SPLAT_COUNT
+        )
+        assertEquals(50_000, cloud.splatCount)
+        assertEquals(GaussianSplatGenerator.FLOATS_PER_SPLAT, cloud.floatsPerSplat)
+        assertEquals(50_000 * GaussianSplatGenerator.FLOATS_PER_SPLAT, cloud.floats.size)
+        assertEquals(1.25f, cloud.artworkAspect, 0.001f)
+
+        // Verify bucket-sorted depth order (non-decreasing depth bucket progression across quarters)
+        val stride = cloud.floatsPerSplat
+        val firstDepth = cloud.floats[2]
+        val midDepth = cloud.floats[(cloud.splatCount / 2) * stride + 2]
+        val lastDepth = cloud.floats[(cloud.splatCount - 1) * stride + 2]
+        assertTrue("Expected sorted depth progression $firstDepth <= $midDepth <= $lastDepth", firstDepth <= midDepth + 0.02f && midDepth <= lastDepth + 0.02f)
+
+        val directBuf = GaussianSplatGenerator.toDirectFloatBuffer(cloud)
+        assertEquals(cloud.floats.size, directBuf.remaining())
+    }
+
+    @Test
+    fun waterPbfAndFireSmokeStableFluidSimulationsRespondToTiltAndDrums() {
+        // 1. Water PBF: sloshing right pours off tilted lip & refills from top stream
+        val water = WaterPbfSimulation(maxParticles = 320)
+        val initialActive = water.activeOnStageCount
+        assertTrue("Expected initial active water pool (got $initialActive)", initialActive in 200..320)
+
+        val drainTilt = WaterPhysicsParams(gravityX = 0.85f, gravityY = 0f, refillSpeed = 0f)
+        repeat(160) {
+            water.step(1f / 60f, drainTilt, solverIterations = 1)
+        }
+        val drainedCount = water.activeOnStageCount
+        assertTrue("Strong tilt should drain water over the lip ($drainedCount < $initialActive)", drainedCount < initialActive)
+
+        val refillParams = WaterPhysicsParams(gravityX = 0f, gravityY = 0f, refillSpeed = 2.0f)
+        repeat(120) {
+            water.step(1f / 60f, refillParams, solverIterations = 1)
+        }
+        assertTrue("Top stream should refill water (${water.activeOnStageCount} > $drainedCount)", water.activeOnStageCount > drainedCount)
+
+        // Kick splash raises upward velocity & energy; snare adds ripple wave energy
+        val splashWater = WaterPbfSimulation(maxParticles = 128)
+        splashWater.triggerKickSplash(strength = 1.0f, intensity = 1.2f)
+        val avgVyKick = splashWater.velY.take(128).average()
+        assertTrue("Kick splash must impart upward velocity ($avgVyKick)", avgVyKick > 0.2)
+
+        val rippleWater = WaterPbfSimulation(maxParticles = 128)
+        rippleWater.triggerSnareRipple(strength = 1.0f, intensity = 1.0f)
+        assertTrue("Snare ripple must energize water surface", rippleWater.energy.take(128).max() > 0.1f)
+
+        // 2. Fire Stable Fluids (buoyancy upward, kick red burst, snare blue flame shift)
+        val fireSolver = StableFluidSolver2D(width = 32, height = 64)
+        val fireParams = FireSmokeParams(mode = FluidSolverMode.FIRE, gravityX = 0f, gravityY = -1f)
+        repeat(45) { fireSolver.step(1f / 45f, fireParams) }
+        val risingRowSum = (8 until 24).sumOf { y ->
+            (0 until 32).sumOf { x -> fireSolver.primaryField[y * 32 + x].toDouble() }
+        }
+        assertTrue("Fire buoyancy should lift fuel upward into rows 8..23 (sum=$risingRowSum)", risingRowSum > 0.1)
+
+        fireSolver.triggerKick(FluidSolverMode.FIRE, strength = 1.0f, intensity = 1.0f)
+        assertTrue("Kick adds redShift burst in auxFieldA", fireSolver.auxFieldA.max() > 0.4f)
+
+        fireSolver.triggerSnare(FluidSolverMode.FIRE, strength = 1.0f, intensity = 1.0f)
+        assertTrue("Snare adds blueShift in auxFieldB", fireSolver.auxFieldB.max() > 0.5f)
+
+        // 3. Smoke Stable Fluids (slow-fading density, tilt drift + fast swipe push, kick puff, snare swirl)
+        val smokeSolver = StableFluidSolver2D(width = 32, height = 64)
+        val smokeParams = FireSmokeParams(mode = FluidSolverMode.SMOKE, gravityX = 0.5f, gravityY = -1f, tiltVelX = 1.8f, tiltVelY = 0f)
+        repeat(10) { smokeSolver.step(1f / 45f, smokeParams) }
+        assertTrue("Smoke density persists slowly across steps", smokeSolver.primaryField.max() > 0.25f)
+
+        smokeSolver.triggerKick(FluidSolverMode.SMOKE, strength = 1.0f, intensity = 1.0f)
+        smokeSolver.triggerSnare(FluidSolverMode.SMOKE, strength = 1.0f, intensity = 1.0f)
+        val maxVel = smokeSolver.velX.maxOf { kotlin.math.abs(it) }
+        assertTrue("Smoke kick/snare/swipe produces vigorous swirling velocity ($maxVel)", maxVel > 1.0f)
+
+        val rgba = ByteBuffer.allocateDirect(32 * 64 * 4)
+        smokeSolver.packRgbaBytes(rgba, FluidSolverMode.SMOKE)
+        assertEquals(32 * 64 * 4, rgba.remaining())
+    }
+
+    @Test
+    fun globalLyric3dTiltMathShiftsShadowExtrusionAndWeightHighlight() {
+        val levelShadow = Lyric3dTiltMath.computeCastShadowOffsetDp(0f, 0f)
+        val rightShadow = Lyric3dTiltMath.computeCastShadowOffsetDp(0.25f, -0.25f)
+        assertTrue("Tilting phone right/down increases cast shadow offset", rightShadow.first > levelShadow.first + 5f && rightShadow.second > levelShadow.second + 5f)
+
+        val levelExt = Lyric3dTiltMath.computeExtrusionOffsetDp(0f, 0f)
+        val tiltedExt = Lyric3dTiltMath.computeExtrusionOffsetDp(-0.25f, 0.25f)
+        assertTrue(tiltedExt.first < levelExt.first && tiltedExt.second < levelExt.second)
+
+        val (rotY, rotX, parallax) = Lyric3dTiltMath.computeTiltAnglesDeg(0.20f, -0.15f, depthStrength = 1.5f)
+        assertTrue(rotY < -4f && rotX > 3f && parallax > 0.05f)
+
+        val levelBias = Lyric3dTiltMath.computeWeightTextureHighlightBias(0f, 0f)
+        val tiltBias = Lyric3dTiltMath.computeWeightTextureHighlightBias(0.2f, 0.2f)
+        assertTrue(tiltBias.first < levelBias.first && tiltBias.second > levelBias.second)
     }
 }

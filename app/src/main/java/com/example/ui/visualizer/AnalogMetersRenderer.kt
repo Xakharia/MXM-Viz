@@ -84,42 +84,13 @@ internal fun DrawScope.drawVfdStereoVu(
     peaks: FloatArray,
     intensity: Float,
     isGlowPass: Boolean,
-    glow: Float
+    glow: Float,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
+    stereo3dEnabled: Boolean = true
 ) {
     val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass)
-
-    if (!isGlowPass) {
-        drawRect(color = Color(0xFF0A0D0E))
-        // Subtle fine VFD scanline grid
-        var y = 0f
-        while (y < size.height) {
-            drawLine(
-                color = Color.White.copy(alpha = 0.024f),
-                start = Offset(0f, y),
-                end = Offset(size.width, y),
-                strokeWidth = 1f
-            )
-            y += 5f
-        }
-        val modePaint = Paint().apply {
-            isAntiAlias = true
-            color = if (stereo.isTrueStereo) {
-                android.graphics.Color.argb(230, 82, 229, 247)
-            } else {
-                android.graphics.Color.argb(210, 180, 224, 232)
-            }
-            textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.06f
-        }
-        drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R • VFD VU (RMS)" else "Stereo • VFD VU (RMS)",
-            size.width * 0.5f,
-            (size.height * 0.055f).coerceIn(20f, 34f),
-            modePaint
-        )
-    }
+    drawVfdBackgroundAndHeader(stereo.isTrueStereo, isGlowPass)
 
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
     slots.forEach { slot ->
@@ -129,42 +100,72 @@ internal fun DrawScope.drawVfdStereoVu(
             needleLevel = slot.needleLevel,
             channelDb = slot.channelDb,
             isGlowPass = isGlowPass,
-            glow = glow
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = stereo3dEnabled
         )
     }
 }
 
-private fun DrawScope.drawSingleVfdVuMeter(
-    bounds: Rect,
-    channelTag: String,
-    needleLevel: Float,
-    channelDb: Float,
-    isGlowPass: Boolean,
-    glow: Float
+internal fun DrawScope.drawVfdBackgroundAndHeader(
+    isTrueStereo: Boolean,
+    isGlowPass: Boolean
 ) {
+    if (isGlowPass) return
+    drawRect(color = Color(0xFF0A0D0E))
+    var y = 0f
+    while (y < size.height) {
+        drawLine(
+            color = Color.White.copy(alpha = 0.024f),
+            start = Offset(0f, y),
+            end = Offset(size.width, y),
+            strokeWidth = 1f
+        )
+        y += 5f
+    }
+    val modePaint = Paint().apply {
+        isAntiAlias = true
+        color = if (isTrueStereo) {
+            android.graphics.Color.argb(230, 82, 229, 247)
+        } else {
+            android.graphics.Color.argb(210, 180, 224, 232)
+        }
+        textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.06f
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        if (isTrueStereo) "TRUE STEREO L/R • VFD VU (RMS)" else "Stereo • VFD VU (RMS)",
+        size.width * 0.5f,
+        (size.height * 0.055f).coerceIn(20f, 34f),
+        modePaint
+    )
+}
+
+internal fun DrawScope.drawVfdDialFaceOnly(bounds: Rect) {
     val boxW = bounds.width
     val boxH = bounds.height
     val corner = CornerRadius(min(boxW, boxH) * 0.06f)
 
-    if (!isGlowPass) {
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFF131719), Color(0xFF0C0F11), Color(0xFF090C0D)),
-                startY = bounds.top,
-                endY = bounds.bottom
-            ),
-            topLeft = Offset(bounds.left, bounds.top),
-            size = Size(boxW, boxH),
-            cornerRadius = corner
-        )
-        drawRoundRect(
-            color = Color(0xFF1F343A),
-            topLeft = Offset(bounds.left, bounds.top),
-            size = Size(boxW, boxH),
-            cornerRadius = corner,
-            style = Stroke(width = 2f)
-        )
-    }
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color(0xFF131719), Color(0xFF0C0F11), Color(0xFF090C0D)),
+            startY = bounds.top,
+            endY = bounds.bottom
+        ),
+        topLeft = Offset(bounds.left, bounds.top),
+        size = Size(boxW, boxH),
+        cornerRadius = corner
+    )
+    drawRoundRect(
+        color = Color(0xFF1F343A),
+        topLeft = Offset(bounds.left, bounds.top),
+        size = Size(boxW, boxH),
+        cornerRadius = corner,
+        style = Stroke(width = 2f)
+    )
 
     val arcR = min(boxW * 0.44f, boxH * 0.72f).coerceAtLeast(36f)
     val pivot = Offset(bounds.center.x, bounds.bottom - boxH * 0.16f)
@@ -176,7 +177,153 @@ private fun DrawScope.drawSingleVfdVuMeter(
 
     val cyanColor = Color(0xFF47D8EC)
     val redZoneColor = Color(0xFFE53816)
-    val vuGreenColor = Color(0xFF22B883)
+
+    // Left double white arc (-20 to 0 dB)
+    val whiteBandOuterR = arcR * 1.015f
+    val whiteBandInnerR = arcR * 0.965f
+    val whiteStroke = (arcR * 0.015f).coerceIn(1.5f, 3.2f)
+    drawArc(
+        color = Color(0xFFEAF2F4),
+        startAngle = startDeg,
+        sweepAngle = zeroDeg - startDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - whiteBandOuterR, pivot.y - whiteBandOuterR),
+        size = Size(whiteBandOuterR * 2f, whiteBandOuterR * 2f),
+        style = Stroke(width = whiteStroke)
+    )
+    drawArc(
+        color = Color(0xFFEAF2F4),
+        startAngle = startDeg,
+        sweepAngle = zeroDeg - startDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - whiteBandInnerR, pivot.y - whiteBandInnerR),
+        size = Size(whiteBandInnerR * 2f, whiteBandInnerR * 2f),
+        style = Stroke(width = whiteStroke)
+    )
+
+    // Red-orange solid band (0 to +3 dB)
+    val redStroke = (arcR * 0.056f).coerceIn(5f, 12f)
+    drawArc(
+        color = redZoneColor,
+        startAngle = zeroDeg,
+        sweepAngle = endDeg - zeroDeg,
+        useCenter = false,
+        topLeft = Offset(pivot.x - arcR * 0.99f, pivot.y - arcR * 0.99f),
+        size = Size(arcR * 1.98f, arcR * 1.98f),
+        style = Stroke(width = redStroke)
+    )
+
+    val topTicks = listOf(
+        0.00f to "20", 0.11f to "10", 0.22f to "7", 0.31f to "5",
+        0.43f to "3", 0.51f to "2", 0.59f to "1", 0.67f to "0",
+        0.78f to "1", 0.89f to "2", 1.00f to "3"
+    )
+    val topLabelPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(71, 216, 236)
+        textSize = (arcR * 0.115f).coerceIn(13f, 26f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    val innerLabelPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(66, 198, 220)
+        textSize = (arcR * 0.078f).coerceIn(10f, 18f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    topTicks.forEach { (frac, label) ->
+        val deg = startDeg + frac * sweepDeg
+        val rad = Math.toRadians(deg.toDouble()).toFloat()
+        drawLine(
+            color = if (frac > zeroFraction) Color(0xFF420D05) else Color.White.copy(alpha = 0.85f),
+            start = Offset(pivot.x + cos(rad) * (arcR * 0.955f), pivot.y + sin(rad) * (arcR * 0.955f)),
+            end = Offset(pivot.x + cos(rad) * (arcR * 1.03f), pivot.y + sin(rad) * (arcR * 1.03f)),
+            strokeWidth = (arcR * 0.012f).coerceIn(1.2f, 2.6f)
+        )
+        val txtR = arcR * 1.15f
+        drawContext.canvas.nativeCanvas.drawText(
+            label,
+            pivot.x + cos(rad) * txtR,
+            pivot.y + sin(rad) * txtR + topLabelPaint.textSize * 0.34f,
+            topLabelPaint
+        )
+    }
+
+    val minusRad = Math.toRadians((startDeg - 4f).toDouble()).toFloat()
+    val plusRad = Math.toRadians((endDeg + 4f).toDouble()).toFloat()
+    val signPaintCyan = Paint(topLabelPaint).apply {
+        textSize = (arcR * 0.14f).coerceIn(15f, 30f)
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    val signPaintRed = Paint(signPaintCyan).apply {
+        color = android.graphics.Color.rgb(229, 56, 22)
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        "-",
+        pivot.x + cos(minusRad) * (arcR * 1.08f),
+        pivot.y + sin(minusRad) * (arcR * 1.08f) + signPaintCyan.textSize * 0.35f,
+        signPaintCyan
+    )
+    drawContext.canvas.nativeCanvas.drawText(
+        "+",
+        pivot.x + cos(plusRad) * (arcR * 1.10f),
+        pivot.y + sin(plusRad) * (arcR * 1.10f) + signPaintRed.textSize * 0.35f,
+        signPaintRed
+    )
+
+    val pctTicks = listOf(0.13f to "20", 0.27f to "40", 0.41f to "60", 0.54f to "80", 0.67f to "100")
+    pctTicks.forEach { (frac, label) ->
+        val deg = startDeg + frac * sweepDeg
+        val rad = Math.toRadians(deg.toDouble()).toFloat()
+        drawLine(
+            color = cyanColor.copy(alpha = 0.75f),
+            start = Offset(pivot.x + cos(rad) * (arcR * 0.90f), pivot.y + sin(rad) * (arcR * 0.90f)),
+            end = Offset(pivot.x + cos(rad) * (arcR * 0.96f), pivot.y + sin(rad) * (arcR * 0.96f)),
+            strokeWidth = 1.6f
+        )
+        drawContext.canvas.nativeCanvas.drawText(
+            label,
+            pivot.x + cos(rad) * (arcR * 0.81f),
+            pivot.y + sin(rad) * (arcR * 0.81f) + innerLabelPaint.textSize * 0.32f,
+            innerLabelPaint
+        )
+    }
+
+    val vuPaint = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(34, 184, 131)
+        textSize = (arcR * 0.24f).coerceIn(22f, 52f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        letterSpacing = 0.08f
+    }
+    drawContext.canvas.nativeCanvas.drawText("VU", pivot.x, pivot.y - arcR * 0.44f, vuPaint)
+}
+
+private fun DrawScope.drawSingleVfdVuMeter(
+    bounds: Rect,
+    channelTag: String,
+    needleLevel: Float,
+    channelDb: Float,
+    isGlowPass: Boolean,
+    glow: Float,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
+    stereo3dEnabled: Boolean = true
+) {
+    val boxW = bounds.width
+    val boxH = bounds.height
+
+    val arcR = min(boxW * 0.44f, boxH * 0.72f).coerceAtLeast(36f)
+    val pivot = Offset(bounds.center.x, bounds.bottom - boxH * 0.16f)
+    val startDeg = 224f
+    val endDeg = 316f
+    val sweepDeg = endDeg - startDeg
+    val zeroFraction = 0.67f
+    val zeroDeg = startDeg + sweepDeg * zeroFraction
+
+    val redZoneColor = Color(0xFFE53816)
     val needleCyan = Color(0xFF1FE4FF)
 
     if (isGlowPass) {
@@ -202,155 +349,11 @@ private fun DrawScope.drawSingleVfdVuMeter(
         return
     }
 
-    // Left double white arc (-20 to 0 dB)
-    val whiteBandOuterR = arcR * 1.015f
-    val whiteBandInnerR = arcR * 0.965f
-    val whiteStroke = (arcR * 0.015f).coerceIn(1.5f, 3.2f)
-    drawArc(
-        color = Color(0xFFEAF2F4),
-        startAngle = startDeg,
-        sweepAngle = zeroDeg - startDeg,
-        useCenter = false,
-        topLeft = Offset(pivot.x - whiteBandOuterR, pivot.y - whiteBandOuterR),
-        size = Size(whiteBandOuterR * 2f, whiteBandOuterR * 2f),
-        style = Stroke(width = whiteStroke)
-    )
-    drawArc(
-        color = Color(0xFFEAF2F4),
-        startAngle = startDeg,
-        sweepAngle = zeroDeg - startDeg,
-        useCenter = false,
-        topLeft = Offset(pivot.x - whiteBandInnerR, pivot.y - whiteBandInnerR),
-        size = Size(whiteBandInnerR * 2f, whiteBandInnerR * 2f),
-        style = Stroke(width = whiteStroke)
-    )
-
-    // Red-orange solid band (0 to +3 dB) with subtle dark segment notches
-    val redStroke = (arcR * 0.056f).coerceIn(5f, 12f)
-    drawArc(
-        color = redZoneColor,
-        startAngle = zeroDeg,
-        sweepAngle = endDeg - zeroDeg,
-        useCenter = false,
-        topLeft = Offset(pivot.x - arcR * 0.99f, pivot.y - arcR * 0.99f),
-        size = Size(arcR * 1.98f, arcR * 1.98f),
-        style = Stroke(width = redStroke)
-    )
-
-    // Top scale numbers: (-20, 10, 7, 5, 3, 2, 1, 0, 1, 2, 3) + '-' and '+'
-    val topTicks = listOf(
-        0.00f to "20",
-        0.11f to "10",
-        0.22f to "7",
-        0.31f to "5",
-        0.43f to "3",
-        0.51f to "2",
-        0.59f to "1",
-        0.67f to "0",
-        0.78f to "1",
-        0.89f to "2",
-        1.00f to "3"
-    )
-    val topLabelPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(71, 216, 236)
-        textSize = (arcR * 0.115f).coerceIn(13f, 26f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.MONOSPACE
-    }
-    val innerLabelPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(66, 198, 220)
-        textSize = (arcR * 0.078f).coerceIn(10f, 18f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.MONOSPACE
+    if (!isGlowPass) {
+        drawVfdDialFaceOnly(bounds)
     }
 
-    topTicks.forEach { (frac, label) ->
-        val deg = startDeg + frac * sweepDeg
-        val rad = Math.toRadians(deg.toDouble()).toFloat()
-        val tickInR = arcR * 0.955f
-        val tickOutR = arcR * 1.03f
-        drawLine(
-            color = if (frac > zeroFraction) Color(0xFF420D05) else Color.White.copy(alpha = 0.85f),
-            start = Offset(pivot.x + cos(rad) * tickInR, pivot.y + sin(rad) * tickInR),
-            end = Offset(pivot.x + cos(rad) * tickOutR, pivot.y + sin(rad) * tickOutR),
-            strokeWidth = (arcR * 0.012f).coerceIn(1.2f, 2.6f)
-        )
-        val txtR = arcR * 1.15f
-        drawContext.canvas.nativeCanvas.drawText(
-            label,
-            pivot.x + cos(rad) * txtR,
-            pivot.y + sin(rad) * txtR + topLabelPaint.textSize * 0.34f,
-            topLabelPaint
-        )
-    }
-
-    // Cyan '-' on left end and Red '+' on right end
-    val minusRad = Math.toRadians((startDeg - 4f).toDouble()).toFloat()
-    val plusRad = Math.toRadians((endDeg + 4f).toDouble()).toFloat()
-    val signPaintCyan = Paint(topLabelPaint).apply {
-        textSize = (arcR * 0.14f).coerceIn(15f, 30f)
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val signPaintRed = Paint(signPaintCyan).apply {
-        color = android.graphics.Color.rgb(229, 56, 22)
-    }
-    drawContext.canvas.nativeCanvas.drawText(
-        "-",
-        pivot.x + cos(minusRad) * (arcR * 1.08f),
-        pivot.y + sin(minusRad) * (arcR * 1.08f) + signPaintCyan.textSize * 0.35f,
-        signPaintCyan
-    )
-    drawContext.canvas.nativeCanvas.drawText(
-        "+",
-        pivot.x + cos(plusRad) * (arcR * 1.10f),
-        pivot.y + sin(plusRad) * (arcR * 1.10f) + signPaintRed.textSize * 0.35f,
-        signPaintRed
-    )
-
-    // Inner secondary percentage scale: 20, 40, 60, 80, 100
-    val pctTicks = listOf(
-        0.13f to "20",
-        0.27f to "40",
-        0.41f to "60",
-        0.54f to "80",
-        0.67f to "100"
-    )
-    pctTicks.forEach { (frac, label) ->
-        val deg = startDeg + frac * sweepDeg
-        val rad = Math.toRadians(deg.toDouble()).toFloat()
-        drawLine(
-            color = cyanColor.copy(alpha = 0.75f),
-            start = Offset(pivot.x + cos(rad) * (arcR * 0.90f), pivot.y + sin(rad) * (arcR * 0.90f)),
-            end = Offset(pivot.x + cos(rad) * (arcR * 0.96f), pivot.y + sin(rad) * (arcR * 0.96f)),
-            strokeWidth = 1.6f
-        )
-        drawContext.canvas.nativeCanvas.drawText(
-            label,
-            pivot.x + cos(rad) * (arcR * 0.81f),
-            pivot.y + sin(rad) * (arcR * 0.81f) + innerLabelPaint.textSize * 0.32f,
-            innerLabelPaint
-        )
-    }
-
-    // Center green "VU" segmented-style title
-    val vuPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(34, 184, 131)
-        textSize = (arcR * 0.24f).coerceIn(22f, 52f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        letterSpacing = 0.08f
-    }
-    drawContext.canvas.nativeCanvas.drawText(
-        "VU",
-        pivot.x,
-        pivot.y - arcR * 0.44f,
-        vuPaint
-    )
-
-    // Bright glowing cyan needle
+    // Bright glowing cyan needle with phone-tilt dynamic cast shadow beneath it
     val needleDeg = startDeg + needleLevel.coerceIn(0f, 1f) * sweepDeg
     val needleRad = Math.toRadians(needleDeg.toDouble()).toFloat()
     val nStart = Offset(
@@ -360,6 +363,19 @@ private fun DrawScope.drawSingleVfdVuMeter(
     val nTip = Offset(
         pivot.x + cos(needleRad) * (arcR * 1.07f),
         pivot.y + sin(needleRad) * (arcR * 1.07f)
+    )
+    val shadowOffset = StereoTiltMath.computeNeedleShadowOffsetPx(
+        gravityX = gravityX,
+        gravityY = gravityY,
+        arcRadiusPx = arcR,
+        stereo3dEnabled = stereo3dEnabled
+    )
+    drawLine(
+        color = Color.Black.copy(alpha = 0.46f),
+        start = nStart + shadowOffset,
+        end = nTip + shadowOffset,
+        strokeWidth = (arcR * 0.032f).coerceIn(3.5f, 7.5f),
+        cap = StrokeCap.Round
     )
     drawLine(
         color = needleCyan.copy(alpha = 0.35f),
@@ -417,31 +433,13 @@ internal fun DrawScope.drawGoldWattsStereoVu(
     peaks: FloatArray,
     intensity: Float,
     isGlowPass: Boolean,
-    glow: Float
+    glow: Float,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
+    stereo3dEnabled: Boolean = true
 ) {
     val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass)
-
-    if (!isGlowPass) {
-        drawRect(color = Color(0xFF140D04))
-        val modePaint = Paint().apply {
-            isAntiAlias = true
-            color = if (stereo.isTrueStereo) {
-                android.graphics.Color.argb(235, 255, 214, 92)
-            } else {
-                android.graphics.Color.argb(215, 240, 198, 120)
-            }
-            textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.06f
-        }
-        drawContext.canvas.nativeCanvas.drawText(
-            if (stereo.isTrueStereo) "TRUE STEREO L/R • WATTS / dB (RMS)" else "Stereo • WATTS / dB (RMS)",
-            size.width * 0.5f,
-            (size.height * 0.055f).coerceIn(20f, 34f),
-            modePaint
-        )
-    }
+    drawGoldWattsBackgroundAndHeader(stereo.isTrueStereo, isGlowPass)
 
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
     slots.forEach { slot ->
@@ -451,49 +449,49 @@ internal fun DrawScope.drawGoldWattsStereoVu(
             needleLevel = slot.needleLevel,
             channelDb = slot.channelDb,
             isGlowPass = isGlowPass,
-            glow = glow
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = stereo3dEnabled
         )
     }
 }
 
-private fun DrawScope.drawSingleGoldWattsMeter(
-    bounds: Rect,
-    channelTag: String,
-    needleLevel: Float,
-    channelDb: Float,
-    isGlowPass: Boolean,
-    glow: Float
+internal fun DrawScope.drawGoldWattsBackgroundAndHeader(
+    isTrueStereo: Boolean,
+    isGlowPass: Boolean
 ) {
+    if (isGlowPass) return
+    drawRect(color = Color(0xFF140D04))
+    val modePaint = Paint().apply {
+        isAntiAlias = true
+        color = if (isTrueStereo) {
+            android.graphics.Color.argb(235, 255, 214, 92)
+        } else {
+            android.graphics.Color.argb(215, 240, 198, 120)
+        }
+        textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.06f
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        if (isTrueStereo) "TRUE STEREO L/R • WATTS / dB (RMS)" else "Stereo • WATTS / dB (RMS)",
+        size.width * 0.5f,
+        (size.height * 0.055f).coerceIn(20f, 34f),
+        modePaint
+    )
+}
+
+internal fun DrawScope.drawGoldWattsDialFaceOnly(bounds: Rect) {
     val boxW = bounds.width
     val boxH = bounds.height
     val corner = CornerRadius(min(boxW, boxH) * 0.055f)
 
-    if (isGlowPass) {
-        drawRoundRect(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0xFFFFD84D).copy(alpha = (0.34f + glow * 0.25f).coerceIn(0f, 0.7f)),
-                    Color(0xFFD48806).copy(alpha = (0.16f + glow * 0.14f).coerceIn(0f, 0.45f)),
-                    Color.Transparent
-                ),
-                center = bounds.center,
-                radius = min(boxW, boxH) * 0.72f
-            ),
-            topLeft = Offset(bounds.left, bounds.top),
-            size = Size(boxW, boxH),
-            cornerRadius = corner
-        )
-        return
-    }
-
     // Warm golden backlight face gradient
     drawRoundRect(
         brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFFFFE566),
-                Color(0xFFF3BF24),
-                Color(0xFFD6900A)
-            ),
+            colors = listOf(Color(0xFFFFE566), Color(0xFFF3BF24), Color(0xFFD6900A)),
             center = Offset(bounds.center.x, bounds.top + boxH * 0.36f),
             radius = min(boxW, boxH) * 0.92f
         ),
@@ -519,7 +517,6 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         dy += dotStep
     }
 
-    // Metallic dark-amber outer bezel frame
     drawRoundRect(
         color = Color(0xFF472900),
         topLeft = Offset(bounds.left, bounds.top),
@@ -533,11 +530,9 @@ private fun DrawScope.drawSingleGoldWattsMeter(
     val startDeg = 223f
     val endDeg = 317f
     val sweepDeg = endDeg - startDeg
-
     val ink = Color(0xFF1A1104)
     val redAccent = Color(0xFFE63E0E)
 
-    // Subtle vertical center line / reflection needle guide through "2" / "-10"
     drawLine(
         color = Color(0xFFA87000).copy(alpha = 0.25f),
         start = Offset(pivot.x, bounds.top + boxH * 0.06f),
@@ -545,7 +540,6 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         strokeWidth = 2.5f
     )
 
-    // Main black WATTS arc + red high-output arc zone (above 2.5 W / -5 dB)
     val redZoneStartFrac = 0.58f
     val redZoneEndFrac = 0.88f
     drawArc(
@@ -567,7 +561,6 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         style = Stroke(width = (arcR * 0.032f).coerceIn(3f, 6f))
     )
 
-    // Inner thin black dB arc
     val innerR = arcR * 0.91f
     drawArc(
         color = ink,
@@ -579,17 +572,9 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         style = Stroke(width = (arcR * 0.011f).coerceIn(1.1f, 2.2f))
     )
 
-    // Outer WATTS ticks & labels: 0.01, 0.1, 0.5, 1, 2, 5, 10, 50, 100
     val wattTicks = listOf(
-        0.02f to "0.01",
-        0.16f to "0.1",
-        0.29f to "0.5",
-        0.40f to "1",
-        0.50f to "2",
-        0.66f to "5",
-        0.74f to "10",
-        0.90f to "50",
-        0.98f to "100"
+        0.02f to "0.01", 0.16f to "0.1", 0.29f to "0.5", 0.40f to "1",
+        0.50f to "2", 0.66f to "5", 0.74f to "10", 0.90f to "50", 0.98f to "100"
     )
     val wattLabelPaint = Paint().apply {
         isAntiAlias = true
@@ -615,7 +600,6 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         )
     }
 
-    // Fine minor ticks along WATTS arc
     val minorFracs = listOf(0.09f, 0.13f, 0.22f, 0.34f, 0.58f, 0.70f, 0.78f, 0.81f, 0.84f, 0.94f)
     minorFracs.forEach { frac ->
         val rad = Math.toRadians((startDeg + frac * sweepDeg).toDouble()).toFloat()
@@ -627,16 +611,9 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         )
     }
 
-    // Inner dB scale dots and labels: -30, -20, -15, -10, -5, 0, +5, +10dB
     val dbTicks = listOf(
-        0.09f to "-30",
-        0.24f to "-20",
-        0.38f to "-15",
-        0.50f to "-10",
-        0.61f to "-5",
-        0.70f to "0",
-        0.83f to "+5",
-        0.93f to "+10dB"
+        0.09f to "-30", 0.24f to "-20", 0.38f to "-15", 0.50f to "-10",
+        0.61f to "-5", 0.70f to "0", 0.83f to "+5", 0.93f to "+10dB"
     )
     val dbLabelPaint = Paint().apply {
         isAntiAlias = true
@@ -660,7 +637,6 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         )
     }
 
-    // Bold center "WATTS" title
     val wattsPaint = Paint().apply {
         isAntiAlias = true
         color = android.graphics.Color.rgb(26, 17, 4)
@@ -669,14 +645,8 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         letterSpacing = 0.08f
     }
-    drawContext.canvas.nativeCanvas.drawText(
-        "WATTS",
-        pivot.x,
-        pivot.y - arcR * 0.48f,
-        wattsPaint
-    )
+    drawContext.canvas.nativeCanvas.drawText("WATTS", pivot.x, pivot.y - arcR * 0.48f, wattsPaint)
 
-    // Bottom-right vintage red technical stamp
     val stampPaint = Paint().apply {
         isAntiAlias = true
         color = android.graphics.Color.rgb(214, 62, 14)
@@ -690,6 +660,47 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         bounds.bottom - boxH * 0.09f,
         stampPaint
     )
+}
+
+private fun DrawScope.drawSingleGoldWattsMeter(
+    bounds: Rect,
+    channelTag: String,
+    needleLevel: Float,
+    channelDb: Float,
+    isGlowPass: Boolean,
+    glow: Float,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
+    stereo3dEnabled: Boolean = true
+) {
+    val boxW = bounds.width
+    val boxH = bounds.height
+    val corner = CornerRadius(min(boxW, boxH) * 0.055f)
+
+    if (isGlowPass) {
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFD84D).copy(alpha = (0.34f + glow * 0.25f).coerceIn(0f, 0.7f)),
+                    Color(0xFFD48806).copy(alpha = (0.16f + glow * 0.14f).coerceIn(0f, 0.45f)),
+                    Color.Transparent
+                ),
+                center = bounds.center,
+                radius = min(boxW, boxH) * 0.72f
+            ),
+            topLeft = Offset(bounds.left, bounds.top),
+            size = Size(boxW, boxH),
+            cornerRadius = corner
+        )
+        return
+    }
+
+    drawGoldWattsDialFaceOnly(bounds)
+    val arcR = min(boxW * 0.46f, boxH * 0.78f).coerceAtLeast(36f)
+    val pivot = Offset(bounds.center.x, bounds.bottom - boxH * 0.04f)
+    val startDeg = 223f
+    val endDeg = 317f
+    val sweepDeg = endDeg - startDeg
 
     // Channel + dB readout on bottom-left
     val chPaint = Paint().apply {
@@ -720,13 +731,19 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         pivot.x + cos(needleRad) * (arcR * 1.07f),
         pivot.y + sin(needleRad) * (arcR * 1.07f)
     )
+    val shadowOffset = StereoTiltMath.computeNeedleShadowOffsetPx(
+        gravityX = gravityX,
+        gravityY = gravityY,
+        arcRadiusPx = arcR,
+        stereo3dEnabled = stereo3dEnabled
+    )
     drawContext.canvas.save()
     drawContext.canvas.clipPath(clipRect)
     drawLine(
-        color = Color.Black.copy(alpha = 0.22f),
-        start = nStart + Offset(3f, 2f),
-        end = nTip + Offset(3f, 2f),
-        strokeWidth = (arcR * 0.022f).coerceIn(2f, 4.5f),
+        color = Color.Black.copy(alpha = 0.28f),
+        start = nStart + shadowOffset,
+        end = nTip + shadowOffset,
+        strokeWidth = (arcR * 0.025f).coerceIn(2.4f, 5.2f),
         cap = StrokeCap.Round
     )
     drawLine(

@@ -286,7 +286,7 @@ internal fun DrawScope.drawAutoMinimal(
     )
 }
 
-private fun updateStereoPeakState(
+internal fun updateStereoPeakState(
     frame: AudioAnalysisFrame,
     peaks: FloatArray,
     intensity: Float,
@@ -445,7 +445,10 @@ internal fun DrawScope.drawStereoLedVertical(
     peaks: FloatArray,
     intensity: Float,
     isGlowPass: Boolean,
-    glow: Float
+    glow: Float,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
+    stereo3dEnabled: Boolean = true
 ) {
     val stereo = updateStereoPeakState(frame, peaks, intensity, isGlowPass)
     val segCount = 16
@@ -458,6 +461,12 @@ internal fun DrawScope.drawStereoLedVertical(
     val colGap = (minDim * 0.12f).coerceIn(28f, size.width * 0.18f)
     val totalWidth = colWidth * 2f + colGap
     val startX = (size.width - totalWidth) / 2f
+    val shadowOffset = StereoTiltMath.computeNeedleShadowOffsetPx(
+        gravityX = gravityX,
+        gravityY = gravityY,
+        arcRadiusPx = minDim * 0.45f,
+        stereo3dEnabled = stereo3dEnabled
+    )
 
     val segGap = (meterHeight * 0.016f).coerceIn(3f, 8f)
     val segHeight = (meterHeight - segGap * (segCount - 1)) / segCount
@@ -498,6 +507,14 @@ internal fun DrawScope.drawStereoLedVertical(
     for (ch in 0..1) {
         val x = startX + ch * (colWidth + colGap)
         if (!isGlowPass) {
+            if (stereo3dEnabled) {
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.44f),
+                    topLeft = Offset(x - 10f + shadowOffset.x, meterTop - 10f + shadowOffset.y),
+                    size = Size(colWidth + 20f, meterHeight + 20f),
+                    cornerRadius = CornerRadius(16f, 16f)
+                )
+            }
             drawRoundRect(
                 color = Color(0xFF0B0E17).copy(alpha = 0.85f),
                 topLeft = Offset(x - 10f, meterTop - 10f),
@@ -536,6 +553,14 @@ internal fun DrawScope.drawStereoLedVertical(
                 if (isRedZone) redOff else blueOff
             }
 
+            if (!isGlowPass && stereo3dEnabled && isLit) {
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.42f),
+                    topLeft = Offset(x + shadowOffset.x * 0.42f, y + shadowOffset.y * 0.42f),
+                    size = Size(colWidth, segHeight),
+                    cornerRadius = corner
+                )
+            }
             drawRoundRect(
                 color = drawColor,
                 topLeft = Offset(x, y),
@@ -590,7 +615,10 @@ internal fun DrawScope.drawStereoLedHorizontal(
     peaks: FloatArray,
     intensity: Float,
     isGlowPass: Boolean,
-    glow: Float
+    glow: Float,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
+    stereo3dEnabled: Boolean = true
 ) {
     val stereo = updateStereoPeakState(frame, peaks, intensity, isGlowPass)
     val segCount = 18
@@ -605,6 +633,12 @@ internal fun DrawScope.drawStereoLedHorizontal(
     val rowGap = (minDim * 0.07f).coerceIn(14f, size.height * 0.14f)
     val totalHeight = rowHeight * 2f + rowGap
     val startY = (size.height - totalHeight) / 2f + minDim * 0.02f
+    val shadowOffset = StereoTiltMath.computeNeedleShadowOffsetPx(
+        gravityX = gravityX,
+        gravityY = gravityY,
+        arcRadiusPx = minDim * 0.45f,
+        stereo3dEnabled = stereo3dEnabled
+    )
 
     val segGap = (meterWidth * 0.012f).coerceIn(3f, 8f)
     val segWidth = (meterWidth - segGap * (segCount - 1)) / segCount
@@ -645,6 +679,14 @@ internal fun DrawScope.drawStereoLedHorizontal(
     for (ch in 0..1) {
         val y = startY + ch * (rowHeight + rowGap)
         if (!isGlowPass) {
+            if (stereo3dEnabled) {
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.44f),
+                    topLeft = Offset(meterLeft - 10f + shadowOffset.x, y - 10f + shadowOffset.y),
+                    size = Size(meterWidth + 20f, rowHeight + 20f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f)
+                )
+            }
             drawRoundRect(
                 color = Color(0xFF0B0E17).copy(alpha = 0.85f),
                 topLeft = Offset(meterLeft - 10f, y - 10f),
@@ -683,6 +725,14 @@ internal fun DrawScope.drawStereoLedHorizontal(
                 if (isRedZone) redOff else blueOff
             }
 
+            if (!isGlowPass && stereo3dEnabled && isLit) {
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.42f),
+                    topLeft = Offset(x + shadowOffset.x * 0.42f, y + shadowOffset.y * 0.42f),
+                    size = Size(segWidth, rowHeight),
+                    cornerRadius = corner
+                )
+            }
             drawRoundRect(
                 color = drawColor,
                 topLeft = Offset(x, y),

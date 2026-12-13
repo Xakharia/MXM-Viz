@@ -15,6 +15,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import com.example.ui.lyrics.globalLyric3dTiltAndShadow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -23,6 +24,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -260,35 +262,17 @@ fun Modifier.depthTwoFingerTiltGesture(enabled: Boolean): Modifier {
  * DepthTiltController camera angles & parallax without modifying individual lyric engines.
  */
 fun Modifier.depthLyricOverlayTilt(
-    enabled: Boolean,
-    depthStrength: Float
+    enabled: Boolean = true,
+    depthStrength: Float = 1.0f,
+    castShadowsAndWeight: Boolean = true
 ): Modifier {
     if (!enabled) return this
-    return composed {
-        var yawRad by remember { mutableFloatStateOf(0f) }
-        var pitchRad by remember { mutableFloatStateOf(0f) }
-        val currentDepthStrength by rememberUpdatedState(depthStrength.coerceIn(0f, 2f))
-
-        LaunchedEffect(enabled) {
-            while (true) {
-                withFrameNanos {
-                    yawRad = DepthTiltController.currentYaw
-                    pitchRad = DepthTiltController.currentPitch
-                }
-            }
-        }
-
-        this.graphicsLayer {
-            val yawDeg = (yawRad * 180f / Math.PI.toFloat())
-            val pitchDeg = (pitchRad * 180f / Math.PI.toFloat())
-            val parallaxReach = 0.042f + currentDepthStrength * 0.036f
-            cameraDistance = 16f * density
-            rotationY = (-yawDeg * 0.42f).coerceIn(-16f, 16f)
-            rotationX = (-pitchDeg * 0.42f).coerceIn(-14f, 14f)
-            translationX = -sin(yawRad) * size.width * parallaxReach
-            translationY = sin(pitchRad) * size.height * parallaxReach
-        }
-    }
+    return this.globalLyric3dTiltAndShadow(
+        tiltEnabled = true,
+        castShadows = castShadowsAndWeight,
+        weightTexture = castShadowsAndWeight,
+        depthStrength = depthStrength
+    )
 }
 
 /**
@@ -304,7 +288,8 @@ internal data class DepthImageGeometry(
     val luma: FloatArray,
     val depth: FloatArray,
     val sandHeight: FloatArray,
-    val sandCavity: FloatArray
+    val sandCavity: FloatArray,
+    val artworkAspect: Float = 1.0f
 )
 
 /**
@@ -330,7 +315,8 @@ internal data class DepthImageMesh(
     val ownsTextureBitmap: Boolean,
     val depthField: FloatArray,
     val sandHeight: FloatArray,
-    val sandCavity: FloatArray
+    val sandCavity: FloatArray,
+    val artworkAspect: Float = 1.0f
 )
 
 /**
@@ -464,7 +450,7 @@ internal object DepthFieldProcessor {
 
     /**
      * Computes planeScale so the image quad just covers the perspective viewport
-     * with ~12% overscan margin: tan(22 deg) * camDist * max(1, viewportAspect) * 1.12.
+     * without zoom scaling: tan(22 deg) * camDist * max(1, viewportAspect).
      */
     fun computeSafePlaneScale(
         depthStrength: Float = 1.0f,
@@ -474,7 +460,33 @@ internal object DepthFieldProcessor {
     ): Float {
         val tan22 = tan(22.0 * Math.PI / 180.0).toFloat()
         val safeAspect = max(1f, viewportAspect.coerceAtLeast(0.1f))
-        return tan22 * camDist * safeAspect * 1.12f
+        return tan22 * camDist * safeAspect * 1.0f
+    }
+
+    /**
+     * Computes uncropped letterboxed/pillarboxed (planeScaleX, planeScaleY) so 100% of the
+     * album artwork and all 4 edges stay clearly visible inside the viewport even during tilt.
+     */
+    fun computeUncroppedPlaneDims(
+        artworkAspect: Float,
+        viewportAspect: Float,
+        depthStrength: Float = 1.0f,
+        camDist: Float = 2.05f
+    ): Pair<Float, Float> {
+        val artAsp = artworkAspect.coerceIn(0.35f, 3.0f)
+        val vpAsp = viewportAspect.coerceAtLeast(0.1f)
+        val effDepth = depthStrength.coerceIn(0f, 2f)
+        val targetZ = 0.20f * effDepth
+        val zMax = 0.58f * effDepth
+        val minDist = (camDist - (zMax - targetZ)).coerceAtLeast(0.85f)
+        val tan22 = tan(22.0 * Math.PI / 180.0).toFloat()
+        val fillFactor = 0.80f
+        val frustumHalfH = tan22 * minDist * fillFactor
+        val frustumHalfW = frustumHalfH * vpAsp
+        val halfX = if (artAsp >= 1f) 1f else artAsp
+        val halfY = if (artAsp >= 1f) 1f / artAsp else 1f
+        val uniformScale = min(frustumHalfW / halfX, frustumHalfH / halfY).coerceAtLeast(0.12f)
+        return (uniformScale * halfX) to (uniformScale * halfY)
     }
 
     /**
@@ -482,7 +494,8 @@ internal object DepthFieldProcessor {
      */
     fun buildImageGeometry(
         luma: FloatArray,
-        gridSide: Int = IMAGE_MESH_SIDE
+        gridSide: Int = IMAGE_MESH_SIDE,
+        artworkAspect: Float = 1.0f
     ): DepthImageGeometry {
         val side = gridSide.coerceIn(24, 160)
         val total = side * side
@@ -537,7 +550,8 @@ internal object DepthFieldProcessor {
             luma = safeLuma,
             depth = depth,
             sandHeight = sandHeight,
-            sandCavity = sandCavity
+            sandCavity = sandCavity,
+            artworkAspect = artworkAspect.coerceIn(0.35f, 3.0f)
         )
     }
 
@@ -557,9 +571,15 @@ internal object DepthFieldProcessor {
 
         val texBitmap: Bitmap
         val ownsTex: Boolean
+        val artworkAspect: Float
         if (albumBitmap != null && !albumBitmap.isRecycled && albumBitmap.width > 0 && albumBitmap.height > 0) {
-            texBitmap = if (albumBitmap.width > 768 || albumBitmap.height > 768) {
-                Bitmap.createScaledBitmap(albumBitmap, 768, 768, true)
+            artworkAspect = (albumBitmap.width.toFloat() / albumBitmap.height.toFloat()).coerceIn(0.35f, 3.0f)
+            val maxDim = max(albumBitmap.width, albumBitmap.height)
+            texBitmap = if (maxDim > 768) {
+                val scale = 768f / maxDim
+                val scaledW = (albumBitmap.width * scale).toInt().coerceAtLeast(16)
+                val scaledH = (albumBitmap.height * scale).toInt().coerceAtLeast(16)
+                Bitmap.createScaledBitmap(albumBitmap, scaledW, scaledH, true)
             } else {
                 albumBitmap
             }
@@ -579,6 +599,7 @@ internal object DepthFieldProcessor {
                 luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
             }
         } else {
+            artworkAspect = 1.0f
             texBitmap = buildFallbackGradientBitmap(
                 texSize = 512,
                 primaryRgb = primaryRgb,
@@ -593,7 +614,7 @@ internal object DepthFieldProcessor {
             gradientLuma.copyInto(luma)
         }
 
-        val geom = buildImageGeometry(luma = luma, gridSide = side)
+        val geom = buildImageGeometry(luma = luma, gridSide = side, artworkAspect = artworkAspect)
         val vb = ByteBuffer.allocateDirect(geom.vertices.size * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
@@ -617,7 +638,8 @@ internal object DepthFieldProcessor {
             ownsTextureBitmap = ownsTex,
             depthField = geom.depth,
             sandHeight = geom.sandHeight,
-            sandCavity = geom.sandCavity
+            sandCavity = geom.sandCavity,
+            artworkAspect = artworkAspect
         )
     }
 

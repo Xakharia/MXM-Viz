@@ -55,8 +55,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -76,19 +79,59 @@ import com.example.model.VisualizerConfig
 import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.DepthTiltController
+import com.example.ui.visualizer.depthLyricOverlayTilt
 import kotlinx.coroutines.delay
 import java.util.Locale
+
+private fun appleGlassDeckBrush(glassStyleEnabled: Boolean): Brush {
+    return if (glassStyleEnabled) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.24f),
+                Color(0xFF141B29).copy(alpha = 0.44f),
+                Color(0xFF0A0E17).copy(alpha = 0.56f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Black.copy(alpha = 0.72f),
+                Color.Black.copy(alpha = 0.72f)
+            )
+        )
+    }
+}
+
+private fun appleGlassDeckBorder(glassStyleEnabled: Boolean): BorderStroke {
+    return if (glassStyleEnabled) {
+        BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.54f),
+                    Color.White.copy(alpha = 0.14f),
+                    Color(0xFF7BE8FF).copy(alpha = 0.28f)
+                )
+            )
+        )
+    } else {
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+    }
+}
 
 @Composable
 internal fun CarAutoTopBar(
     config: VisualizerConfig,
     isFullscreen: Boolean,
+    glassStyleEnabled: Boolean = config.playerMenuGlassEnabled,
     onToggleFavorite: (Int) -> Unit,
     onSetFavoritesOnly: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isCurrentFav = config.styleIndex in config.favoriteStyleIndices
+    val pillBg = if (glassStyleEnabled) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.55f)
+    val pillBorder = if (glassStyleEnabled) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.2f)
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -105,14 +148,14 @@ internal fun CarAutoTopBar(
                 color = if (config.favoritesOnlyMode) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
                 } else {
-                    Color.Black.copy(alpha = 0.55f)
+                    pillBg
                 },
                 border = BorderStroke(
                     width = if (config.favoritesOnlyMode) 1.5.dp else 1.dp,
                     color = if (config.favoritesOnlyMode) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        Color.White.copy(alpha = 0.2f)
+                        pillBorder
                     }
                 ),
                 modifier = Modifier
@@ -134,13 +177,14 @@ internal fun CarAutoTopBar(
                 onClick = { onToggleFavorite(config.styleIndex) },
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    .background(pillBg, CircleShape)
+                    .border(1.dp, pillBorder, CircleShape)
                     .testTag("auto_favorite_toggle")
             ) {
                 Icon(
                     imageVector = if (isCurrentFav) Icons.Default.Star else Icons.Default.StarBorder,
                     contentDescription = "Favorite current visualizer",
-                    tint = if (isCurrentFav) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.85f)
+                    tint = if (isCurrentFav) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.90f)
                 )
             }
         }
@@ -149,12 +193,13 @@ internal fun CarAutoTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (config.activeStyle.isDepthStage) {
+            if (config.activeStyle.isDepthFamily) {
                 IconButton(
                     onClick = { DepthTiltController.requestRecalibrate() },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        .background(pillBg, CircleShape)
+                        .border(1.dp, pillBorder, CircleShape)
                         .testTag("auto_depth_recalibrate_button")
                 ) {
                     Icon(
@@ -168,7 +213,8 @@ internal fun CarAutoTopBar(
                 onClick = onToggleFullscreen,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    .background(pillBg, CircleShape)
+                    .border(1.dp, pillBorder, CircleShape)
                     .testTag("car_fullscreen_toggle")
             ) {
                 Icon(
@@ -196,6 +242,9 @@ internal fun CarAutoBottomDeck(
     allLines: List<com.example.model.LyricLine> = emptyList(),
     syncOffsetMs: Long = 0L,
     isSyncedLyrics: Boolean = true,
+    glassStyleEnabled: Boolean = config.playerMenuGlassEnabled,
+    playerMenuAlpha: Float = 1f,
+    onPlayerMenuInteract: () -> Unit = {},
     onPrevTrack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
@@ -232,17 +281,38 @@ internal fun CarAutoBottomDeck(
                 isSyncedLyrics = isSyncedLyrics,
                 onCycleFontSize = onCycleLyricFontSize,
                 onCycleTransitionEffect = onCycleLyricTransitionEffect,
-                onLongClickBanner = onPromoteToBigLyrics
+                onLongClickBanner = onPromoteToBigLyrics,
+                modifier = Modifier.depthLyricOverlayTilt(
+                    enabled = true,
+                    depthStrength = config.depthStrength
+                )
             )
         }
 
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = Color.Black.copy(alpha = 0.68f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = playerMenuAlpha }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.any { it.pressed }) {
+                                onPlayerMenuInteract()
+                            }
+                        }
+                    }
+                }
+                .testTag("car_bottom_player_menu"),
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            border = appleGlassDeckBorder(glassStyleEnabled)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(appleGlassDeckBrush(glassStyleEnabled))
+                    .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -279,7 +349,22 @@ internal fun CarAutoBottomDeck(
                         )
                     }
                     if (isWide) {
-                        CarTransportRow(playback.isPlaying, onPrevTrack, onTogglePlayPause, onNextTrack)
+                        CarTransportRow(
+                            isPlaying = playback.isPlaying,
+                            glassStyleEnabled = glassStyleEnabled,
+                            onPrev = {
+                                onPlayerMenuInteract()
+                                onPrevTrack()
+                            },
+                            onPlayPause = {
+                                onPlayerMenuInteract()
+                                onTogglePlayPause()
+                            },
+                            onNext = {
+                                onPlayerMenuInteract()
+                                onNextTrack()
+                            }
+                        )
                     }
                 }
 
@@ -287,7 +372,10 @@ internal fun CarAutoBottomDeck(
                     ExpandableSeekProgressBar(
                         positionMs = playback.positionMs,
                         durationMs = playback.durationMs,
-                        onSeekTo = onSeekTo
+                        onSeekTo = { target ->
+                            onPlayerMenuInteract()
+                            onSeekTo(target)
+                        }
                     )
                 }
 
@@ -297,17 +385,50 @@ internal fun CarAutoBottomDeck(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!isWide) {
-                        CarTransportRow(playback.isPlaying, onPrevTrack, onTogglePlayPause, onNextTrack)
+                        CarTransportRow(
+                            isPlaying = playback.isPlaying,
+                            glassStyleEnabled = glassStyleEnabled,
+                            onPrev = {
+                                onPlayerMenuInteract()
+                                onPrevTrack()
+                            },
+                            onPlayPause = {
+                                onPlayerMenuInteract()
+                                onTogglePlayPause()
+                            },
+                            onNext = {
+                                onPlayerMenuInteract()
+                                onNextTrack()
+                            }
+                        )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onNavigateVisualizerStyles, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_visualizer")) {
+                        IconButton(
+                            onClick = {
+                                onPlayerMenuInteract()
+                                onNavigateVisualizerStyles()
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_visualizer")
+                        ) {
                             Icon(Icons.Default.GraphicEq, contentDescription = "Visualizers & Favorites", tint = Color.White)
                         }
-                        IconButton(onClick = onNavigateLyrics, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_lyrics")) {
+                        IconButton(
+                            onClick = {
+                                onPlayerMenuInteract()
+                                onNavigateLyrics()
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_lyrics")
+                        ) {
                             Icon(Icons.Default.Lyrics, contentDescription = "Synced Lyrics", tint = Color.White)
                         }
-                        IconButton(onClick = onNavigateSettings, modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_settings")) {
+                        IconButton(
+                            onClick = {
+                                onPlayerMenuInteract()
+                                onNavigateSettings()
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("auto_nav_settings")
+                        ) {
                             Icon(Icons.Default.Tune, contentDescription = "Engine & Settings", tint = Color.White)
                         }
                     }
@@ -322,6 +443,9 @@ internal fun CarCompactLandscapeControlsBox(
     playback: PlaybackMetadata,
     activeSource: AudioInputSource,
     albumBitmap: Bitmap?,
+    glassStyleEnabled: Boolean = true,
+    playerMenuAlpha: Float = 1f,
+    onPlayerMenuInteract: () -> Unit = {},
     onPrevTrack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
@@ -332,14 +456,28 @@ internal fun CarCompactLandscapeControlsBox(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.testTag("car_landscape_controls_box"),
-        shape = RoundedCornerShape(16.dp),
-        color = Color.Black.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+        modifier = modifier
+            .graphicsLayer { alpha = playerMenuAlpha }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            onPlayerMenuInteract()
+                        }
+                    }
+                }
+            }
+            .testTag("car_landscape_controls_box"),
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        border = appleGlassDeckBorder(glassStyleEnabled)
     ) {
+        val btnBg = if (glassStyleEnabled) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.12f)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(appleGlassDeckBrush(glassStyleEnabled))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -375,7 +513,10 @@ internal fun CarCompactLandscapeControlsBox(
                 ExpandableSeekProgressBar(
                     positionMs = playback.positionMs,
                     durationMs = playback.durationMs,
-                    onSeekTo = onSeekTo,
+                    onSeekTo = { target ->
+                        onPlayerMenuInteract()
+                        onSeekTo(target)
+                    },
                     compact = true
                 )
             }
@@ -390,11 +531,14 @@ internal fun CarCompactLandscapeControlsBox(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = onPrevTrack,
+                        onClick = {
+                            onPlayerMenuInteract()
+                            onPrevTrack()
+                        },
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(btnBg)
                             .testTag("prev_track_button")
                     ) {
                         Icon(
@@ -405,12 +549,19 @@ internal fun CarCompactLandscapeControlsBox(
                         )
                     }
                     IconButton(
-                        onClick = onTogglePlayPause,
+                        onClick = {
+                            onPlayerMenuInteract()
+                            onTogglePlayPause()
+                        },
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.Black)
-                            .border(1.5.dp, Color(0xFF2196F3), CircleShape)
+                            .background(if (glassStyleEnabled) Color.White.copy(alpha = 0.24f) else Color.Black)
+                            .border(
+                                width = 1.5.dp,
+                                color = if (glassStyleEnabled) Color.White.copy(alpha = 0.58f) else Color(0xFF2196F3),
+                                shape = CircleShape
+                            )
                             .testTag("play_pause_button")
                     ) {
                         Icon(
@@ -421,11 +572,14 @@ internal fun CarCompactLandscapeControlsBox(
                         )
                     }
                     IconButton(
-                        onClick = onNextTrack,
+                        onClick = {
+                            onPlayerMenuInteract()
+                            onNextTrack()
+                        },
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(btnBg)
                             .testTag("next_track_button")
                     ) {
                         Icon(
@@ -442,19 +596,28 @@ internal fun CarCompactLandscapeControlsBox(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = onNavigateVisualizerStyles,
+                        onClick = {
+                            onPlayerMenuInteract()
+                            onNavigateVisualizerStyles()
+                        },
                         modifier = Modifier.size(34.dp).testTag("auto_nav_visualizer")
                     ) {
                         Icon(Icons.Default.GraphicEq, contentDescription = "Visualizers & Favorites", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     IconButton(
-                        onClick = onNavigateLyrics,
+                        onClick = {
+                            onPlayerMenuInteract()
+                            onNavigateLyrics()
+                        },
                         modifier = Modifier.size(34.dp).testTag("auto_nav_lyrics")
                     ) {
                         Icon(Icons.Default.Lyrics, contentDescription = "Synced Lyrics", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     IconButton(
-                        onClick = onNavigateSettings,
+                        onClick = {
+                            onPlayerMenuInteract()
+                            onNavigateSettings()
+                        },
                         modifier = Modifier.size(34.dp).testTag("auto_nav_settings")
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = "Engine & Settings", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -490,14 +653,23 @@ private fun AlbumThumb(bitmap: Bitmap?, sizeDp: Int) {
 @Composable
 private fun CarTransportRow(
     isPlaying: Boolean,
+    glassStyleEnabled: Boolean = true,
     onPrev: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
+    val btnBg = if (glassStyleEnabled) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.12f)
+    val playBg = if (glassStyleEnabled) Color.White.copy(alpha = 0.24f) else Color.Black
+    val playBorder = if (glassStyleEnabled) Color.White.copy(alpha = 0.58f) else Color(0xFF2196F3)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(
             onClick = onPrev,
-            modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).testTag("prev_track_button")
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(btnBg)
+                .then(if (glassStyleEnabled) Modifier.border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape) else Modifier)
+                .testTag("prev_track_button")
         ) {
             Icon(Icons.Default.SkipPrevious, contentDescription = "Previous track", tint = Color.White)
         }
@@ -506,8 +678,8 @@ private fun CarTransportRow(
             modifier = Modifier
                 .size(54.dp)
                 .clip(CircleShape)
-                .background(Color.Black)
-                .border(1.5.dp, Color(0xFF2196F3), CircleShape)
+                .background(playBg)
+                .border(1.5.dp, playBorder, CircleShape)
                 .testTag("play_pause_button")
         ) {
             Icon(
@@ -519,7 +691,12 @@ private fun CarTransportRow(
         }
         IconButton(
             onClick = onNext,
-            modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).testTag("next_track_button")
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(btnBg)
+                .then(if (glassStyleEnabled) Modifier.border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape) else Modifier)
+                .testTag("next_track_button")
         ) {
             Icon(Icons.Default.SkipNext, contentDescription = "Next track", tint = Color.White)
         }

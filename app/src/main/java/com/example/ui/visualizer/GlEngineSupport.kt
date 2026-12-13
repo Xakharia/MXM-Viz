@@ -16,8 +16,32 @@ import java.util.Collections
  */
 object GlEngineRouting {
 
+    private val defaultPortedStyles: Set<VisualizerStyle> = setOf(
+        VisualizerStyle.CLASSIC_BARS,
+        VisualizerStyle.MIRROR_SPECTRUM,
+        VisualizerStyle.LIQUID_CONTOUR,
+        VisualizerStyle.CIRCULAR_SPECTRUM,
+        VisualizerStyle.DUAL_RING,
+        VisualizerStyle.OSCILLOSCOPE,
+        VisualizerStyle.RIBBON_FLOW,
+        VisualizerStyle.PARTICLE_CONSTELLATION,
+        VisualizerStyle.KALEIDOSCOPE,
+        VisualizerStyle.HEX_MATRIX,
+        VisualizerStyle.PSYCHEDELIC_PLASMA,
+        VisualizerStyle.WINAMP_PEAK,
+        VisualizerStyle.CRT_PHOSPHOR,
+        VisualizerStyle.PIXEL_MATRIX,
+        VisualizerStyle.AUTO_MINIMAL,
+        VisualizerStyle.STEREO_LED_VERTICAL,
+        VisualizerStyle.STEREO_LED_HORIZONTAL,
+        VisualizerStyle.VFD_STEREO_VU,
+        VisualizerStyle.GOLD_WATTS_VU,
+        VisualizerStyle.DEPTH_STAGE,
+        VisualizerStyle.GAUSSIAN_3D_SPLAT
+    )
+
     private val portedStyles: MutableSet<VisualizerStyle> =
-        Collections.synchronizedSet(mutableSetOf(VisualizerStyle.DEPTH_STAGE))
+        Collections.synchronizedSet(defaultPortedStyles.toMutableSet())
 
     fun registerPortedStyle(style: VisualizerStyle) {
         portedStyles.add(style)
@@ -31,23 +55,31 @@ object GlEngineRouting {
         synchronized(portedStyles) {
             portedStyles.clear()
             portedStyles.add(VisualizerStyle.DEPTH_STAGE)
+            portedStyles.add(VisualizerStyle.GAUSSIAN_3D_SPLAT)
+        }
+    }
+
+    fun restoreDefaultPortedStylesForTest() {
+        synchronized(portedStyles) {
+            portedStyles.clear()
+            portedStyles.addAll(defaultPortedStyles)
         }
     }
 
     fun isStylePortedToOpenGl(style: VisualizerStyle): Boolean {
-        return style == VisualizerStyle.DEPTH_STAGE || portedStyles.contains(style)
+        return style.isDepthFamily || portedStyles.contains(style)
     }
 
     /**
      * Resolves the actual rendering backend used for a given frame/stage.
-     * Depth Stage always uses OpenGL regardless of the global engine toggle.
+     * Depth Family always uses OpenGL regardless of the global engine toggle.
      */
     fun resolveEffectiveEngine(
         config: VisualizerConfig,
         glStartupFailed: Boolean = false
     ): RenderEngineMode {
         val style = config.activeStyle
-        if (style.isDepthStage) {
+        if (style.isDepthFamily) {
             return if (glStartupFailed) RenderEngineMode.STANDARD else RenderEngineMode.OPENGL
         }
         if (glStartupFailed || config.renderEngineMode == RenderEngineMode.STANDARD) {
@@ -57,17 +89,23 @@ object GlEngineRouting {
     }
 }
 
+data class GlCapabilities(
+    val esMajor: Int,
+    val esMinor: Int,
+    val hasEs3: Boolean,
+    val hasCompute: Boolean
+)
+
 /**
- * Lightweight, offscreen EGL14 OpenGL ES 2.0 availability probe.
- * Guarantees that if the GPU/driver cannot create an ES 2.0 context we detect it
- * immediately on startup and fall back cleanly to Standard Canvas.
+ * Lightweight, offscreen EGL14 OpenGL ES 3.0+ / ES 2.0 availability probe.
+ * Tries OpenGL ES 3.0 first and falls back cleanly to ES 2.0 if needed.
  */
 object GlCapabilityProbe {
     @Volatile
-    private var cachedProbeResult: Result<Unit>? = null
+    private var cachedCapabilities: Result<GlCapabilities>? = null
 
-    fun probeOpenGlEs2(): Result<Unit> {
-        cachedProbeResult?.let { return it }
+    fun probeOpenGlEs(): Result<GlCapabilities> {
+        cachedCapabilities?.let { return it }
         val result = runCatching {
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             check(display != EGL14.EGL_NO_DISPLAY) { "EGL default display unavailable." }
@@ -93,16 +131,29 @@ object GlCapabilityProbe {
                     numConfigs[0] > 0 &&
                     configs[0] != null
             ) {
-                "No compatible OpenGL ES 2.0 EGLConfig found."
+                "No compatible OpenGL ES EGLConfig found."
             }
 
-            val ctxAttribs = intArrayOf(
-                EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
-                EGL14.EGL_NONE
+            var requestedEs3 = true
+            var context = EGL14.eglCreateContext(
+                display,
+                configs[0],
+                EGL14.EGL_NO_CONTEXT,
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE),
+                0
             )
-            val context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+            if (context == EGL14.EGL_NO_CONTEXT) {
+                requestedEs3 = false
+                context = EGL14.eglCreateContext(
+                    display,
+                    configs[0],
+                    EGL14.EGL_NO_CONTEXT,
+                    intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE),
+                    0
+                )
+            }
             check(context != EGL14.EGL_NO_CONTEXT) {
-                "OpenGL ES 2.0 context creation failed."
+                "OpenGL ES context creation failed."
             }
 
             val pbufferAttribs = intArrayOf(
@@ -111,15 +162,37 @@ object GlCapabilityProbe {
                 EGL14.EGL_NONE
             )
             val surface = EGL14.eglCreatePbufferSurface(display, configs[0], pbufferAttribs, 0)
+            var major = if (requestedEs3) 3 else 2
+            var minor = 0
             if (surface != EGL14.EGL_NO_SURFACE) {
+                if (EGL14.eglMakeCurrent(display, surface, surface, context)) {
+                    if (requestedEs3) {
+                        val majArr = IntArray(1)
+                        val minArr = IntArray(1)
+                        android.opengl.GLES30.glGetIntegerv(android.opengl.GLES30.GL_MAJOR_VERSION, majArr, 0)
+                        android.opengl.GLES30.glGetIntegerv(android.opengl.GLES30.GL_MINOR_VERSION, minArr, 0)
+                        if (android.opengl.GLES20.glGetError() == android.opengl.GLES20.GL_NO_ERROR && majArr[0] >= 2) {
+                            major = majArr[0]
+                            minor = minArr[0]
+                        }
+                    }
+                    EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                }
                 EGL14.eglDestroySurface(display, surface)
             }
             EGL14.eglDestroyContext(display, context)
-            Unit
+            GlCapabilities(
+                esMajor = major,
+                esMinor = minor,
+                hasEs3 = major >= 3,
+                hasCompute = major > 3 || (major == 3 && minor >= 1)
+            )
         }
-        cachedProbeResult = result
+        cachedCapabilities = result
         return result
     }
+
+    fun probeOpenGlEs2(): Result<Unit> = probeOpenGlEs().map { }
 }
 
 /**

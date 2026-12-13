@@ -63,6 +63,10 @@ class UserPreferencesRepository(private val context: Context) {
         val DEPTH_MATERIAL = stringPreferencesKey("depth_material")
         val DEPTH_MATERIAL_OPACITY = floatPreferencesKey("depth_material_opacity")
         val SMOKE_DENSITY = floatPreferencesKey("smoke_density")
+        val WATER_REFRACTION_ENABLED = booleanPreferencesKey("water_refraction_enabled")
+        val GAUSSIAN_SPLAT_DENSITY = floatPreferencesKey("gaussian_splat_density")
+        val STEREO_3D_DEPTH_ENABLED = booleanPreferencesKey("stereo_3d_depth_enabled")
+        val PLAYER_MENU_GLASS_ENABLED = booleanPreferencesKey("player_menu_glass_enabled")
         val SAND_AMOUNT = floatPreferencesKey("sand_amount")
         val SAND_WEIGHT = floatPreferencesKey("sand_weight")
         val SAND_THICKNESS = floatPreferencesKey("sand_thickness")
@@ -176,6 +180,10 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: DepthMaterial.SAND,
             depthMaterialOpacity = (prefs[Keys.DEPTH_MATERIAL_OPACITY] ?: 0.78f).coerceIn(0.0f, 1.0f),
             smokeDensity = (prefs[Keys.SMOKE_DENSITY] ?: 0.72f).coerceIn(0.0f, 1.5f),
+            waterRefractionEnabled = prefs[Keys.WATER_REFRACTION_ENABLED] ?: false,
+            gaussianSplatDensity = (prefs[Keys.GAUSSIAN_SPLAT_DENSITY] ?: 1.0f).coerceIn(0.2f, 1.0f),
+            stereo3dDepthEnabled = prefs[Keys.STEREO_3D_DEPTH_ENABLED] ?: true,
+            playerMenuGlassEnabled = prefs[Keys.PLAYER_MENU_GLASS_ENABLED] ?: true,
             sandPhysics = MaterialPhysicsConfig(
                 amount = (prefs[Keys.SAND_AMOUNT] ?: 1.0f).coerceIn(0.1f, 1.5f),
                 weight = (prefs[Keys.SAND_WEIGHT] ?: 1.0f).coerceIn(0.2f, 2.5f),
@@ -314,6 +322,10 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.DEPTH_MATERIAL] = updated.depthMaterial.name
             prefs[Keys.DEPTH_MATERIAL_OPACITY] = updated.depthMaterialOpacity.coerceIn(0.0f, 1.0f)
             prefs[Keys.SMOKE_DENSITY] = updated.smokeDensity.coerceIn(0.0f, 1.5f)
+            prefs[Keys.WATER_REFRACTION_ENABLED] = updated.waterRefractionEnabled
+            prefs[Keys.GAUSSIAN_SPLAT_DENSITY] = updated.gaussianSplatDensity.coerceIn(0.2f, 1.0f)
+            prefs[Keys.STEREO_3D_DEPTH_ENABLED] = updated.stereo3dDepthEnabled
+            prefs[Keys.PLAYER_MENU_GLASS_ENABLED] = updated.playerMenuGlassEnabled
             prefs[Keys.SAND_AMOUNT] = updated.sandPhysics.amount.coerceIn(0.1f, 1.5f)
             prefs[Keys.SAND_WEIGHT] = updated.sandPhysics.weight.coerceIn(0.2f, 2.5f)
             prefs[Keys.SAND_THICKNESS] = updated.sandPhysics.thickness.coerceIn(0.2f, 2.0f)

@@ -24,7 +24,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
@@ -574,23 +573,29 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("lyrics_customize_button").performClick()
         composeRule.waitUntil(timeoutMillis = 3000) {
             composeRule.mainClock.advanceTimeBy(60)
-            composeRule.onAllNodesWithTag("big_transparency_value").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("sheet_big_lyrics_switch").fetchSemanticsNodes().isNotEmpty()
         }
-        settle(400)
+        settle(250)
 
-        composeRule.onNodeWithTag("big_transparency_value").performScrollTo().assertTextContains("20% (80% visible)")
+        // Contextual gating: live preview is shown and Big Lyrics sliders stay hidden until Big Lyrics is enabled
+        composeRule.onNodeWithTag("lyrics_sheet_live_preview").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("big_transparency_value").let {
+            assertEquals(0, it.fetchSemanticsNodes().size)
+        }
 
-        composeRule.onNodeWithTag("big_anim_chip_ROTATE").performScrollTo().performClick()
+        composeRule.onNodeWithTag("sheet_big_lyrics_switch").scrollToWithClock(composeRule).performClick()
+        settle(150)
+        assertTrue(bigEnabled)
+
+        composeRule.onNodeWithTag("big_transparency_value").scrollToWithClock(composeRule).assertTextContains("20% (80% visible)")
+
+        composeRule.onNodeWithTag("big_anim_chip_ROTATE").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(BigLyricAnimation.ROTATE, bigAnim)
 
-        composeRule.onNodeWithTag("big_color_chip_GOLD").performScrollTo().performClick()
+        composeRule.onNodeWithTag("big_color_chip_GOLD").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(BigLyricColorOption.GOLD, bigColor)
-
-        composeRule.onNodeWithTag("sheet_big_lyrics_switch").performScrollTo().performClick()
-        settle(100)
-        assertTrue(bigEnabled)
     }
 
     @Test
@@ -632,8 +637,8 @@ class SeekProgressBarRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("play_pause_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("visualizer_style_0").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("favorite_star_0").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("visualizer_style_0").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("favorite_star_0").scrollToWithClock(composeRule).assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(100)
         assertTrue(0 in config.favoriteStyleIndices)
     }
@@ -743,6 +748,7 @@ class SeekProgressBarRobolectricTest {
     fun `lyrics menu selects atmospheric fx and resets custom big lyric position`() {
         composeRule.mainClock.autoAdvance = false
         var visualFx by mutableStateOf(LyricVisualEffect.NONE)
+        var showBigLyrics by mutableStateOf(false)
         var resetCalled by mutableStateOf(false)
 
         fun settle(ms: Long = 150L) {
@@ -758,11 +764,13 @@ class SeekProgressBarRobolectricTest {
                     lyricsState = LyricsUiState(),
                     autoLyricsEnabled = true,
                     lyricEngineStyle = LyricEngineStyle.CLASSIC,
+                    showBigVisualizerLyrics = showBigLyrics,
                     lyricVisualEffect = visualFx,
                     hasCustomBigLyricPosition = true,
                     onSetAutoLyrics = {},
                     onRefreshLyrics = { _, _, _ -> },
                     onAdjustOffset = {},
+                    onSetBigVisualizerLyrics = { showBigLyrics = it },
                     onSelectVisualEffect = { visualFx = it },
                     onCycleVisualEffect = { visualFx = visualFx.next() },
                     onResetBigLyricPosition = { resetCalled = true }
@@ -778,19 +786,21 @@ class SeekProgressBarRobolectricTest {
         }
         settle(350)
 
-        composeRule.onNodeWithTag("lyric_fx_chip_FIRE").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lyric_fx_chip_FIRE").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(LyricVisualEffect.FIRE, visualFx)
 
-        composeRule.onNodeWithTag("lyric_fx_chip_FROZEN").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lyric_fx_chip_FROZEN").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(LyricVisualEffect.FROZEN, visualFx)
 
-        composeRule.onNodeWithTag("lyric_fx_chip_MIST").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lyric_fx_chip_MIST").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(LyricVisualEffect.MIST, visualFx)
 
-        composeRule.onNodeWithTag("reset_lyric_position_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("sheet_big_lyrics_switch").scrollToWithClock(composeRule).performClick()
+        settle(120)
+        composeRule.onNodeWithTag("reset_lyric_position_button").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertTrue(resetCalled)
     }
@@ -887,9 +897,9 @@ class SeekProgressBarRobolectricTest {
             composeRule.mainClock.advanceTimeBy(60)
             composeRule.onAllNodesWithTag("modern_intensity_slider").fetchSemanticsNodes().isNotEmpty()
         }
-        settle(200)
-        composeRule.onNodeWithTag("modern_intensity_slider").assertIsDisplayed()
-        composeRule.onNodeWithTag("modern_speed_slider").assertIsDisplayed()
+        settle(350)
+        composeRule.onNodeWithTag("modern_intensity_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("modern_speed_slider").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("big_anim_chip_ROTATE").assertDoesNotExist()
         composeRule.onNodeWithTag("lyric_fx_chip_FIRE").assertDoesNotExist()
         composeRule.onNodeWithTag("sheet_big_lyrics_switch").assertDoesNotExist()
@@ -898,8 +908,8 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("engine_style_chip_CLASSIC").performClick()
         settle(200)
         assertEquals(LyricEngineStyle.CLASSIC, engineStyle)
-        composeRule.onNodeWithTag("classic_word_mode_chip_WORD_BY_WORD").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("sheet_big_lyrics_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("classic_word_mode_chip_WORD_BY_WORD").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("sheet_big_lyrics_switch").scrollToWithClock(composeRule).assertIsDisplayed()
     }
 
     @Test
@@ -1066,20 +1076,20 @@ class SeekProgressBarRobolectricTest {
         settle(100)
         assertTrue(wordZoom)
 
-        composeRule.onNodeWithTag("modern_zoom_level_chip_ZOOM_4X").performScrollTo().performClick()
+        composeRule.onNodeWithTag("modern_zoom_level_chip_ZOOM_4X").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(WordZoomLevel.ZOOM_4X, wordZoomLevel)
-        composeRule.onNodeWithTag("modern_word_gap_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("modern_word_gap_slider").scrollToWithClock(composeRule).assertIsDisplayed()
 
-        composeRule.onNodeWithTag("modern_neon_style_chip_SMOOTH").performScrollTo().performClick()
+        composeRule.onNodeWithTag("modern_neon_style_chip_SMOOTH").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(ModernLyricNeonStyle.SMOOTH, neonStyle)
 
-        composeRule.onNodeWithTag("modern_drag_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("modern_drag_switch").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertTrue(!dragEnabled)
 
-        composeRule.onNodeWithTag("modern_double_tap_style_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("modern_double_tap_style_switch").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertTrue(!doubleTapEnabled)
     }
@@ -1126,11 +1136,11 @@ class SeekProgressBarRobolectricTest {
         }
         settle(200)
 
-        composeRule.onNodeWithTag("classic_zoom_level_chip_ZOOM_3X").performScrollTo().performClick()
+        composeRule.onNodeWithTag("classic_zoom_level_chip_ZOOM_3X").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertEquals(WordZoomLevel.ZOOM_3X, wordZoomLevel)
-        composeRule.onNodeWithTag("classic_word_gap_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("classic_word_gap_value").performScrollTo().assertTextContains("120%")
+        composeRule.onNodeWithTag("classic_word_gap_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("classic_word_gap_value").scrollToWithClock(composeRule).assertTextContains("120%")
     }
 
     @Test
@@ -1245,14 +1255,147 @@ class SeekProgressBarRobolectricTest {
             composeRule.mainClock.advanceTimeBy(60)
             composeRule.onAllNodesWithTag("cinema_intensity_slider").fetchSemanticsNodes().isNotEmpty()
         }
-        settle(160)
+        settle(350)
         composeRule.onNodeWithTag("cinema_intensity_slider").assertIsDisplayed()
-        composeRule.onNodeWithTag("cinema_speed_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("cinema_scale_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("cinema_spacing_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("cinema_opacity_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("cinema_match_video_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("cinema_speed_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_scale_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_spacing_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_opacity_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_match_video_switch").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertTrue(matchVideo)
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `visualizer customization sheet shows live preview and strict contextual controls`() {
+        composeRule.mainClock.autoAdvance = false
+        var config by mutableStateOf(
+            VisualizerConfig(
+                styleIndex = VisualizerStyle.DEPTH_STAGE.index,
+                depthMaterial = com.example.model.DepthMaterial.WATER
+            )
+        )
+
+        fun settle(ms: Long = 160L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                VisualizerScreen(
+                    frame = AudioAnalysisFrame(rms = 0.5f, bass = 0.7f, mid = 0.4f, treble = 0.3f),
+                    config = config,
+                    playback = PlaybackMetadata(title = "Depth Track", artist = "Artist"),
+                    lyricsState = LyricsUiState(),
+                    albumBitmap = null,
+                    albumColors = null to null,
+                    activeSource = AudioInputSource.EXTERNAL_SESSION,
+                    engineStatus = "Active",
+                    isFullscreen = false,
+                    onToggleFullscreen = {},
+                    onTogglePlayPause = {},
+                    onSelectStyle = { idx -> config = config.copy(styleIndex = idx) },
+                    onToggleFavorite = {},
+                    onSetFavoritesOnly = {},
+                    onCycleVisualizer = {},
+                    onCycleColorScheme = { VisualizerColorScheme.CYBER_CYAN },
+                    onUpdateConfig = { t -> config = t(config) }
+                )
+            }
+        }
+        settle(160)
+
+        composeRule.onNodeWithTag("customize_visualizer_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("visualizer_sheet_live_preview").fetchSemanticsNodes().isNotEmpty()
+        }
+        settle(200)
+
+        // Depth Stage (Water): preview & water_refraction_switch shown; Gaussian & Stereo 3D hidden
+        composeRule.onNodeWithTag("visualizer_sheet_live_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("water_refraction_switch").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("stereo_3d_depth_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("gaussian_splat_density_slider").assertDoesNotExist()
+
+        // Switch style to Gaussian 3D Splat -> gaussian_splat_density_slider appears, water/drum controls hide
+        config = config.copy(styleIndex = VisualizerStyle.GAUSSIAN_3D_SPLAT.index)
+        settle(200)
+        composeRule.onNodeWithTag("gaussian_splat_density_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("water_refraction_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("sheet_drum_detection_card").assertDoesNotExist()
+
+        // Switch style to Warm Watts Stereo VU -> stereo_3d_depth_switch appears, Depth/Gaussian controls hide
+        config = config.copy(styleIndex = VisualizerStyle.GOLD_WATTS_VU.index)
+        settle(200)
+        composeRule.onNodeWithTag("stereo_3d_depth_switch").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("gaussian_splat_density_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("stereo_3d_depth_switch").performClick()
+        settle(100)
+        assertTrue(!config.stereo3dDepthEnabled)
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `apple glass player menu stays interactive after 5s idle fade and wakes on touch`() {
+        composeRule.mainClock.autoAdvance = false
+        var playPauseTaps = 0
+        var config by mutableStateOf(VisualizerConfig(playerMenuGlassEnabled = true))
+
+        fun settle(ms: Long = 160L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 480.dp, height = 800.dp)) {
+                    CarDashboardScreen(
+                        frame = AudioAnalysisFrame(bass = 0.5f, rms = 0.4f),
+                        config = config,
+                        playback = PlaybackMetadata(title = "Glass Deck", artist = "Artist"),
+                        currentDevice = OutputDeviceType.CAR_AUDIO,
+                        activeSource = AudioInputSource.EXTERNAL_SESSION,
+                        mediaVolumePercent = 60,
+                        lyricsState = LyricsUiState(),
+                        albumBitmap = null,
+                        albumColors = null to null,
+                        isFullscreen = true,
+                        onSetFullscreen = {},
+                        onTogglePlayPause = { playPauseTaps++ },
+                        onNextTrack = {},
+                        onPrevTrack = {},
+                        onSeekTo = {},
+                        onCycleVisualizer = {},
+                        onCycleColorScheme = { VisualizerColorScheme.CYBER_CYAN },
+                        onToggleFavorite = {},
+                        onSetFavoritesOnly = {},
+                        onAdjustVolume = { 60 },
+                        onUpdateConfig = { t -> config = t(config) },
+                        onNavigateVisualizerStyles = {},
+                        onNavigateLyrics = {},
+                        onNavigateSettings = {}
+                    )
+                }
+            }
+        }
+        settle(200)
+
+        composeRule.onNodeWithTag("car_bottom_player_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("play_pause_button").assertIsDisplayed()
+
+        // Advance past the 5-second inactivity threshold + 550ms fade animation -> menu stays mounted at 20% opacity
+        composeRule.mainClock.advanceTimeBy(5700L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("car_bottom_player_menu").assertIsDisplayed()
+
+        // Interacting wakes the menu and triggers playback action immediately
+        composeRule.onNodeWithTag("play_pause_button").performClick()
+        settle(200)
+        assertEquals(1, playPauseTaps)
     }
 }

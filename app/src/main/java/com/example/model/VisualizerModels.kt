@@ -43,7 +43,8 @@ enum class VisualizerStyle(
     VFD_STEREO_VU(17, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
     GOLD_WATTS_VU(18, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
     VIDEO_BACKGROUND(19, "Video Background", VisualizerCategory.VIDEO, "Fullscreen seamless looped video background"),
-    DEPTH_STAGE(20, "Depth Stage", VisualizerCategory.DEPTH, "OpenGL 3D depth-mapped particle & atmospheric material stage");
+    DEPTH_STAGE(20, "Depth Stage", VisualizerCategory.DEPTH, "OpenGL 3D depth-mapped particle & atmospheric material stage"),
+    GAUSSIAN_3D_SPLAT(21, "Gaussian 3D Splat", VisualizerCategory.DEPTH, "OpenGL 3D volumetric Gaussian splatting from album art depth");
 
     val isStereoMeter: Boolean
         get() = this == STEREO_LED_VERTICAL ||
@@ -56,6 +57,26 @@ enum class VisualizerStyle(
 
     val isDepthStage: Boolean
         get() = this == DEPTH_STAGE
+
+    val isGaussianSplat: Boolean
+        get() = this == GAUSSIAN_3D_SPLAT
+
+    val isDepthFamily: Boolean
+        get() = this == DEPTH_STAGE || this == GAUSSIAN_3D_SPLAT
+
+    val supportsGlowBlur: Boolean
+        get() = !isVideoBackground && !isDepthStage && !isGaussianSplat
+
+    val supportsFrequencyTilt: Boolean
+        get() = !isVideoBackground && !isDepthStage && !isGaussianSplat && !isStereoMeter &&
+            this != OSCILLOSCOPE && this != CRT_PHOSPHOR && this != PSYCHEDELIC_PLASMA
+
+    val supportsAnimationSpeed: Boolean
+        get() = !isStereoMeter && !isVideoBackground
+
+    val supportsAlbumArtBackdrop: Boolean
+        get() = !isVideoBackground && !isDepthStage && !isGaussianSplat &&
+            this != VFD_STEREO_VU && this != GOLD_WATTS_VU
 }
 
 @Immutable
@@ -129,7 +150,7 @@ enum class VisualizerColorScheme(val label: String) {
 enum class AppThemeStyle(val label: String, val subtitle: String) {
     DARK_STUDIO("Dark Studio", "Deep obsidian surface & luminous accents"),
     PURE_OLED("Pure Black OLED", "True #000000 black for zero glow bleed"),
-    GLASS("Glassmorphic", "Translucent frosted panels & hairline light"),
+    GLASS("Apple Glass", "Translucent liquid-glass panels & luminous edge reflections"),
     SKEUOMORPHIC("Hardware Rack", "Metallic bezels & recessed DSP meters"),
     FLAT_MINIMAL("Flat Contrast", "Crisp matte automotive high-legibility UI")
 }
@@ -323,6 +344,10 @@ data class VisualizerConfig(
     val depthMaterial: DepthMaterial = DepthMaterial.SAND,
     val depthMaterialOpacity: Float = 0.78f,
     val smokeDensity: Float = 0.72f,
+    val waterRefractionEnabled: Boolean = false,
+    val gaussianSplatDensity: Float = 1.0f,
+    val stereo3dDepthEnabled: Boolean = true,
+    val playerMenuGlassEnabled: Boolean = true,
     val sandPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val waterPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),

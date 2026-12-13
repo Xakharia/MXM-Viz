@@ -341,7 +341,12 @@ private fun renderStaticStyleThumbnail(
         size = Size(widthPx.toFloat(), heightPx.toFloat())
     ) {
         drawRect(color = bgColor, size = size)
-        if (style == VisualizerStyle.DEPTH_STAGE) {
+        if (style == VisualizerStyle.GAUSSIAN_3D_SPLAT) {
+            drawGaussianSplatThumbnail(
+                primary = albumPrimary ?: Color(previewConfig.customAccentHex),
+                secondary = albumSecondary ?: Color(0xFF7C4DFF)
+            )
+        } else if (style.isDepthFamily) {
             drawDepthStageThumbnail(
                 primary = albumPrimary ?: Color(previewConfig.customAccentHex),
                 secondary = albumSecondary ?: Color(0xFF7C4DFF)
@@ -360,6 +365,41 @@ private fun renderStaticStyleThumbnail(
         }
     }
     return bitmap
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGaussianSplatThumbnail(
+    primary: Color,
+    secondary: Color
+) {
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(secondary.copy(alpha = 0.24f), primary.copy(alpha = 0.12f), Color.Transparent),
+            center = Offset(cx, cy),
+            radius = size.width * 0.62f
+        )
+    )
+    // Tilted uncropped card silhouette reconstructed out of glowing volumetric Gaussian ellipsoids
+    val splats = 160
+    for (i in 0 until splats) {
+        val u = ((0.5 + i * 0.7548776) % 1.0).toFloat() * 2f - 1f
+        val v = ((0.5 + i * 0.5698403) % 1.0).toFloat() * 2f - 1f
+        val depth = kotlin.math.exp((-(u * u + v * v) * 1.15f).toDouble()).toFloat()
+        val px = cx + u * size.width * 0.34f + depth * 6f
+        val py = cy + v * size.height * 0.36f - depth * 8f
+        val radius = (7f + depth * 11f)
+        val col = androidx.compose.ui.graphics.lerp(secondary, primary, (u * 0.5f + 0.5f) * 0.65f + depth * 0.35f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(col.copy(alpha = 0.62f + depth * 0.30f), Color.Transparent),
+                center = Offset(px, py),
+                radius = radius
+            ),
+            radius = radius,
+            center = Offset(px, py)
+        )
+    }
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDepthStageThumbnail(

@@ -24,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -130,9 +131,20 @@ import com.example.model.ModernLyricAnimationStyle
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
 import com.example.model.PlaybackMetadata
+import android.graphics.Bitmap
 import com.example.model.WordZoomLevel
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.model.VisualizerConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.toComposeFontFamily
+import com.example.ui.visualizer.DepthGravitySensorTracker
+import com.example.ui.visualizer.DepthTiltController
+import com.example.ui.visualizer.depthTwoFingerTiltGesture
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -215,6 +227,8 @@ fun LyricsScreen(
     onSelectWordZoomLevel: (WordZoomLevel) -> Unit = {},
     onSetWordGapScale: (Float) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
+    config: VisualizerConfig = VisualizerConfig(),
+    albumBitmap: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
     var localFullscreenLyrics by remember { mutableStateOf(false) }
@@ -227,6 +241,47 @@ fun LyricsScreen(
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var showModernFullList by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val sensorTracker = remember(context) { DepthGravitySensorTracker(context) }
+    DisposableEffect(lifecycleOwner, sensorTracker) {
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            sensorTracker.start(resetBaseline = false)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> sensorTracker.start(resetBaseline = false)
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> sensorTracker.stop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            sensorTracker.stop()
+        }
+    }
+    LaunchedEffect(sensorTracker) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { nowNs ->
+                val dt = if (lastNs == 0L) 0.016f else ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                lastNs = nowNs
+                sensorTracker.syncRecalibrateNonce(DepthTiltController.recalibrateNonce)
+                val g = sensorTracker.latestGravity
+                DepthTiltController.stepFrame(
+                    sensorX = g.tiltX,
+                    sensorY = g.tiltY,
+                    dtSec = dt,
+                    movementAmount = 0f,
+                    movementSpeed = 1f
+                )
+            }
+        }
+    }
 
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
     var skipFirstFont by remember { mutableStateOf(true) }
@@ -331,7 +386,10 @@ fun LyricsScreen(
                         doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
                         onDoubleTapLyric = { onCycleModernAnimationStyle() },
                         onSeekToLine = onSeekTo,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .depthTwoFingerTiltGesture(true)
+                            .globalLyric3dTiltAndShadow(tiltEnabled = true, castShadows = true, weightTexture = true)
                     )
                 }
                 LyricEngineStyle.KINETIC -> {
@@ -346,7 +404,10 @@ fun LyricsScreen(
                         opacity = cinemaOpacity,
                         isFullscreen = true,
                         onSeekToLine = onSeekTo,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .depthTwoFingerTiltGesture(true)
+                            .globalLyric3dTiltAndShadow(tiltEnabled = true, castShadows = false, weightTexture = false)
                     )
                 }
                 LyricEngineStyle.CLASSIC -> {
@@ -364,7 +425,10 @@ fun LyricsScreen(
                         wordGapScale = wordGapScale,
                         onCycleFontSize = onCycleFontSize,
                         onCycleTransitionEffect = onCycleTransitionEffect,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .depthTwoFingerTiltGesture(true)
+                            .globalLyric3dTiltAndShadow(tiltEnabled = true, castShadows = true, weightTexture = true)
                     )
                 }
             }
@@ -847,7 +911,10 @@ fun LyricsScreen(
                             doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
                             onDoubleTapLyric = { onCycleModernAnimationStyle() },
                             onSeekToLine = onSeekTo,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .depthTwoFingerTiltGesture(true)
+                                .globalLyric3dTiltAndShadow(tiltEnabled = true, castShadows = true, weightTexture = true)
                         )
                     }
                     lyricEngineStyle == LyricEngineStyle.KINETIC && !showModernFullList -> {
@@ -862,7 +929,10 @@ fun LyricsScreen(
                             opacity = cinemaOpacity,
                             isFullscreen = false,
                             onSeekToLine = onSeekTo,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .depthTwoFingerTiltGesture(true)
+                                .globalLyric3dTiltAndShadow(tiltEnabled = true, castShadows = false, weightTexture = false)
                         )
                     }
                     else -> {
@@ -880,7 +950,10 @@ fun LyricsScreen(
                             wordGapScale = wordGapScale,
                             onCycleFontSize = onCycleFontSize,
                             onCycleTransitionEffect = onCycleTransitionEffect,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .depthTwoFingerTiltGesture(true)
+                                .globalLyric3dTiltAndShadow(tiltEnabled = true, castShadows = true, weightTexture = true)
                         )
                     }
                 }
@@ -982,7 +1055,13 @@ fun LyricsScreen(
                 onEnterFullscreen = {
                     showCustomizeSheet = false
                     setFullscreen(true)
-                }
+                },
+                visualizerConfig = config,
+                frame = frame,
+                playback = playback,
+                lyricsState = lyricsState,
+                albumBitmap = albumBitmap,
+                albumColors = albumColors
             )
         }
     }
@@ -1057,10 +1136,12 @@ private fun visualEffectIcon(effect: LyricVisualEffect) = when (effect) {
 
 @Composable
 private fun LyricFeedbackPill(text: String) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = Color.Black.copy(alpha = 0.84f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+    val pillShape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .clip(pillShape)
+            .background(Color.Black.copy(alpha = 0.84f), pillShape)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), pillShape)
     ) {
         Text(
             text = text,

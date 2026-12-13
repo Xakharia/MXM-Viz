@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,12 +52,15 @@ import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AppThemeStyle
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
+import com.example.model.LyricsUiState
+import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.AccentPaletteOptions
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.DepthStageSettingsSection
 import com.example.ui.visualizer.DrumIndicatorStrip
+import com.example.ui.visualizer.StageLivePreviewBox
 import com.example.ui.visualizer.VisualizerColorPaletteSelector
 import java.util.Locale
 
@@ -67,6 +71,9 @@ fun SettingsAndToolsScreen(
     engineStatus: String,
     config: VisualizerConfig,
     frame: AudioAnalysisFrame = AudioAnalysisFrame(),
+    playback: PlaybackMetadata = PlaybackMetadata(),
+    lyricsState: LyricsUiState = LyricsUiState(),
+    albumBitmap: Bitmap? = null,
     albumColors: Pair<Color?, Color?> = null to null,
     onSelectInputSource: (AudioInputSource) -> Unit,
     onPickLocalFile: (Uri) -> Unit,
@@ -106,6 +113,7 @@ fun SettingsAndToolsScreen(
         onResult = { uri -> uri?.let(onPickLocalFile) }
     )
 
+    val style = config.activeStyle
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -113,6 +121,18 @@ fun SettingsAndToolsScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        StageLivePreviewBox(
+            previewKey = "settings_screen",
+            frameProvider = { frame },
+            config = config,
+            playback = playback,
+            lyricsState = lyricsState,
+            albumBitmap = albumBitmap,
+            albumColors = albumColors,
+            height = 176.dp,
+            testTag = "settings_live_preview"
+        )
+
         // Display Frame Rate
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -154,65 +174,104 @@ fun SettingsAndToolsScreen(
             }
         }
 
-        // Drum Onset Detection
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-            modifier = Modifier.testTag("drum_detection_settings_card")
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Drum Onset Detection", style = MaterialTheme.typography.titleMedium)
-                    DrumIndicatorStrip(frame = frame, compact = false)
-                }
-                Text(
-                    "Live spectral flux onset indicators for Kick (35–130 Hz), Snare (180–400 & 1200–4000 Hz), and Hi-Hat (8–15 kHz).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Drum Sensitivity", style = MaterialTheme.typography.bodyMedium)
+        // Drum Onset Detection (hidden when video background or Gaussian 3D splat is active)
+        if (!style.isVideoBackground && !style.isGaussianSplat) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier.testTag("drum_detection_settings_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Drum Onset Detection", style = MaterialTheme.typography.titleMedium)
+                        DrumIndicatorStrip(frame = frame, compact = false)
+                    }
                     Text(
-                        text = "%.2fx".format(Locale.US, config.drumSensitivity),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.primary
+                        "Live spectral flux onset indicators for Kick (35–130 Hz), Snare (180–400 & 1200–4000 Hz), and Hi-Hat (8–15 kHz).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Drum Sensitivity", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "%.2fx".format(Locale.US, config.drumSensitivity),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = config.drumSensitivity,
+                        onValueChange = { v ->
+                            onUpdateConfig { it.copy(drumSensitivity = v.coerceIn(0.3f, 2.5f)) }
+                        },
+                        valueRange = 0.3f..2.5f,
+                        modifier = Modifier.testTag("settings_drum_sensitivity_slider")
                     )
                 }
-                Slider(
-                    value = config.drumSensitivity,
-                    onValueChange = { v ->
-                        onUpdateConfig { it.copy(drumSensitivity = v.coerceIn(0.3f, 2.5f)) }
-                    },
-                    valueRange = 0.3f..2.5f,
-                    modifier = Modifier.testTag("settings_drum_sensitivity_slider")
-                )
             }
         }
 
-        // Depth Stage Settings
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-            modifier = Modifier.testTag("depth_stage_settings_card")
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Depth Stage", style = MaterialTheme.typography.titleMedium)
-                DepthStageSettingsSection(
-                    config = config,
-                    onUpdateConfig = onUpdateConfig,
-                    sliderTagPrefix = "settings_",
-                    materialTagPrefix = "settings_"
-                )
+        // Stereo 3D Depth & Tilting Needle Shadows (only shown while a stereo meter is active)
+        if (style.isStereoMeter) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier.testTag("stereo_settings_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("3D Depth & Tilting Needle Shadows", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Adds 3D housing bevel parallax and soft shadows beneath meter hands that shift with phone tilt.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = config.stereo3dDepthEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateConfig { it.copy(stereo3dDepthEnabled = enabled) }
+                        },
+                        modifier = Modifier.testTag("settings_stereo_3d_depth_switch")
+                    )
+                }
+            }
+        }
+
+        // Depth Stage / Gaussian 3D Splat Settings (hidden when unrelated visualizers are active)
+        if (style.isDepthFamily) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier.testTag("depth_stage_settings_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (style.isGaussianSplat) "Gaussian 3D Splat" else "Depth Stage",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    DepthStageSettingsSection(
+                        config = config,
+                        onUpdateConfig = onUpdateConfig,
+                        sliderTagPrefix = "settings_",
+                        materialTagPrefix = "settings_"
+                    )
+                }
             }
         }
 
@@ -279,6 +338,28 @@ fun SettingsAndToolsScreen(
                     albumColors = albumColors,
                     onSelectScheme = { scheme -> onUpdateConfig { it.copy(colorScheme = scheme) } }
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Apple Glass Player Menu", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Translucent liquid-glass player controls that fade to 20% opacity after 5 seconds idle.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = config.playerMenuGlassEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateConfig { it.copy(playerMenuGlassEnabled = enabled) }
+                        },
+                        modifier = Modifier.testTag("settings_player_glass_switch")
+                    )
+                }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(AppThemeStyle.entries) { style ->

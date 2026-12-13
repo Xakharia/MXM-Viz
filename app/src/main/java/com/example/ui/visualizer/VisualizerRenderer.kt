@@ -50,6 +50,8 @@ fun VisualizerCanvas(
     albumPrimary: Color? = null,
     albumSecondary: Color? = null,
     albumBitmap: Bitmap? = null,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     VisualizerCanvas(
@@ -60,6 +62,8 @@ fun VisualizerCanvas(
         albumPrimary = albumPrimary,
         albumSecondary = albumSecondary,
         albumBitmap = albumBitmap,
+        gravityX = gravityX,
+        gravityY = gravityY,
         modifier = modifier
     )
 }
@@ -73,9 +77,11 @@ fun VisualizerCanvas(
     albumPrimary: Color? = null,
     albumSecondary: Color? = null,
     albumBitmap: Bitmap? = null,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f,
     modifier: Modifier = Modifier
 ) {
-    if (config.activeStyle.isVideoBackground || config.activeStyle.isDepthStage) {
+    if (config.activeStyle.isVideoBackground || config.activeStyle.isDepthFamily) {
         Box(modifier = modifier)
         return
     }
@@ -98,7 +104,9 @@ fun VisualizerCanvas(
                     albumPrimary = albumPrimary,
                     albumSecondary = albumSecondary,
                     albumImageBitmap = albumImageBitmap,
-                    isGlowPass = true
+                    isGlowPass = true,
+                    gravityX = gravityX,
+                    gravityY = gravityY
                 )
             }
         }
@@ -122,7 +130,9 @@ fun VisualizerCanvas(
                 albumPrimary = albumPrimary,
                 albumSecondary = albumSecondary,
                 albumImageBitmap = albumImageBitmap,
-                isGlowPass = false
+                isGlowPass = false,
+                gravityX = gravityX,
+                gravityY = gravityY
             )
         }
     }
@@ -378,7 +388,9 @@ fun DrawScope.renderVisualizerFrame(
     albumPrimary: Color? = null,
     albumSecondary: Color? = null,
     albumImageBitmap: ImageBitmap? = null,
-    isGlowPass: Boolean = false
+    isGlowPass: Boolean = false,
+    gravityX: Float = 0f,
+    gravityY: Float = 0f
 ) {
     val rawPalette = resolveVisualizerPalette(config, albumPrimary, albumSecondary)
     val glow = config.glowBlur.coerceIn(0f, 1f)
@@ -419,7 +431,7 @@ fun DrawScope.renderVisualizerFrame(
         }
     }
 
-    if (glow > 0.05f && isGlowPass && !config.activeStyle.isVideoBackground && !config.activeStyle.isDepthStage) {
+    if (glow > 0.05f && isGlowPass && !config.activeStyle.isVideoBackground && !config.activeStyle.isDepthFamily) {
         // Soft ambient beat-reactive bloom halo behind the active visualizer
         val center = Offset(size.width * 0.5f, size.height * 0.52f)
         val bloomRadius = min(size.width, size.height) * (0.55f + frame.bass * 0.22f + frame.beatIntensity * 0.14f)
@@ -454,24 +466,49 @@ fun DrawScope.renderVisualizerFrame(
         VisualizerStyle.CRT_PHOSPHOR -> drawCrtPhosphor(frame.waveform, palette, intensity, phase)
         VisualizerStyle.PIXEL_MATRIX -> drawPixelMatrix(spec, palette, intensity)
         VisualizerStyle.AUTO_MINIMAL -> drawAutoMinimal(frame, palette, intensity, phase)
-        VisualizerStyle.STEREO_LED_VERTICAL -> drawStereoLedVertical(frame, peaks, intensity, isGlowPass, glow)
-        VisualizerStyle.STEREO_LED_HORIZONTAL -> drawStereoLedHorizontal(frame, peaks, intensity, isGlowPass, glow)
+        VisualizerStyle.STEREO_LED_VERTICAL -> drawStereoLedVertical(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = config.stereo3dDepthEnabled
+        )
+        VisualizerStyle.STEREO_LED_HORIZONTAL -> drawStereoLedHorizontal(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = config.stereo3dDepthEnabled
+        )
         VisualizerStyle.VFD_STEREO_VU -> drawVfdStereoVu(
             frame = frame,
             peaks = peaks,
             intensity = intensity,
             isGlowPass = isGlowPass,
-            glow = glow
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = config.stereo3dDepthEnabled
         )
         VisualizerStyle.GOLD_WATTS_VU -> drawGoldWattsStereoVu(
             frame = frame,
             peaks = peaks,
             intensity = intensity,
             isGlowPass = isGlowPass,
-            glow = glow
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = config.stereo3dDepthEnabled
         )
         VisualizerStyle.VIDEO_BACKGROUND -> Unit
         VisualizerStyle.DEPTH_STAGE -> Unit
+        VisualizerStyle.GAUSSIAN_3D_SPLAT -> Unit
     }
 }
 

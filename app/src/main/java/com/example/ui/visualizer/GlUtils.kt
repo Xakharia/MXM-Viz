@@ -1,9 +1,6 @@
 package com.example.ui.visualizer
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Paint
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -12,14 +9,15 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLES30
 import android.opengl.GLUtils
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Reusable OpenGL ES 2.0 primitives, FBO ping-pong downsampled bloom pass,
- * and zero-allocation buffer helpers shared across the OpenGL renderer.
+ * Reusable OpenGL ES 3.0+ primitives (with ES 2.0 fallback), VAO helpers,
+ * FBO ping-pong downsampled bloom pass, and zero-allocation buffer helpers.
  */
 internal object GlUtils {
 
@@ -29,6 +27,73 @@ internal object GlUtils {
         -1f,  1f,
          1f,  1f
     )
+
+    const val PASSTHROUGH_VERTEX_SHADER_ES3 = """#version 300 es
+        layout(location = 0) in vec2 aPos;
+        out vec2 vUv;
+        void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+        }
+    """
+
+    const val COMPOSITE_BLOOM_FRAGMENT_SHADER_ES3 = """#version 300 es
+        precision mediump float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        uniform sampler2D uSceneTex;
+        uniform sampler2D uBloomTex;
+        uniform float uGlowStrength;
+        uniform float uBrightness;
+        void main() {
+            vec4 scene = texture(uSceneTex, vUv);
+            vec4 bloom = texture(uBloomTex, vUv);
+            vec3 color = (scene.rgb + bloom.rgb * uGlowStrength) * uBrightness;
+            fragColor = vec4(clamp(color, 0.0, 1.0), scene.a);
+        }
+    """
+
+    const val BLUR_FRAGMENT_SHADER_ES3 = """#version 300 es
+        precision mediump float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        uniform sampler2D uTexture;
+        uniform vec2 uTexelOffset;
+        uniform float uThreshold;
+        void main() {
+            vec4 c0 = texture(uTexture, vUv);
+            vec4 c1 = texture(uTexture, vUv + uTexelOffset * 1.3846);
+            vec4 c2 = texture(uTexture, vUv - uTexelOffset * 1.3846);
+            vec4 c3 = texture(uTexture, vUv + uTexelOffset * 3.2307);
+            vec4 c4 = texture(uTexture, vUv - uTexelOffset * 3.2307);
+            vec4 sum = c0 * 0.2270 + (c1 + c2) * 0.3162 + (c3 + c4) * 0.0702;
+            if (uThreshold > 0.0) {
+                float lum = dot(sum.rgb, vec3(0.299, 0.587, 0.114));
+                float boost = smoothstep(uThreshold, min(uThreshold + 0.35, 1.0), lum);
+                sum.rgb *= boost;
+            }
+            fragColor = sum;
+        }
+    """
+
+    const val TEXTURE_BLIT_FRAGMENT_SHADER_ES3 = """#version 300 es
+        precision mediump float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        uniform sampler2D uTexture;
+        uniform float uAlpha;
+        uniform vec2 uScale;
+        uniform vec2 uOffset;
+        void main() {
+            vec2 uv = (vUv - 0.5) / max(uScale, vec2(0.001)) + 0.5 - uOffset;
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+                fragColor = vec4(0.0);
+                return;
+            }
+            vec4 tex = texture(uTexture, vec2(uv.x, 1.0 - uv.y));
+            fragColor = vec4(tex.rgb, tex.a * uAlpha);
+        }
+    """
 
     const val PASSTHROUGH_VERTEX_SHADER = """
         attribute vec2 aPos;
@@ -112,6 +177,27 @@ internal object GlUtils {
         return bufs[0]
     }
 
+    fun createQuadVao(quadVboId: Int, attrLocation: Int = 0): Int {
+        if (quadVboId == 0) return 0
+        val vaos = IntArray(1)
+        GLES30.glGenVertexArrays(1, vaos, 0)
+        val vao = vaos[0]
+        if (vao == 0) return 0
+        GLES30.glBindVertexArray(vao)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVboId)
+        GLES20.glEnableVertexAttribArray(attrLocation)
+        GLES20.glVertexAttribPointer(attrLocation, 2, GLES20.GL_FLOAT, false, 0, 0)
+        GLES30.glBindVertexArray(0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        return vao
+    }
+
+    fun deleteVao(vaoId: Int) {
+        if (vaoId != 0) {
+            GLES30.glDeleteVertexArrays(1, intArrayOf(vaoId), 0)
+        }
+    }
+
     fun compileShader(type: Int, source: String): Int {
         val shader = GLES20.glCreateShader(type)
         if (shader == 0) return 0
@@ -154,12 +240,12 @@ internal object GlUtils {
         return prog
     }
 
-    fun createTexture2D(): Int {
+    fun createTexture2D(filter: Int = GLES20.GL_LINEAR): Int {
         val tex = IntArray(1)
         GLES20.glGenTextures(1, tex, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, filter)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filter)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
@@ -193,8 +279,15 @@ internal object GlUtils {
 
     fun drawTexturedQuad(
         quadVboId: Int,
-        attrPos: Int
+        attrPos: Int,
+        quadVaoId: Int = 0
     ) {
+        if (quadVaoId != 0) {
+            GLES30.glBindVertexArray(quadVaoId)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GLES30.glBindVertexArray(0)
+            return
+        }
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVboId)
         GLES20.glEnableVertexAttribArray(attrPos)
         GLES20.glVertexAttribPointer(attrPos, 2, GLES20.GL_FLOAT, false, 0, 0)
@@ -211,6 +304,12 @@ internal class GlEglWindowSession {
         private set
     var surface: EGLSurface = EGL14.EGL_NO_SURFACE
         private set
+    var esMajor: Int = 2
+        private set
+    var esMinor: Int = 0
+        private set
+    val isEs3: Boolean
+        get() = esMajor >= 3
 
     fun init(surfaceTexture: SurfaceTexture): Boolean {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -238,18 +337,46 @@ internal class GlEglWindowSession {
         }
         val eglConfig = configs[0]!!
 
-        val contextAttribs = intArrayOf(
-            EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
-            EGL14.EGL_NONE
+        // Upgrade engine to OpenGL ES 3.0+ first; fall back cleanly to ES 2.0 on older GPUs
+        var requestedEs3 = true
+        context = EGL14.eglCreateContext(
+            display,
+            eglConfig,
+            EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE),
+            0
         )
-        context = EGL14.eglCreateContext(display, eglConfig, EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
+        if (context == EGL14.EGL_NO_CONTEXT) {
+            requestedEs3 = false
+            context = EGL14.eglCreateContext(
+                display,
+                eglConfig,
+                EGL14.EGL_NO_CONTEXT,
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE),
+                0
+            )
+        }
         if (context == EGL14.EGL_NO_CONTEXT) return false
 
         val surfaceAttribs = intArrayOf(EGL14.EGL_NONE)
         surface = EGL14.eglCreateWindowSurface(display, eglConfig, surfaceTexture, surfaceAttribs, 0)
         if (surface == EGL14.EGL_NO_SURFACE) return false
 
-        return EGL14.eglMakeCurrent(display, surface, surface, context)
+        if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return false
+
+        esMajor = if (requestedEs3) 3 else 2
+        esMinor = 0
+        if (requestedEs3) {
+            val maj = IntArray(1)
+            val min = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_MAJOR_VERSION, maj, 0)
+            GLES30.glGetIntegerv(GLES30.GL_MINOR_VERSION, min, 0)
+            if (GLES20.glGetError() == GLES20.GL_NO_ERROR && maj[0] >= 2) {
+                esMajor = maj[0]
+                esMinor = min[0]
+            }
+        }
+        return true
     }
 
     fun swapBuffers() {
@@ -272,6 +399,8 @@ internal class GlEglWindowSession {
             EGL14.eglTerminate(display)
             display = EGL14.EGL_NO_DISPLAY
         }
+        esMajor = 2
+        esMinor = 0
     }
 }
 
@@ -310,9 +439,14 @@ internal class GlBloomPipeline {
     private var compGlowLoc = -1
     private var compBrightLoc = -1
 
-    fun ensurePrograms() {
+    fun ensurePrograms(isEs3: Boolean = true) {
         if (blurProgram == 0) {
-            blurProgram = GlUtils.createProgram(GlUtils.PASSTHROUGH_VERTEX_SHADER, GlUtils.BLUR_FRAGMENT_SHADER)
+            blurProgram = if (isEs3) {
+                GlUtils.createProgram(GlUtils.PASSTHROUGH_VERTEX_SHADER_ES3, GlUtils.BLUR_FRAGMENT_SHADER_ES3)
+            } else 0
+            if (blurProgram == 0) {
+                blurProgram = GlUtils.createProgram(GlUtils.PASSTHROUGH_VERTEX_SHADER, GlUtils.BLUR_FRAGMENT_SHADER)
+            }
             if (blurProgram != 0) {
                 blurPosLoc = GLES20.glGetAttribLocation(blurProgram, "aPos")
                 blurTexLoc = GLES20.glGetUniformLocation(blurProgram, "uTexture")
@@ -321,10 +455,18 @@ internal class GlBloomPipeline {
             }
         }
         if (compositeProgram == 0) {
-            compositeProgram = GlUtils.createProgram(
-                GlUtils.PASSTHROUGH_VERTEX_SHADER,
-                GlUtils.COMPOSITE_BLOOM_FRAGMENT_SHADER
-            )
+            compositeProgram = if (isEs3) {
+                GlUtils.createProgram(
+                    GlUtils.PASSTHROUGH_VERTEX_SHADER_ES3,
+                    GlUtils.COMPOSITE_BLOOM_FRAGMENT_SHADER_ES3
+                )
+            } else 0
+            if (compositeProgram == 0) {
+                compositeProgram = GlUtils.createProgram(
+                    GlUtils.PASSTHROUGH_VERTEX_SHADER,
+                    GlUtils.COMPOSITE_BLOOM_FRAGMENT_SHADER
+                )
+            }
             if (compositeProgram != 0) {
                 compPosLoc = GLES20.glGetAttribLocation(compositeProgram, "aPos")
                 compSceneLoc = GLES20.glGetUniformLocation(compositeProgram, "uSceneTex")
@@ -397,7 +539,8 @@ internal class GlBloomPipeline {
         quadVboId: Int,
         glowStrength: Float,
         brightness: Float,
-        passes: Int = 2
+        passes: Int = 2,
+        quadVaoId: Int = 0
     ) {
         if (blurProgram == 0 || compositeProgram == 0 || sceneTex == 0) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
@@ -420,25 +563,25 @@ internal class GlBloomPipeline {
             GLES20.glUniform1i(blurTexLoc, 0)
             GLES20.glUniform2f(blurOffsetLoc, texelX, 0f)
             GLES20.glUniform1f(blurThreshLoc, 0.24f)
-            GlUtils.drawTexturedQuad(quadVboId, blurPosLoc)
+            GlUtils.drawTexturedQuad(quadVboId, blurPosLoc, quadVaoId)
 
             // Pass 2: vertical blur pingTex -> pongFbo
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, pongFbo)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pingTex)
             GLES20.glUniform2f(blurOffsetLoc, 0f, texelY)
             GLES20.glUniform1f(blurThreshLoc, 0f)
-            GlUtils.drawTexturedQuad(quadVboId, blurPosLoc)
+            GlUtils.drawTexturedQuad(quadVboId, blurPosLoc, quadVaoId)
 
             if (passes >= 2) {
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, pingFbo)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pongTex)
                 GLES20.glUniform2f(blurOffsetLoc, texelX * 1.6f, 0f)
-                GlUtils.drawTexturedQuad(quadVboId, blurPosLoc)
+                GlUtils.drawTexturedQuad(quadVboId, blurPosLoc, quadVaoId)
 
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, pongFbo)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pingTex)
                 GLES20.glUniform2f(blurOffsetLoc, 0f, texelY * 1.6f)
-                GlUtils.drawTexturedQuad(quadVboId, blurPosLoc)
+                GlUtils.drawTexturedQuad(quadVboId, blurPosLoc, quadVaoId)
             }
         } else {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, pongFbo)
@@ -459,7 +602,7 @@ internal class GlBloomPipeline {
         GLES20.glUniform1i(compBloomLoc, 1)
         GLES20.glUniform1f(compGlowLoc, glowStrength)
         GLES20.glUniform1f(compBrightLoc, brightness)
-        GlUtils.drawTexturedQuad(quadVboId, compPosLoc)
+        GlUtils.drawTexturedQuad(quadVboId, compPosLoc, quadVaoId)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)

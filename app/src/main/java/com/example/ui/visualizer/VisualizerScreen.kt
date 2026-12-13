@@ -76,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +107,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
 import com.example.model.BigLyricAnimation
@@ -490,10 +492,17 @@ fun VisualizerScreen(
     }
 
     if (showCustomizeSheet) {
-        ModalBottomSheet(onDismissRequest = { showCustomizeSheet = false }) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCustomizeSheet = false },
+            sheetState = sheetState
+        ) {
             VisualizerCustomizationSheet(
                 config = config,
-                frame = frame,
+                frame = renderedFrameState.value,
+                playback = playback,
+                lyricsState = lyricsState,
+                albumBitmap = albumBitmap,
                 albumColors = albumColors,
                 onUpdateConfig = onUpdateConfig
             )
@@ -555,16 +564,21 @@ private fun VisualizerStageCard(
         } else null
     }
 
+    val hasActivePreview by StagePreviewArbitrator.hasActivePreview.collectAsStateWithLifecycle()
+    val allowTiltGesture = config.activeStyle.isDepthFamily ||
+        (config.activeStyle.isStereoMeter && config.stereo3dDepthEnabled) ||
+        (config.showLyricsOverlay && lyricsState.lyrics != null)
+
     Surface(
         modifier = modifier
-            .depthTwoFingerTiltGesture(config.activeStyle.isDepthStage)
+            .depthTwoFingerTiltGesture(allowTiltGesture)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragAccumulator = 0f },
                     onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
                     onDragEnd = {
                         val suppressTwoFingerRelease =
-                            config.activeStyle.isDepthStage && DepthTiltController.isRecentMultiTouch()
+                            allowTiltGesture && DepthTiltController.isRecentMultiTouch()
                         if (!suppressTwoFingerRelease) {
                             if (dragAccumulator > 64f) onCycleVisualizer(-1)
                             else if (dragAccumulator < -64f) onCycleVisualizer(1)
@@ -609,78 +623,58 @@ private fun VisualizerStageCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (config.activeStyle.isVideoBackground) {
-                if (videoPreviewThumb != null) {
-                    Image(
-                        bitmap = videoPreviewThumb!!.asImageBitmap(),
-                        contentDescription = activeVideo.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().alpha(0.75f)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.35f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val hideVideoFullscreenBtn = (config.lyricEngineStyle == LyricEngineStyle.MODERN ||
-                        config.lyricEngineStyle == LyricEngineStyle.KINETIC) &&
-                        config.showLyricsOverlay &&
-                        lyricsState.lyrics != null
-                    if (!hideVideoFullscreenBtn) {
-                        FilledTonalButton(
-                            onClick = onToggleFullscreen,
-                            modifier = Modifier.testTag("play_fullscreen_video_button")
-                        ) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Play Fullscreen Video: ${activeVideo.title}")
-                        }
+            VisualizerStageHost(
+                frameProvider = frameProvider,
+                config = config,
+                phaseProvider = phaseProvider,
+                peaks = peaks,
+                albumBitmap = albumBitmap,
+                albumColors = albumColors,
+                playback = playback,
+                lyricsState = lyricsState,
+                compactLyrics = true,
+                trackVideoMotion = false,
+                isFullscreenStage = false,
+                paused = hasActivePreview,
+                stageFallbackContent = {
+                    if (videoPreviewThumb != null) {
+                        Image(
+                            bitmap = videoPreviewThumb!!.asImageBitmap(),
+                            contentDescription = activeVideo.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().alpha(0.75f)
+                        )
                     }
-                }
-            } else if (config.activeStyle.isDepthStage) {
-                DepthVisualizerSurface(
-                    frameProvider = frameProvider,
-                    config = config,
-                    albumBitmap = albumBitmap,
-                    albumColors = albumColors,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                if (config.showAlbumArtBg &&
-                    albumBitmap != null &&
-                    !config.useOledBlackBg &&
-                    config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
-                    config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
-                ) {
-                    Image(
-                        bitmap = albumBitmap.asImageBitmap(),
-                        contentDescription = "Album artwork backdrop",
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .alpha(0.2f)
-                    )
-                }
-
-                VisualizerCanvas(
-                    frameProvider = frameProvider,
-                    config = config,
-                    phaseProvider = phaseProvider,
-                    peaks = peaks,
-                    albumPrimary = albumColors.first,
-                    albumSecondary = albumColors.second,
-                    albumBitmap = albumBitmap,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val hideVideoFullscreenBtn = (config.lyricEngineStyle == LyricEngineStyle.MODERN ||
+                            config.lyricEngineStyle == LyricEngineStyle.KINETIC) &&
+                            config.showLyricsOverlay &&
+                            lyricsState.lyrics != null
+                        if (!hideVideoFullscreenBtn) {
+                            FilledTonalButton(
+                                onClick = onToggleFullscreen,
+                                modifier = Modifier.testTag("play_fullscreen_video_button")
+                            ) {
+                                Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Play Fullscreen Video: ${activeVideo.title}")
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .depthLyricOverlayTilt(
-                        enabled = config.activeStyle.isDepthStage,
+                        enabled = true,
                         depthStrength = config.depthStrength
                     )
             ) {
@@ -789,8 +783,8 @@ private fun VisualizerStageCard(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (config.activeStyle.isDepthStage) {
-                        if (config.depthMaterial == DepthMaterial.SAND) {
+                    if (config.activeStyle.isDepthFamily) {
+                        if (config.activeStyle.isDepthStage && config.depthMaterial == DepthMaterial.SAND) {
                             IconButton(
                                 onClick = {
                                     DepthTiltController.requestResetSand()
@@ -881,7 +875,9 @@ private fun VisualizerStageCard(
                             onSetBigVisualizerLyrics(true)
                             bigLyricFeedback = "Big Lyrics: ${config.bigLyricAnimation.label}"
                         },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .depthLyricOverlayTilt(enabled = true, depthStrength = config.depthStrength)
                     )
                 }
 
@@ -1151,9 +1147,13 @@ private fun StyleSelectorSection(
 private fun VisualizerCustomizationSheet(
     config: VisualizerConfig,
     frame: AudioAnalysisFrame,
+    playback: PlaybackMetadata = PlaybackMetadata(),
+    lyricsState: LyricsUiState = LyricsUiState(),
+    albumBitmap: Bitmap? = null,
     albumColors: Pair<Color?, Color?>,
     onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit
 ) {
+    val style = config.activeStyle
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1163,21 +1163,61 @@ private fun VisualizerCustomizationSheet(
     ) {
         Text("Visualizer Customization", style = MaterialTheme.typography.titleLarge)
 
-        Text("Color Palette", style = MaterialTheme.typography.labelLarge)
-        VisualizerColorPaletteSelector(
-            selectedScheme = config.colorScheme,
-            customAccentHex = config.customAccentHex,
+        StageLivePreviewBox(
+            previewKey = "visualizer_sheet",
+            frameProvider = { frame },
+            config = config,
+            playback = playback,
+            lyricsState = lyricsState,
+            albumBitmap = albumBitmap,
             albumColors = albumColors,
-            onSelectScheme = { scheme -> onUpdateConfig { it.copy(colorScheme = scheme) } },
-            testTagPrefix = "sheet_color_scheme_"
+            height = 170.dp,
+            testTag = "visualizer_sheet_live_preview"
         )
 
-        ToggleRow("Pure Black OLED Background", config.useOledBlackBg) { checked ->
-            onUpdateConfig { it.copy(useOledBlackBg = checked) }
+        if (!style.isVideoBackground && !style.isGaussianSplat) {
+            Text("Color Palette", style = MaterialTheme.typography.labelLarge)
+            VisualizerColorPaletteSelector(
+                selectedScheme = config.colorScheme,
+                customAccentHex = config.customAccentHex,
+                albumColors = albumColors,
+                onSelectScheme = { scheme -> onUpdateConfig { it.copy(colorScheme = scheme) } },
+                testTagPrefix = "sheet_color_scheme_"
+            )
         }
-        ToggleRow("Album Artwork Backdrop", config.showAlbumArtBg) { checked ->
-            onUpdateConfig { it.copy(showAlbumArtBg = checked) }
+
+        if (!style.isVideoBackground) {
+            ToggleRow("Pure Black OLED Background", config.useOledBlackBg) { checked ->
+                onUpdateConfig { it.copy(useOledBlackBg = checked) }
+            }
         }
+        if (style.supportsAlbumArtBackdrop) {
+            ToggleRow("Album Artwork Backdrop", config.showAlbumArtBg) { checked ->
+                onUpdateConfig { it.copy(showAlbumArtBg = checked) }
+            }
+        }
+        if (style.isStereoMeter) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text("3D Depth & Tilting Needle Shadows", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Beveled 3D housing parallax and shadows beneath meter hands that shift with phone tilt",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = config.stereo3dDepthEnabled,
+                    onCheckedChange = { checked -> onUpdateConfig { it.copy(stereo3dDepthEnabled = checked) } },
+                    modifier = Modifier.testTag("stereo_3d_depth_switch")
+                )
+            }
+        }
+
         ToggleRow("Fullscreen Track Info", config.showTrackOverlay) { checked ->
             onUpdateConfig { it.copy(showTrackOverlay = checked) }
         }
@@ -1188,61 +1228,75 @@ private fun VisualizerCustomizationSheet(
             onUpdateConfig { it.copy(showClockOverlay = checked) }
         }
 
-        SliderParam("Intensity", config.intensity, 0.3f..2.0f) { v ->
-            onUpdateConfig { it.copy(intensity = v) }
-        }
-        SliderParam("Glow & Blur Softness", config.glowBlur, 0.0f..1.0f) { v ->
-            onUpdateConfig { it.copy(glowBlur = v) }
-        }
-        SliderParam("Sensitivity", config.sensitivity, 0.3f..2.5f) { v ->
-            onUpdateConfig { it.copy(sensitivity = v) }
-        }
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Drum Onset Detection", style = MaterialTheme.typography.labelLarge)
-                    DrumIndicatorStrip(frame = frame, compact = false)
-                }
-                SliderParam(
-                    label = "Drum Sensitivity",
-                    value = config.drumSensitivity,
-                    range = 0.3f..2.5f,
-                    sliderModifier = Modifier.testTag("drum_sensitivity_slider")
-                ) { v ->
-                    onUpdateConfig { it.copy(drumSensitivity = v) }
+        if (!style.isVideoBackground) {
+            SliderParam("Intensity", config.intensity, 0.3f..2.0f) { v ->
+                onUpdateConfig { it.copy(intensity = v) }
+            }
+            if (style.supportsGlowBlur) {
+                SliderParam("Glow & Blur Softness", config.glowBlur, 0.0f..1.0f) { v ->
+                    onUpdateConfig { it.copy(glowBlur = v) }
                 }
             }
+            SliderParam("Sensitivity", config.sensitivity, 0.3f..2.5f) { v ->
+                onUpdateConfig { it.copy(sensitivity = v) }
+            }
+            if (!style.isGaussianSplat) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sheet_drum_detection_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Drum Onset Detection", style = MaterialTheme.typography.labelLarge)
+                            DrumIndicatorStrip(frame = frame, compact = false)
+                        }
+                        SliderParam(
+                            label = "Drum Sensitivity",
+                            value = config.drumSensitivity,
+                            range = 0.3f..2.5f,
+                            sliderModifier = Modifier.testTag("drum_sensitivity_slider")
+                        ) { v ->
+                            onUpdateConfig { it.copy(drumSensitivity = v) }
+                        }
+                    }
+                }
+            }
+            if (style.supportsFrequencyTilt) {
+                SliderParam("Frequency Response Tilt", config.frequencyTilt, -1.0f..1.0f) { v ->
+                    onUpdateConfig { it.copy(frequencyTilt = v) }
+                }
+            }
+            if (style.supportsAnimationSpeed) {
+                SliderParam("Animation Speed", config.animationSpeed, 0.3f..2.0f) { v ->
+                    onUpdateConfig { it.copy(animationSpeed = v) }
+                }
+            }
+            SliderParam("Brightness", config.brightness, 0.2f..1.0f) { v ->
+                onUpdateConfig { it.copy(brightness = v) }
+            }
+            SliderParam("Transparency", config.transparency, 0.2f..1.0f) { v ->
+                onUpdateConfig { it.copy(transparency = v) }
+            }
         }
-        SliderParam("Frequency Response Tilt", config.frequencyTilt, -1.0f..1.0f) { v ->
-            onUpdateConfig { it.copy(frequencyTilt = v) }
+        if (style.isDepthFamily) {
+            DepthStageSettingsSection(
+                config = config,
+                onUpdateConfig = onUpdateConfig,
+                sliderTagPrefix = "",
+                materialTagPrefix = "sheet_"
+            )
         }
-        SliderParam("Animation Speed", config.animationSpeed, 0.3f..2.0f) { v ->
-            onUpdateConfig { it.copy(animationSpeed = v) }
-        }
-        SliderParam("Brightness", config.brightness, 0.2f..1.0f) { v ->
-            onUpdateConfig { it.copy(brightness = v) }
-        }
-        SliderParam("Transparency", config.transparency, 0.2f..1.0f) { v ->
-            onUpdateConfig { it.copy(transparency = v) }
-        }
-        DepthStageSettingsSection(
-            config = config,
-            onUpdateConfig = onUpdateConfig,
-            sliderTagPrefix = "",
-            materialTagPrefix = "sheet_"
-        )
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1493,6 +1547,11 @@ private fun FullscreenVisualizerStage(
         lyricsState.lyrics?.lines?.getOrNull(activeIdx + 1)?.text?.takeIf { it.isNotBlank() }
     } else null
 
+    val hasActivePreview by StagePreviewArbitrator.hasActivePreview.collectAsStateWithLifecycle()
+    val allowTiltGesture = config.activeStyle.isDepthFamily ||
+        (config.activeStyle.isStereoMeter && config.stereo3dDepthEnabled) ||
+        (config.showLyricsOverlay && lyricsState.lyrics != null)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1502,14 +1561,14 @@ private fun FullscreenVisualizerStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .depthTwoFingerTiltGesture(config.activeStyle.isDepthStage)
+                .depthTwoFingerTiltGesture(allowTiltGesture)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccum = 0f },
                         onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
                         onDragEnd = {
                             val suppressTwoFingerRelease =
-                                config.activeStyle.isDepthStage && DepthTiltController.isRecentMultiTouch()
+                                allowTiltGesture && DepthTiltController.isRecentMultiTouch()
                             if (!suppressTwoFingerRelease) {
                                 if (dragAccum > 64f) onCycleVisualizer(-1)
                                 else if (dragAccum < -64f) onCycleVisualizer(1)
@@ -1551,45 +1610,21 @@ private fun FullscreenVisualizerStage(
                     )
                 }
         ) {
-            if (config.activeStyle.isVideoBackground) {
-                LoopedVideoBackgroundSurface(
-                    video = config.activeVideo(),
-                    trackMotion = config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.cinemaMatchVideoMotion,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (config.activeStyle.isDepthStage) {
-                DepthVisualizerSurface(
-                    frameProvider = frameProvider,
-                    config = config,
-                    albumBitmap = albumBitmap,
-                    albumColors = albumColors,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                if (config.showAlbumArtBg &&
-                    albumBitmap != null &&
-                    !config.useOledBlackBg &&
-                    config.activeStyle != VisualizerStyle.VFD_STEREO_VU &&
-                    config.activeStyle != VisualizerStyle.GOLD_WATTS_VU
-                ) {
-                    Image(
-                        bitmap = albumBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().alpha(0.18f)
-                    )
-                }
-                VisualizerCanvas(
-                    frameProvider = frameProvider,
-                    config = config,
-                    phaseProvider = phaseProvider,
-                    peaks = peaks,
-                    albumPrimary = albumColors.first,
-                    albumSecondary = albumColors.second,
-                    albumBitmap = albumBitmap,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            VisualizerStageHost(
+                frameProvider = frameProvider,
+                config = config,
+                phaseProvider = phaseProvider,
+                peaks = peaks,
+                albumBitmap = albumBitmap,
+                albumColors = albumColors,
+                playback = playback,
+                lyricsState = lyricsState,
+                compactLyrics = false,
+                trackVideoMotion = config.lyricEngineStyle == LyricEngineStyle.KINETIC && config.cinemaMatchVideoMotion,
+                isFullscreenStage = true,
+                paused = hasActivePreview,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         if (config.showLyricsOverlay && lyricsState.lyrics != null) {
@@ -1597,7 +1632,7 @@ private fun FullscreenVisualizerStage(
                 modifier = Modifier
                     .fillMaxSize()
                     .depthLyricOverlayTilt(
-                        enabled = config.activeStyle.isDepthStage,
+                        enabled = true,
                         depthStrength = config.depthStrength
                     )
             ) {
@@ -1702,8 +1737,8 @@ private fun FullscreenVisualizerStage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (config.activeStyle.isDepthStage) {
-                    if (config.depthMaterial == DepthMaterial.SAND) {
+                if (config.activeStyle.isDepthFamily) {
+                    if (config.activeStyle.isDepthStage && config.depthMaterial == DepthMaterial.SAND) {
                         IconButton(
                             onClick = {
                                 DepthTiltController.requestResetSand()
@@ -1810,7 +1845,7 @@ private fun FullscreenVisualizerStage(
                         containerColor = Color.Black.copy(alpha = 0.62f),
                         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
                         modifier = Modifier.depthLyricOverlayTilt(
-                            enabled = config.activeStyle.isDepthStage,
+                            enabled = true,
                             depthStrength = config.depthStrength
                         )
                     )

@@ -356,11 +356,15 @@ fun AnimatedLyricLineBanner(
                             shadow = if (visualEffect != LyricVisualEffect.NONE) {
                                 Shadow(
                                     color = appearance.shadowColor,
-                                    offset = Offset(0f, 2f),
+                                    offset = Offset(2f, 3f),
                                     blurRadius = appearance.shadowBlur
                                 )
                             } else {
-                                null
+                                Shadow(
+                                    color = Color.Black.copy(alpha = 0.82f),
+                                    offset = Offset(2f, 3f),
+                                    blurRadius = 6f
+                                )
                             }
                         )
                         val resolvedLine = remember(activeLine, currentLine, allLines) {

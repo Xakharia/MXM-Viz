@@ -13,6 +13,7 @@ import kotlin.math.sqrt
 internal data class SandPhysicsParams(
     val depthStrength: Float = 1.0f,
     val planeScale: Float = 0.93f,
+    val planeScaleY: Float = planeScale,
     val boundX: Float = 0.98f,
     val boundY: Float = 0.98f,
     val gravityX: Float = 0f,
@@ -208,8 +209,10 @@ internal class SandPbdSimulation(
         solverIterations: Int = 2
     ) {
         val dt = dtSec.coerceIn(0.004f, 0.025f)
-        val planeScale = max(0.1f, params.planeScale)
-        val invPlane = 1f / planeScale
+        val planeScaleX = max(0.1f, params.planeScale)
+        val planeScaleY = max(0.1f, params.planeScaleY)
+        val invPlaneX = 1f / planeScaleX
+        val invPlaneY = 1f / planeScaleY
         val weight = params.weight.coerceIn(0.2f, 2.5f)
         val thickness = params.thickness.coerceIn(0.2f, 2.0f)
 
@@ -259,8 +262,8 @@ internal class SandPbdSimulation(
             var vz = velZ[i] * velDamp + effGz * dt
 
             if (activeRing) {
-                val wx = posX[i] * planeScale
-                val wy = posY[i] * planeScale
+                val wx = posX[i] * planeScaleX
+                val wy = posY[i] * planeScaleY
                 val dist = sqrt(wx * wx + wy * wy).coerceAtLeast(0.0001f)
                 val deltaR = abs(dist - ringR)
                 if (deltaR < ringHalfWidth) {
@@ -278,9 +281,10 @@ internal class SandPbdSimulation(
             val hR = heightField.sampleWorldZ(posX[i] + slopeEps, posY[i], params.depthStrength)
             val hD = heightField.sampleWorldZ(posX[i], posY[i] - slopeEps, params.depthStrength)
             val hU = heightField.sampleWorldZ(posX[i], posY[i] + slopeEps, params.depthStrength)
-            val worldStep = max(1e-4f, 2f * slopeEps * planeScale)
-            val dhdx = (hR - hL) / worldStep
-            val dhdy = (hU - hD) / worldStep
+            val worldStepX = max(1e-4f, 2f * slopeEps * planeScaleX)
+            val worldStepY = max(1e-4f, 2f * slopeEps * planeScaleY)
+            val dhdx = (hR - hL) / worldStepX
+            val dhdy = (hU - hD) / worldStepY
 
             val normalLen = sqrt(dhdx * dhdx + dhdy * dhdy + 1f)
             val nx = -dhdx / normalLen
@@ -292,20 +296,20 @@ internal class SandPbdSimulation(
             groundZ[i] = surfZ
 
             // Predict position
-            posX[i] += vx * invPlane * dt
-            posY[i] += vy * invPlane * dt
+            posX[i] += vx * invPlaneX * dt
+            posY[i] += vy * invPlaneY * dt
             posZ[i] += vz * dt
 
             // Resolve surface collision along the 3D surface normal N
             val signedDist = (posZ[i] - surfZ) * nz
             if (signedDist <= radius[i]) {
                 val pen = radius[i] - signedDist
-                posX[i] += nx * pen * invPlane
-                posY[i] += ny * pen * invPlane
+                posX[i] += nx * pen * invPlaneX
+                posY[i] += ny * pen * invPlaneY
                 posZ[i] += nz * pen
 
-                val ddx = (posX[i] - prevX[i]) * planeScale
-                val ddy = (posY[i] - prevY[i]) * planeScale
+                val ddx = (posX[i] - prevX[i]) * planeScaleX
+                val ddy = (posY[i] - prevY[i]) * planeScaleY
                 val ddz = posZ[i] - prevZ[i]
 
                 val dDotN = ddx * nx + ddy * ny + ddz * nz
@@ -331,8 +335,8 @@ internal class SandPbdSimulation(
                         }
                     } else {
                         val slipScale = max(0f, 1f - (effMuDynamic * normalDisp) / tanMag)
-                        posX[i] = prevX[i] + (tanX * slipScale) * invPlane
-                        posY[i] = prevY[i] + (tanY * slipScale) * invPlane
+                        posX[i] = prevX[i] + (tanX * slipScale) * invPlaneX
+                        posY[i] = prevY[i] + (tanY * slipScale) * invPlaneY
                         posZ[i] = prevZ[i] + (tanZ * slipScale)
                     }
                 }
@@ -364,7 +368,12 @@ internal class SandPbdSimulation(
                         while (j != -1 && visited < 16) {
                             visited++
                             if (j > i && state[j] == STATE_ON_STAGE) {
-                                resolveGrainPairPbd(i, j, planeScale, invPlane, muStatic, muDynamic, params.depthStrength)
+                                resolveGrainPairPbd(
+                                    i, j,
+                                    planeScaleX, planeScaleY,
+                                    invPlaneX, invPlaneY,
+                                    muStatic, muDynamic, params.depthStrength
+                                )
                             }
                             j = nextGrain[j]
                         }
@@ -386,8 +395,8 @@ internal class SandPbdSimulation(
                 posZ[i] = minZ
             }
 
-            var vxNew = ((posX[i] - prevX[i]) * planeScale * invDt).coerceIn(-4.5f, 4.5f)
-            var vyNew = ((posY[i] - prevY[i]) * planeScale * invDt).coerceIn(-4.5f, 4.5f)
+            var vxNew = ((posX[i] - prevX[i]) * planeScaleX * invDt).coerceIn(-4.5f, 4.5f)
+            var vyNew = ((posY[i] - prevY[i]) * planeScaleY * invDt).coerceIn(-4.5f, 4.5f)
             val vzNew = ((posZ[i] - prevZ[i]) * invDt).coerceIn(-4.5f, 4.5f)
 
             val wallEps = 5e-5f
@@ -405,14 +414,16 @@ internal class SandPbdSimulation(
     private fun resolveGrainPairPbd(
         i: Int,
         j: Int,
-        planeScale: Float,
-        invPlane: Float,
+        planeScaleX: Float,
+        planeScaleY: Float,
+        invPlaneX: Float,
+        invPlaneY: Float,
         muStatic: Float,
         muDynamic: Float,
         depthStrength: Float
     ) {
-        val dxW = (posX[i] - posX[j]) * planeScale
-        val dyW = (posY[i] - posY[j]) * planeScale
+        val dxW = (posX[i] - posX[j]) * planeScaleX
+        val dyW = (posY[i] - posY[j]) * planeScaleY
         val dz = posZ[i] - posZ[j]
         val minDist = radius[i] + radius[j]
         val distSq = dxW * dxW + dyW * dyW + dz * dz
@@ -437,8 +448,8 @@ internal class SandPbdSimulation(
         }
 
         val halfPen = pen * 0.44f
-        val corrX = nx * halfPen * invPlane
-        val corrY = ny * halfPen * invPlane
+        val corrX = nx * halfPen * invPlaneX
+        val corrY = ny * halfPen * invPlaneY
         val corrZ = nz * halfPen
 
         posX[i] = (posX[i] + corrX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
@@ -449,8 +460,8 @@ internal class SandPbdSimulation(
         posZ[j] -= corrZ
 
         // Inter-grain Coulomb friction
-        val relDx = ((posX[i] - prevX[i]) - (posX[j] - prevX[j])) * planeScale
-        val relDy = ((posY[i] - prevY[i]) - (posY[j] - prevY[j])) * planeScale
+        val relDx = ((posX[i] - prevX[i]) - (posX[j] - prevX[j])) * planeScaleX
+        val relDy = ((posY[i] - prevY[i]) - (posY[j] - prevY[j])) * planeScaleY
         val relDz = (posZ[i] - prevZ[i]) - (posZ[j] - prevZ[j])
         val dotN = relDx * nx + relDy * ny + relDz * nz
         val tanX = relDx - dotN * nx
@@ -464,11 +475,11 @@ internal class SandPbdSimulation(
             } else {
                 (muDynamic * pen / tanLen).coerceAtMost(0.38f)
             }
-            posX[i] = (posX[i] - tanX * frictionFactor * invPlane).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-            posY[i] = (posY[i] - tanY * frictionFactor * invPlane).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            posX[i] = (posX[i] - tanX * frictionFactor * invPlaneX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            posY[i] = (posY[i] - tanY * frictionFactor * invPlaneY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
             posZ[i] -= tanZ * frictionFactor
-            posX[j] = (posX[j] + tanX * frictionFactor * invPlane).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-            posY[j] = (posY[j] + tanY * frictionFactor * invPlane).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            posX[j] = (posX[j] + tanX * frictionFactor * invPlaneX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            posY[j] = (posY[j] + tanY * frictionFactor * invPlaneY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
             posZ[j] += tanZ * frictionFactor
         }
 

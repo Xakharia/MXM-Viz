@@ -13,7 +13,7 @@ import com.example.model.RefillAudioDriver
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-internal data class CalibratedGravity(
+data class CalibratedGravity(
     val gx: Float = 0f,
     val gy: Float = 0f,
     val gz: Float = -1f,

@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -106,57 +105,68 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("play_pause_button").assertDoesNotExist()
         composeRule.onNodeWithTag("visualizer_cast_tv_button").assertDoesNotExist()
-        composeRule.onNodeWithText("Visualizer Styles (20)").assertIsDisplayed()
+        composeRule.onNodeWithText("Visualizer Styles (22)").assertIsDisplayed()
         composeRule.onNodeWithTag("favorites_only_chip")
-            .performScrollTo()
+            .scrollToWithClock(composeRule)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("visualizer_style_0")
-            .performScrollTo()
+            .scrollToWithClock(composeRule)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("favorite_star_0")
-            .performScrollTo()
+            .scrollToWithClock(composeRule)
             .assertIsDisplayed()
 
-        // Navigate to Lyrics: font family selector chip is displayed and cycles fonts
+        // Navigate to Lyrics: defaults to Modern Kinetic; switch to Classic to verify font family quick chip
         composeRule.onNodeWithTag("nav_lyrics").performClick()
         composeRule.mainClock.advanceTimeBy(800)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_lyrics_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_engine_chip_CLASSIC").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("lyric_font_family_chip").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("lyric_font_family_chip").assertIsDisplayed()
 
-        // Navigate to Engine settings: casting & screensaver cards removed, icon color swatches shown
+        // Navigate to Engine settings: casting & screensaver cards removed, live preview & contextual cards shown
         composeRule.onNodeWithTag("nav_settings").performClick()
         composeRule.mainClock.advanceTimeBy(800)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_live_preview").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_cast_to_tv_button").assertDoesNotExist()
         composeRule.onNodeWithTag("preview_screensaver_button").assertDoesNotExist()
         composeRule.onNodeWithText("Screensaver & Car").assertDoesNotExist()
         composeRule.onNodeWithText("TV Casting (Landscape Mode)").assertDoesNotExist()
+        // For default CLASSIC_BARS style, Depth Stage and Stereo cards are cleanly hidden
+        composeRule.onNodeWithTag("depth_stage_settings_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("stereo_settings_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("drum_detection_settings_card").scrollToWithClock(composeRule).assertIsDisplayed()
 
         composeRule.onNodeWithTag("fps_option_15").assertDoesNotExist()
         composeRule.onNodeWithTag("fps_option_25").assertDoesNotExist()
         composeRule.onNodeWithTag("fps_option_120").assertDoesNotExist()
-        composeRule.onNodeWithTag("fps_option_30").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("fps_option_60").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("fps_option_90").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("fps_option_30").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("fps_option_60").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("fps_option_90").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_90").performClick()
         composeRule.mainClock.advanceTimeBy(200)
         composeRule.onNodeWithText("90 FPS").assertIsDisplayed()
 
         composeRule.onNodeWithTag("match_artwork_palette_switch")
-            .performScrollTo()
+            .scrollToWithClock(composeRule)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("color_scheme_ALBUM_ART")
-            .performScrollTo()
+            .scrollToWithClock(composeRule)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_player_glass_switch")
+            .scrollToWithClock(composeRule)
             .assertIsDisplayed()
 
-        // Allow BringIntoView scroll animation to advance when scrolling offscreen bottom card
-        composeRule.mainClock.autoAdvance = true
         composeRule.onNodeWithTag("input_section_card")
-            .performScrollTo()
+            .scrollToWithClock(composeRule)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("input_source_EXTERNAL_SESSION")
-            .performScrollTo()
+            .scrollToWithClock(composeRule)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("add_local_music_library_button").assertDoesNotExist()
     }

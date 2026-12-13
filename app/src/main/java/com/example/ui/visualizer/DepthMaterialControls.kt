@@ -22,9 +22,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -128,6 +130,22 @@ internal fun DepthStageSettingsSection(
             }
         )
 
+        if (config.activeStyle.isGaussianSplat) {
+            val densityClamped = config.gaussianSplatDensity.coerceIn(0.2f, 1.0f)
+            val approxSplats = (50_000f * densityClamped).roundToInt()
+            DepthLabeledSlider(
+                label = "Gaussian Splat Density",
+                value = densityClamped,
+                valueText = "${(densityClamped * 100f).roundToInt()}% (~${approxSplats / 1000}k)",
+                range = 0.2f..1.0f,
+                sliderTag = "${sliderTagPrefix}gaussian_splat_density_slider",
+                onValueChange = { v ->
+                    onUpdateConfig { it.copy(gaussianSplatDensity = v.coerceIn(0.2f, 1.0f)) }
+                }
+            )
+            return@Column
+        }
+
         Text("Material", style = MaterialTheme.typography.bodyMedium)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -144,30 +162,18 @@ internal fun DepthStageSettingsSection(
             }
         }
 
-        DepthLabeledSlider(
-            label = "Material Opacity",
-            value = config.depthMaterialOpacity,
-            valueText = "%.2f".format(Locale.US, config.depthMaterialOpacity),
-            range = 0.0f..1.0f,
-            sliderTag = "${sliderTagPrefix}material_opacity_slider",
-            onValueChange = { v ->
-                onUpdateConfig { it.copy(depthMaterialOpacity = v.coerceIn(0.0f, 1.0f)) }
-            }
-        )
-
-        DepthLabeledSlider(
-            label = "Smoke Density",
-            value = config.smokeDensity,
-            valueText = "%.2fx".format(Locale.US, config.smokeDensity),
-            range = 0.0f..1.5f,
-            sliderTag = "${sliderTagPrefix}smoke_density_slider",
-            onValueChange = { v ->
-                onUpdateConfig { it.copy(smokeDensity = v.coerceIn(0.0f, 1.5f)) }
-            }
-        )
-
         val activeMat = config.depthMaterial
         if (activeMat != DepthMaterial.NONE) {
+            DepthLabeledSlider(
+                label = "Material Opacity",
+                value = config.depthMaterialOpacity,
+                valueText = "%.2f".format(Locale.US, config.depthMaterialOpacity),
+                range = 0.0f..1.0f,
+                sliderTag = "${sliderTagPrefix}material_opacity_slider",
+                onValueChange = { v ->
+                    onUpdateConfig { it.copy(depthMaterialOpacity = v.coerceIn(0.0f, 1.0f)) }
+                }
+            )
             val matCfg = config.physicsFor(activeMat)
             val thicknessLabel = if (activeMat == DepthMaterial.SAND) {
                 "Thickness (Friction)"
@@ -260,6 +266,34 @@ internal fun DepthStageSettingsSection(
                             }
                         }
                     )
+
+                    if (activeMat == DepthMaterial.WATER) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Water Refraction",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Bend background artwork beneath liquid waves",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = config.waterRefractionEnabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateConfig { it.copy(waterRefractionEnabled = checked) }
+                                },
+                                modifier = Modifier.testTag("${sliderTagPrefix}water_refraction_switch")
+                            )
+                        }
+                    }
 
                     if (activeMat != DepthMaterial.SAND) {
                         DepthLabeledSlider(
