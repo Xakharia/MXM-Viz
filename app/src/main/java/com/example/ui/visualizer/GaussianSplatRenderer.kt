@@ -297,14 +297,12 @@ internal class GaussianSplatRenderer {
 
                 float depth01 = aPosDepthRot.z;
                 float edge = aSizeOpacityEdge.w;
-                float breath = 1.0 + uBass * 0.14 * depth01 + uBeat * 0.06;
-                float floatZ = sin(uPhase * 1.4 + aColorSeed.w * 6.2831) * 0.010 * (0.35 + uBass);
-                float worldZ = depth01 * uDepthStrength * 0.62 * breath + floatZ;
+                float worldZ = depth01 * uDepthStrength * 0.62;
 
-                // Rotate local 2D ellipsoid footprint in XY artwork plane
+                // Rotate local 2D ellipsoid footprint in XY artwork plane without jitter or distortion
                 float cs = cos(aPosDepthRot.w);
                 float sn = sin(aPosDepthRot.w);
-                vec2 scaledCorner = aQuadCorner * aSizeOpacityEdge.xy * uDensityScaleBoost * (1.0 + uBeat * 0.09);
+                vec2 scaledCorner = aQuadCorner * aSizeOpacityEdge.xy * uDensityScaleBoost;
                 vec2 rotOffset = vec2(
                     scaledCorner.x * cs - scaledCorner.y * sn,
                     scaledCorner.x * sn + scaledCorner.y * cs
@@ -380,11 +378,11 @@ internal class GaussianSplatRenderer {
                     vOpacity = 0.0;
                     return;
                 }
-                float z = aPosDepthRot.z * uDepthStrength * 0.62 * (1.0 + uBass * 0.12);
+                float z = aPosDepthRot.z * uDepthStrength * 0.62;
                 vec3 worldPos = vec3(aPosDepthRot.x * uPlaneScale.x, aPosDepthRot.y * uPlaneScale.y, z);
                 gl_Position = uMvp * vec4(worldPos, 1.0);
                 float avgSize = (aSizeOpacityEdge.x + aSizeOpacityEdge.y) * 0.5;
-                gl_PointSize = clamp((avgSize * uPointScale * (1.0 + uBeat * 0.08)) / max(0.35, gl_Position.w), 1.5, 22.0);
+                gl_PointSize = clamp((avgSize * uPointScale) / max(0.35, gl_Position.w), 1.5, 22.0);
                 vColor = aColorSeed.rgb;
                 vOpacity = aSizeOpacityEdge.z;
             }

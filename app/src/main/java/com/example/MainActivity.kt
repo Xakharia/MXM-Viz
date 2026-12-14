@@ -334,13 +334,9 @@ fun AAVisualizerRoot(
                             onNavigateVisualizerStyles = { navigateTab(ROUTE_VISUALIZER) },
                             onNavigateLyrics = { navigateTab(ROUTE_LYRICS) },
                             onNavigateSettings = { navigateTab(ROUTE_SETTINGS) },
-                            onCycleLyricFontSize = { viewModel.cycleLyricFontSize() },
-                            onCycleLyricTransitionEffect = { viewModel.cycleLyricTransitionEffect() },
-                            onSetBigVisualizerLyrics = viewModel::setBigVisualizerLyrics,
-                            onCycleBigLyricAnimation = viewModel::cycleBigLyricAnimation,
                             onSetBigLyricPosition = viewModel::setBigLyricPosition,
-                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle,
-                            onSetModernLyricPosition = viewModel::setModernLyricPosition
+                            onSetModernLyricPosition = viewModel::setModernLyricPosition,
+                            onCycleLyricOnDoubleTap = viewModel::cycleLyricModeOrStyleOnDoubleTap
                         )
                     }
                     composable(ROUTE_VISUALIZER) {
@@ -364,13 +360,9 @@ fun AAVisualizerRoot(
                             onCycleVisualizer = viewModel::cycleVisualizer,
                             onCycleColorScheme = viewModel::cycleColorScheme,
                             onUpdateConfig = viewModel::updateVisualizerConfig,
-                            onCycleLyricFontSize = { viewModel.cycleLyricFontSize() },
-                            onCycleLyricTransitionEffect = viewModel::cycleLyricTransitionEffect,
-                            onSetBigVisualizerLyrics = viewModel::setBigVisualizerLyrics,
-                            onCycleBigLyricAnimation = viewModel::cycleBigLyricAnimation,
                             onSetBigLyricPosition = viewModel::setBigLyricPosition,
-                            onCycleModernAnimationStyle = viewModel::cycleModernLyricAnimationStyle,
                             onSetModernLyricPosition = viewModel::setModernLyricPosition,
+                            onCycleLyricOnDoubleTap = viewModel::cycleLyricModeOrStyleOnDoubleTap,
                             onSelectVideo = viewModel::selectVisualizerVideo,
                             onImportVideo = viewModel::importUserVisualizerVideo,
                             onDeleteVideo = viewModel::deleteUserVisualizerVideo
@@ -384,7 +376,6 @@ fun AAVisualizerRoot(
                             lyricFontSize = config.lyricFontSize,
                             lyricFontFamily = config.lyricFontFamily,
                             lyricTransitionEffect = config.lyricTransitionEffect,
-                            showBigVisualizerLyrics = config.showBigVisualizerLyrics,
                             bigLyricAnimation = config.bigLyricAnimation,
                             bigLyricColor = config.bigLyricColor,
                             bigLyricTransparencyPercent = config.bigLyricTransparencyPercent,
@@ -404,7 +395,6 @@ fun AAVisualizerRoot(
                             onSelectTransitionEffect = { eff ->
                                 viewModel.updateVisualizerConfig { it.copy(lyricTransitionEffect = eff) }
                             },
-                            onSetBigVisualizerLyrics = viewModel::setBigVisualizerLyrics,
                             onCycleBigLyricAnimation = { viewModel.cycleBigLyricAnimation() },
                             onSelectBigLyricAnimation = viewModel::setBigLyricAnimation,
                             onSelectBigLyricColor = viewModel::setBigLyricColor,
@@ -459,7 +449,8 @@ fun AAVisualizerRoot(
                             onSetWordGapScale = viewModel::setWordGapScale,
                             onSeekTo = viewModel::seekTo,
                             config = config,
-                            albumBitmap = albumBitmap
+                            albumBitmap = albumBitmap,
+                            onCycleLyricOnDoubleTap = viewModel::cycleLyricModeOrStyleOnDoubleTap
                         )
                     }
                     composable(ROUTE_SETTINGS) {

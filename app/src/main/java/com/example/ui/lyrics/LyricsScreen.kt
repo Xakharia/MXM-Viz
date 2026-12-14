@@ -98,6 +98,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,6 +122,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import com.example.model.AudioAnalysisFrame
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
@@ -157,7 +159,6 @@ fun LyricsScreen(
     lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
     lyricFontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,
     lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.FLOW,
-    showBigVisualizerLyrics: Boolean = false,
     bigLyricAnimation: BigLyricAnimation = BigLyricAnimation.SCROLL_UP,
     bigLyricColor: BigLyricColorOption = BigLyricColorOption.AUTO,
     bigLyricTransparencyPercent: Int = 20,
@@ -173,7 +174,6 @@ fun LyricsScreen(
     onSelectFontSize: (LyricFontSize) -> Unit = {},
     onSelectFontFamily: (LyricFontFamily) -> Unit = {},
     onSelectTransitionEffect: (LyricTransitionEffect) -> Unit = {},
-    onSetBigVisualizerLyrics: (Boolean) -> Unit = {},
     onCycleBigLyricAnimation: () -> Unit = {},
     onSelectBigLyricAnimation: (BigLyricAnimation) -> Unit = {},
     onSelectBigLyricColor: (BigLyricColorOption) -> Unit = {},
@@ -229,8 +229,30 @@ fun LyricsScreen(
     onSeekTo: (Long) -> Unit = {},
     config: VisualizerConfig = VisualizerConfig(),
     albumBitmap: Bitmap? = null,
+    onCycleLyricOnDoubleTap: () -> LyricDoubleTapAdvance = {
+        val adv = VisualizerConfig(
+            lyricEngineStyle = lyricEngineStyle,
+            bigLyricAnimation = bigLyricAnimation,
+            modernLyricAnimationStyle = modernAnimationStyle
+        ).advanceLyricModeOrStyleOnDoubleTap()
+        when (adv.engineStyle) {
+            LyricEngineStyle.CLASSIC -> {
+                onSelectEngineStyle(LyricEngineStyle.CLASSIC)
+                onSelectBigLyricAnimation(adv.bigLyricAnimation)
+            }
+            LyricEngineStyle.MODERN -> {
+                onSelectEngineStyle(LyricEngineStyle.MODERN)
+                onSelectModernAnimationStyle(adv.modernLyricAnimationStyle)
+            }
+            LyricEngineStyle.KINETIC -> {
+                onSelectEngineStyle(LyricEngineStyle.KINETIC)
+            }
+        }
+        adv
+    },
     modifier: Modifier = Modifier
 ) {
+    val currentCycleLyric by rememberUpdatedState(onCycleLyricOnDoubleTap)
     var localFullscreenLyrics by remember { mutableStateOf(false) }
     val fullscreenLyrics = isFullscreen ?: localFullscreenLyrics
     val setFullscreen: (Boolean) -> Unit = { value ->
@@ -384,7 +406,10 @@ fun LyricsScreen(
                         dragEnabled = modernDragEnabled,
                         onUpdatePosition = onSetModernPosition,
                         doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
-                        onDoubleTapLyric = { onCycleModernAnimationStyle() },
+                        onDoubleTapLyric = {
+                            val adv = currentCycleLyric()
+                            feedbackBanner = adv.feedbackLabel
+                        },
                         onSeekToLine = onSeekTo,
                         modifier = Modifier
                             .fillMaxSize()
@@ -404,6 +429,10 @@ fun LyricsScreen(
                         opacity = cinemaOpacity,
                         isFullscreen = true,
                         onSeekToLine = onSeekTo,
+                        onDoubleTapLyric = {
+                            val adv = currentCycleLyric()
+                            feedbackBanner = adv.feedbackLabel
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .depthTwoFingerTiltGesture(true)
@@ -777,16 +806,9 @@ fun LyricsScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             CompactLyricControlTile(
-                                icon = Icons.Default.Subtitles,
-                                label = if (showBigVisualizerLyrics) "Big: On" else "Big: Off",
-                                selected = showBigVisualizerLyrics,
-                                onClick = { onSetBigVisualizerLyrics(!showBigVisualizerLyrics) },
-                                modifier = Modifier.weight(1f).testTag("lyric_big_stage_chip")
-                            )
-                            CompactLyricControlTile(
                                 icon = Icons.Default.AutoAwesomeMotion,
                                 label = bigLyricAnimation.label,
-                                selected = showBigVisualizerLyrics,
+                                selected = bigLyricAnimation != BigLyricAnimation.SCROLL_UP,
                                 onClick = onCycleBigLyricAnimation,
                                 modifier = Modifier.weight(1f).testTag("lyric_big_anim_chip")
                             )
@@ -909,7 +931,10 @@ fun LyricsScreen(
                             dragEnabled = modernDragEnabled,
                             onUpdatePosition = onSetModernPosition,
                             doubleTapStyleEnabled = modernDoubleTapStyleEnabled,
-                            onDoubleTapLyric = { onCycleModernAnimationStyle() },
+                            onDoubleTapLyric = {
+                                val adv = currentCycleLyric()
+                                feedbackBanner = adv.feedbackLabel
+                            },
                             onSeekToLine = onSeekTo,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -929,6 +954,10 @@ fun LyricsScreen(
                             opacity = cinemaOpacity,
                             isFullscreen = false,
                             onSeekToLine = onSeekTo,
+                            onDoubleTapLyric = {
+                                val adv = currentCycleLyric()
+                                feedbackBanner = adv.feedbackLabel
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .depthTwoFingerTiltGesture(true)
@@ -990,15 +1019,11 @@ fun LyricsScreen(
             LyricsCustomizationSheet(
                 lyricFontSize = lyricFontSize,
                 lyricFontFamily = lyricFontFamily,
-                lyricTransitionEffect = lyricTransitionEffect,
-                showBigVisualizerLyrics = showBigVisualizerLyrics,
                 bigLyricAnimation = bigLyricAnimation,
                 bigLyricColor = bigLyricColor,
                 bigLyricTransparencyPercent = bigLyricTransparencyPercent,
                 onSelectFontSize = onSelectFontSize,
                 onSelectFontFamily = onSelectFontFamily,
-                onSelectTransitionEffect = onSelectTransitionEffect,
-                onSetBigVisualizerLyrics = onSetBigVisualizerLyrics,
                 onSelectBigLyricAnimation = onSelectBigLyricAnimation,
                 onSelectBigLyricColor = onSelectBigLyricColor,
                 onSetBigLyricTransparencyPercent = onSetBigLyricTransparencyPercent,
@@ -1314,19 +1339,27 @@ private fun LyricsListContent(
                             targetState = shownLine,
                             contentAlignment = Alignment.Center,
                             transitionSpec = {
+                                val exitMs = 170
+                                val enterDelay = 175
+                                val enterMs = 200
                                 when (lyricTransitionEffect) {
                                     LyricTransitionEffect.NORMAL -> EnterTransition.None togetherWith ExitTransition.None
                                     LyricTransitionEffect.SCROLL_UP -> {
-                                        (slideInVertically(tween(420, easing = FastOutSlowInEasing)) { h -> h } + fadeIn(tween(320))) togetherWith
-                                            (slideOutVertically(tween(380, easing = FastOutSlowInEasing)) { h -> -h } + fadeOut(tween(280)))
+                                        (slideInVertically(tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)) { h -> h / 2 } +
+                                            fadeIn(tween(enterMs, delayMillis = enterDelay))) togetherWith
+                                            (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } + fadeOut(tween(exitMs)))
                                     }
                                     LyricTransitionEffect.SLIDE_RTL -> {
-                                        (slideInHorizontally(tween(360, easing = FastOutSlowInEasing)) { w -> w } + fadeIn(tween(240))) togetherWith
-                                            (slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { w -> -w } + fadeOut(tween(220)))
+                                        (slideInHorizontally(tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)) { w -> w } +
+                                            fadeIn(tween(enterMs, delayMillis = enterDelay))) togetherWith
+                                            (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } + fadeOut(tween(exitMs)))
                                     }
                                     LyricTransitionEffect.FLOW -> {
-                                        (slideInVertically(tween(380, easing = FastOutSlowInEasing)) { h -> h / 2 } + fadeIn(tween(340)) + scaleIn(initialScale = 0.94f)) togetherWith
-                                            (slideOutVertically(tween(300, easing = FastOutSlowInEasing)) { h -> -h / 2 } + fadeOut(tween(260)) + scaleOut(targetScale = 1.04f))
+                                        (slideInVertically(tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)) { h -> h / 2 } +
+                                            fadeIn(tween(enterMs, delayMillis = enterDelay)) +
+                                            scaleIn(initialScale = 0.94f, animationSpec = tween(enterMs, delayMillis = enterDelay))) togetherWith
+                                            (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } +
+                                                fadeOut(tween(exitMs)) + scaleOut(targetScale = 1.04f, animationSpec = tween(exitMs)))
                                     }
                                 }
                             },

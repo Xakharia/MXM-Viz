@@ -69,14 +69,12 @@ internal data class DepthRenderState(
     val depthMaterialOpacity: Float = 0.78f,
     val isGaussianSplat: Boolean = false,
     val gaussianSplatDensity: Float = 1.0f,
-    val waterRefractionEnabled: Boolean = false,
     val smokeDensity: Float = 0.72f,
     val sandAmount: Float = 1.0f,
     val sandWeight: Float = 1.0f,
     val sandThickness: Float = 1.0f,
     val sandRefillSpeed: Float = 1.0f,
     val sandRefillAudioDriver: RefillAudioDriver = RefillAudioDriver.NONE,
-    val waterPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val brightness: Float = 1.0f,
@@ -117,6 +115,14 @@ fun DepthVisualizerSurface(
     val sandCfg = config.sandPhysics
 
     sensorTracker?.tiltSensitivity = config.depthTiltSensitivity.coerceIn(0.2f, 2.5f)
+    val effectiveDepthMaterial = if (config.activeStyle.isGaussianSplat) {
+        when (config.depthMaterial) {
+            DepthMaterial.SAND, DepthMaterial.SMOKE -> config.depthMaterial
+            else -> DepthMaterial.NONE
+        }
+    } else {
+        config.depthMaterial
+    }
     controller.updateState(
         DepthRenderState(
             targetFps = config.targetFps.coerceIn(30, 90),
@@ -135,18 +141,16 @@ fun DepthVisualizerSurface(
             depthTiltSensitivity = config.depthTiltSensitivity.coerceIn(0.2f, 2.5f),
             depthMovementAmount = config.depthMovementAmount.coerceIn(0.0f, 2.0f),
             depthMovementSpeed = config.depthMovementSpeed.coerceIn(0.2f, 2.5f),
-            depthMaterial = if (config.activeStyle.isGaussianSplat) DepthMaterial.NONE else config.depthMaterial,
+            depthMaterial = effectiveDepthMaterial,
             depthMaterialOpacity = config.depthMaterialOpacity.coerceIn(0.0f, 1.0f),
             isGaussianSplat = config.activeStyle.isGaussianSplat,
             gaussianSplatDensity = config.gaussianSplatDensity.coerceIn(0.25f, 1.0f),
-            waterRefractionEnabled = config.waterRefractionEnabled,
             smokeDensity = config.smokePhysics.amount.coerceIn(0.1f, 1.5f),
             sandAmount = sandCfg.amount.coerceIn(0.1f, 1.5f),
             sandWeight = sandCfg.weight.coerceIn(0.2f, 2.5f),
             sandThickness = sandCfg.thickness.coerceIn(0.2f, 2.0f),
             sandRefillSpeed = sandCfg.refillSpeed.coerceIn(0.0f, 2.5f),
             sandRefillAudioDriver = sandCfg.refillAudioDriver,
-            waterPhysics = config.waterPhysics,
             firePhysics = config.firePhysics,
             smokePhysics = config.smokePhysics,
             brightness = config.brightness.coerceIn(0.2f, 1.0f),
@@ -222,6 +226,7 @@ fun DepthVisualizerSurface(
 
     DisposableEffect(lifecycleOwner, sensorTracker) {
         DepthTiltController.resetDragTilt()
+        DepthTiltController.resetZoom()
         val started = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         controller.setLifecycleActive(started)
         if (started) {
@@ -490,14 +495,11 @@ private class DepthGlRenderThread(
     private var imageProgramId = 0
     private var sandShadowProgramId = 0
     private var sandProgramId = 0
-    private var waterSplatProgramId = 0
-    private var waterBlurProgramId = 0
-    private var waterProgramId = 0
     private var fireProgramId = 0
     private var sparkProgramId = 0
     private var smokeProgramId = 0
 
-    // Separate VBOs / IBOs / FBOs / texture handles
+    // Separate VBOs / IBOs / texture handles
     private var imageVboId = 0
     private var imageIboId = 0
     private var imageIndexCount = 0
@@ -514,30 +516,12 @@ private class DepthGlRenderThread(
     private var pendingKickForSand = 0f
     private var pendingSnareForSand = 0f
     private var lastResetSandNonce = DepthTiltController.resetSandNonce
+    private var lastSandSideMode: Boolean? = null
     private var currentSandHeights: FloatArray? = null
     private var currentSandCavities: FloatArray? = null
     private var currentFieldSide: Int = DepthFieldProcessor.IMAGE_MESH_SIDE
     private var currentArtworkAspect = 1.0f
     private val gaussianSplatRenderer = GaussianSplatRenderer()
-
-    // Water PBF + Offscreen Metaball FBO state
-    private val waterGpuSimulator = DepthWaterGpuSimulator()
-    private var waterCpuWorker: DepthWaterCpuWorker? = null
-    private var usingGpuWater = false
-    private val waterPhysicsStepper = FixedTimestepStepper(FixedTimestepStepper.DEFAULT_FIXED_DT, maxSubStepsPerTick = 3)
-    private var waterVboId = 0
-    private var cpuWaterRenderCount = 0
-    private var latestWaterSnapshotVersion = -1L
-    private var pendingKickForWater = 0f
-    private var pendingSnareForWater = 0f
-    private var pendingHatForWater = 0f
-    private var waterSplatFboId = 0
-    private var waterSplatTexId = 0
-    private var waterBlurTempFboId = 0
-    private var waterBlurTempTexId = 0
-    private var waterBlurFboId = 0
-    private var waterBlurTexId = 0
-    private val waterFboSize = 384
 
     // 128x256 Stable Fluids (Fire & Smoke) state
     private var fireSmokeWorker: DepthFireSmokeWorker? = null
@@ -574,8 +558,6 @@ private class DepthGlRenderThread(
     private var sandSlideX = 0f
     private var sandSlideY = 0f
     private var sandFallEvaporate = 0f
-    private var waterGravityX = 0f
-    private var waterGravityY = 0f
     private var fireTiltLeanX = 0f
     private var fireEvaporate = 0f
     private var smokeDriftX = 0f
@@ -600,6 +582,7 @@ private class DepthGlRenderThread(
     private var sndShScaleLoc = -1
     private var sndShPtScaleLoc = -1
     private var sndShOpacityLoc = -1
+    private var sndShSideOutflowLoc = -1
     private var sndShAttrPosRadius = -1
     private var sndShAttrVelGlow = -1
     private var sndShAttrMeta = -1
@@ -612,33 +595,10 @@ private class DepthGlRenderThread(
     private var sndPhaseLoc = -1
     private var sndIntensityLoc = -1
     private var sndPrimaryLoc = -1
+    private var sndSideOutflowLoc = -1
     private var sndAttrPosRadius = -1
     private var sndAttrVelGlow = -1
     private var sndAttrMeta = -1
-
-    private var watSplPtSizeLoc = -1
-    private var watSplAttrParticle = -1
-
-    private var watBlurTexLoc = -1
-    private var watBlurStepLoc = -1
-    private var watBlurAttrQuad = -1
-
-    private var watMvpLoc = -1
-    private var watDepthLoc = -1
-    private var watScaleLoc = -1
-    private var watWaterTexLoc = -1
-    private var watImageTexLoc = -1
-    private var watTexelSizeLoc = -1
-    private var watOpacityLoc = -1
-    private var watRefractionLoc = -1
-    private var watPhaseLoc = -1
-    private var watHatLoc = -1
-    private var watSnareLoc = -1
-    private var watPrimaryLoc = -1
-    private var watSecondaryLoc = -1
-    private var watAttrPos = -1
-    private var watAttrUv = -1
-    private var watAttrDepth = -1
 
     private var frMvpLoc = -1
     private var frLayerZLoc = -1
@@ -666,6 +626,7 @@ private class DepthGlRenderThread(
     private var smPrimaryLoc = -1
     private var smSecondaryLoc = -1
     private var smHatLoc = -1
+    private var smSideOutflowLoc = -1
     private var smAttrQuadPos = -1
 
     fun onResize(width: Int, height: Int) {
@@ -700,7 +661,6 @@ private class DepthGlRenderThread(
         }
         if (pause) {
             sandCpuWorker?.setPaused(true)
-            waterCpuWorker?.setPaused(true)
             fireSmokeWorker?.setPaused(true)
         }
     }
@@ -959,6 +919,7 @@ private class DepthGlRenderThread(
             sndShScaleLoc = GLES20.glGetUniformLocation(sandShadowProgramId, "uPlaneScale")
             sndShPtScaleLoc = GLES20.glGetUniformLocation(sandShadowProgramId, "uPointScale")
             sndShOpacityLoc = GLES20.glGetUniformLocation(sandShadowProgramId, "uOpacity")
+            sndShSideOutflowLoc = GLES20.glGetUniformLocation(sandShadowProgramId, "uSideOutflow")
             sndShAttrPosRadius = GLES20.glGetAttribLocation(sandShadowProgramId, "aPosRadius")
             sndShAttrVelGlow = GLES20.glGetAttribLocation(sandShadowProgramId, "aVelGlow")
             sndShAttrMeta = GLES20.glGetAttribLocation(sandShadowProgramId, "aMeta")
@@ -977,51 +938,10 @@ private class DepthGlRenderThread(
             sndPhaseLoc = GLES20.glGetUniformLocation(sandProgramId, "uPhase")
             sndIntensityLoc = GLES20.glGetUniformLocation(sandProgramId, "uIntensity")
             sndPrimaryLoc = GLES20.glGetUniformLocation(sandProgramId, "uPrimary")
+            sndSideOutflowLoc = GLES20.glGetUniformLocation(sandProgramId, "uSideOutflow")
             sndAttrPosRadius = GLES20.glGetAttribLocation(sandProgramId, "aPosRadius")
             sndAttrVelGlow = GLES20.glGetAttribLocation(sandProgramId, "aVelGlow")
             sndAttrMeta = GLES20.glGetAttribLocation(sandProgramId, "aMeta")
-        }
-
-        waterSplatProgramId = createProgram(
-            DepthMaterialShaders.WATER_SPLAT_VERTEX_SHADER,
-            DepthMaterialShaders.WATER_SPLAT_FRAGMENT_SHADER
-        )
-        if (waterSplatProgramId != 0) {
-            watSplPtSizeLoc = GLES20.glGetUniformLocation(waterSplatProgramId, "uPointSize")
-            watSplAttrParticle = GLES20.glGetAttribLocation(waterSplatProgramId, "aParticle")
-        }
-
-        waterBlurProgramId = createProgram(
-            DepthMaterialShaders.WATER_BLUR_VERTEX_SHADER,
-            DepthMaterialShaders.WATER_BLUR_FRAGMENT_SHADER
-        )
-        if (waterBlurProgramId != 0) {
-            watBlurTexLoc = GLES20.glGetUniformLocation(waterBlurProgramId, "uSourceTex")
-            watBlurStepLoc = GLES20.glGetUniformLocation(waterBlurProgramId, "uTexelStep")
-            watBlurAttrQuad = GLES20.glGetAttribLocation(waterBlurProgramId, "aQuadPos")
-        }
-
-        waterProgramId = createProgram(
-            DepthMaterialShaders.WATER_COMPOSITE_VERTEX_SHADER,
-            DepthMaterialShaders.WATER_COMPOSITE_FRAGMENT_SHADER
-        )
-        if (waterProgramId != 0) {
-            watMvpLoc = GLES20.glGetUniformLocation(waterProgramId, "uMvp")
-            watDepthLoc = GLES20.glGetUniformLocation(waterProgramId, "uDepthStrength")
-            watScaleLoc = GLES20.glGetUniformLocation(waterProgramId, "uPlaneScale")
-            watWaterTexLoc = GLES20.glGetUniformLocation(waterProgramId, "uWaterTex")
-            watImageTexLoc = GLES20.glGetUniformLocation(waterProgramId, "uImageTex")
-            watTexelSizeLoc = GLES20.glGetUniformLocation(waterProgramId, "uTexelSize")
-            watOpacityLoc = GLES20.glGetUniformLocation(waterProgramId, "uOpacity")
-            watRefractionLoc = GLES20.glGetUniformLocation(waterProgramId, "uRefractionEnabled")
-            watPhaseLoc = GLES20.glGetUniformLocation(waterProgramId, "uPhase")
-            watHatLoc = GLES20.glGetUniformLocation(waterProgramId, "uHat")
-            watSnareLoc = GLES20.glGetUniformLocation(waterProgramId, "uSnare")
-            watPrimaryLoc = GLES20.glGetUniformLocation(waterProgramId, "uPrimary")
-            watSecondaryLoc = GLES20.glGetUniformLocation(waterProgramId, "uSecondary")
-            watAttrPos = GLES20.glGetAttribLocation(waterProgramId, "aGridPos")
-            watAttrUv = GLES20.glGetAttribLocation(waterProgramId, "aTexCoord")
-            watAttrDepth = GLES20.glGetAttribLocation(waterProgramId, "aDepth")
         }
 
         fireProgramId = createProgram(
@@ -1067,6 +987,7 @@ private class DepthGlRenderThread(
             smPrimaryLoc = GLES20.glGetUniformLocation(smokeProgramId, "uPrimary")
             smSecondaryLoc = GLES20.glGetUniformLocation(smokeProgramId, "uSecondary")
             smHatLoc = GLES20.glGetUniformLocation(smokeProgramId, "uHat")
+            smSideOutflowLoc = GLES20.glGetUniformLocation(smokeProgramId, "uSideOutflow")
             smAttrQuadPos = GLES20.glGetAttribLocation(smokeProgramId, "aQuadPos")
         }
 
@@ -1086,7 +1007,6 @@ private class DepthGlRenderThread(
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, quadVerts.size * 4, quadBuf, GLES20.GL_STATIC_DRAW)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
 
-        initWaterFbos()
         initFluidTexture()
 
         gaussianSplatRenderer.init(isEs3)
@@ -1117,18 +1037,6 @@ private class DepthGlRenderThread(
             }
         }
 
-        // Initialize dual-backend Water PBF solver: ES 3.1+ GPU compute (4k particles) or background CPU thread fallback
-        usingGpuWater = waterGpuSimulator.init()
-        if (!usingGpuWater) {
-            val wBuf = IntArray(1)
-            GLES20.glGenBuffers(1, wBuf, 0)
-            waterVboId = wBuf[0]
-            waterCpuWorker = DepthWaterCpuWorker(WaterPbfSimulation.DEFAULT_WATER_PARTICLES).apply {
-                setPaused(true)
-                start()
-            }
-        }
-
         // Initialize 128x256 Stable Fluids worker for Fire & Smoke
         fireSmokeWorker = DepthFireSmokeWorker(
             width = StableFluidSolver2D.DEFAULT_GRID_WIDTH,
@@ -1137,37 +1045,6 @@ private class DepthGlRenderThread(
             setPaused(true)
             start()
         }
-    }
-
-    private fun initWaterFbos() {
-        val fbos = IntArray(3)
-        val texs = IntArray(3)
-        GLES20.glGenFramebuffers(3, fbos, 0)
-        GLES20.glGenTextures(3, texs, 0)
-        waterSplatFboId = fbos[0]
-        waterBlurTempFboId = fbos[1]
-        waterBlurFboId = fbos[2]
-        waterSplatTexId = texs[0]
-        waterBlurTempTexId = texs[1]
-        waterBlurTexId = texs[2]
-
-        for (i in 0 until 3) {
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texs[i])
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            GLES20.glTexImage2D(
-                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
-                waterFboSize, waterFboSize, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
-            )
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[i])
-            GLES20.glFramebufferTexture2D(
-                GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, texs[i], 0
-            )
-        }
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
 
     private fun initFluidTexture() {
@@ -1218,7 +1095,6 @@ private class DepthGlRenderThread(
         if (kickHit) {
             sandShake = 1f
             pendingKickForSand = maxOf(pendingKickForSand, 0.95f)
-            pendingKickForWater = maxOf(pendingKickForWater, 0.95f)
             kickRingRadius = 0f
             kickRingEnv = 1f
             fireRedShift = 1f
@@ -1229,7 +1105,6 @@ private class DepthGlRenderThread(
         }
         if (snareHit) {
             pendingSnareForSand = maxOf(pendingSnareForSand, 0.95f)
-            pendingSnareForWater = maxOf(pendingSnareForWater, 0.95f)
             snareRingRadius = 0f
             snareRingEnv = 1f
             fireBlueShift = 1f
@@ -1241,7 +1116,6 @@ private class DepthGlRenderThread(
         if (hatHit) {
             hatFlashEnv = 1f
             smokeHatWisp = 1f
-            pendingHatForWater = maxOf(pendingHatForWater, 0.90f)
             if (state.depthMaterial == DepthMaterial.FIRE) {
                 sparkSystem.spawnBurst(
                     count = 20,
@@ -1280,8 +1154,6 @@ private class DepthGlRenderThread(
             val follow = (dtSec * 3.6f).coerceAtMost(1f)
             sandSlideX += (targetSlideX - sandSlideX) * follow
             sandSlideY += (targetSlideY - sandSlideY) * follow
-            waterGravityX += (userTiltX * 1.35f - waterGravityX) * follow
-            waterGravityY += (-userTiltY * 1.35f - waterGravityY) * follow
             fireTiltLeanX += (userTiltX * 1.4f - fireTiltLeanX) * follow
 
             val targetFallEvap = (tiltMag * 1.15f + tiltSpeed * 0.22f).coerceIn(0f, 0.88f)
@@ -1304,8 +1176,6 @@ private class DepthGlRenderThread(
                 sandSlideX *= recover
                 sandSlideY *= recover
                 sandFallEvaporate *= recover
-                waterGravityX *= recover
-                waterGravityY *= recover
                 fireTiltLeanX *= recover
                 fireEvaporate *= recover
                 smokeThinning *= exp((-dtSec * 0.65f).toDouble()).toFloat()
@@ -1343,8 +1213,13 @@ private class DepthGlRenderThread(
 
         val effDepth = state.depthStrength.coerceIn(0.0f, 2.0f)
         val camDist = 2.05f
-        val (planeScaleX, planeScaleY) = DepthFieldProcessor.computeUncroppedPlaneDims(
-            artworkAspect = currentArtworkAspect,
+        val stageAspect = if (state.isGaussianSplat && hasGaussianCloud) {
+            cloudArtworkAspect
+        } else {
+            currentArtworkAspect
+        }
+        val (stageScaleX, stageScaleY) = DepthFieldProcessor.computeUncroppedPlaneDims(
+            artworkAspect = stageAspect,
             viewportAspect = viewportAspect,
             depthStrength = effDepth,
             camDist = camDist
@@ -1359,13 +1234,20 @@ private class DepthGlRenderThread(
         val gNormZ = (rawGz / gLen).coerceIn(-1f, -0.05f)
 
         // Advance ONLY the active material simulation solver; keep inactive workers paused
-        val activeMat = if (state.isGaussianSplat) DepthMaterial.NONE else state.depthMaterial
+        val activeMat = if (state.isGaussianSplat) {
+            when (state.depthMaterial) {
+                DepthMaterial.SAND, DepthMaterial.SMOKE -> state.depthMaterial
+                else -> DepthMaterial.NONE
+            }
+        } else {
+            state.depthMaterial
+        }
         if (activeMat == DepthMaterial.SAND) {
             val sandParams = SandPhysicsParams(
                 depthStrength = effDepth,
-                planeScale = planeScaleX,
-                planeScaleY = planeScaleY,
-                boundX = SandPbdSimulation.WALL_LIMIT,
+                planeScale = stageScaleX,
+                planeScaleY = stageScaleY,
+                boundX = if (state.isGaussianSplat) SandPbdSimulation.SIDE_OUTFLOW_LIMIT else SandPbdSimulation.WALL_LIMIT,
                 boundY = SandPbdSimulation.WALL_LIMIT,
                 gravityX = gNormX,
                 gravityY = gNormY,
@@ -1374,11 +1256,15 @@ private class DepthGlRenderThread(
                 thickness = state.sandThickness,
                 amount = state.sandAmount,
                 refillSpeed = 0f,
-                intensity = state.intensity
+                intensity = state.intensity,
+                sideEmissionOnly = state.isGaussianSplat
             )
 
             val resetNonce = DepthTiltController.resetSandNonce
-            if (resetNonce != lastResetSandNonce) {
+            val sideModeChanged = (lastSandSideMode == null && state.isGaussianSplat) ||
+                (lastSandSideMode != null && lastSandSideMode != state.isGaussianSplat)
+            lastSandSideMode = state.isGaussianSplat
+            if (resetNonce != lastResetSandNonce || (usingGpuSand && sideModeChanged)) {
                 lastResetSandNonce = resetNonce
                 pendingKickForSand = 0f
                 pendingSnareForSand = 0f
@@ -1444,81 +1330,6 @@ private class DepthGlRenderThread(
             sandCpuWorker?.setPaused(true)
         }
 
-        if (activeMat == DepthMaterial.WATER) {
-            val watCfg = state.waterPhysics
-            val refillSpeedEff = computeAudioModulatedRefillSpeed(
-                baseRefillSpeed = watCfg.refillSpeed,
-                driver = watCfg.refillAudioDriver,
-                bass = state.bass,
-                snare = state.snare,
-                hat = state.hat
-            )
-            val waterParams = WaterPhysicsParams(
-                gravityX = gNormX,
-                gravityY = gNormY,
-                gravityZ = gNormZ,
-                amount = watCfg.amount,
-                weight = watCfg.weight,
-                thickness = watCfg.thickness,
-                refillSpeed = refillSpeedEff,
-                intensity = state.intensity
-            )
-            if (usingGpuWater) {
-                waterPhysicsStepper.advance(dtSec) { fixedDt ->
-                    val k = pendingKickForWater
-                    val s = pendingSnareForWater
-                    val h = pendingHatForWater
-                    pendingKickForWater = 0f
-                    pendingSnareForWater = 0f
-                    pendingHatForWater = 0f
-                    waterGpuSimulator.stepFixed(
-                        dtSec = fixedDt,
-                        params = waterParams,
-                        kickStrength = k,
-                        snareStrength = s,
-                        hatStrength = h
-                    )
-                }
-            } else {
-                waterCpuWorker?.let { worker ->
-                    worker.setPaused(paused)
-                    worker.updateParams(waterParams)
-                    if (pendingKickForWater > 0.01f) {
-                        worker.enqueueKick(pendingKickForWater)
-                        pendingKickForWater = 0f
-                    }
-                    if (pendingSnareForWater > 0.01f) {
-                        worker.enqueueSnare(pendingSnareForWater)
-                        pendingSnareForWater = 0f
-                    }
-                    if (pendingHatForWater > 0.01f) {
-                        worker.enqueueHat(pendingHatForWater)
-                        pendingHatForWater = 0f
-                    }
-                    worker.readLatestSnapshot { buf, count, ver ->
-                        if (ver != latestWaterSnapshotVersion && waterVboId != 0) {
-                            latestWaterSnapshotVersion = ver
-                            cpuWaterRenderCount = count
-                            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, waterVboId)
-                            GLES20.glBufferData(
-                                GLES20.GL_ARRAY_BUFFER,
-                                count * WaterPbfSimulation.BYTES_PER_PARTICLE,
-                                buf,
-                                GLES20.GL_DYNAMIC_DRAW
-                            )
-                            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-                        }
-                    }
-                }
-            }
-        } else {
-            pendingKickForWater = 0f
-            pendingSnareForWater = 0f
-            pendingHatForWater = 0f
-            waterPhysicsStepper.reset()
-            waterCpuWorker?.setPaused(true)
-        }
-
         if (activeMat == DepthMaterial.FIRE || activeMat == DepthMaterial.SMOKE) {
             val mode = if (activeMat == DepthMaterial.FIRE) FluidSolverMode.FIRE else FluidSolverMode.SMOKE
             lastFluidMode = mode
@@ -1540,7 +1351,8 @@ private class DepthGlRenderThread(
                 weight = cfg.weight,
                 thickness = cfg.thickness,
                 refillSpeed = modulatedRefill,
-                intensity = state.intensity
+                intensity = state.intensity,
+                sideOutflowOnly = (state.isGaussianSplat && mode == FluidSolverMode.SMOKE)
             )
             fireSmokeWorker?.let { worker ->
                 worker.setPaused(paused)
@@ -1571,9 +1383,10 @@ private class DepthGlRenderThread(
         val camYaw = totalYaw.coerceIn(-0.25f, 0.25f)
         val camPitch = totalPitch.coerceIn(-0.25f, 0.25f)
         val targetZ = 0.20f * effDepth
-        val eyeX = sin(camYaw) * camDist
-        val eyeY = sin(camPitch) * camDist * 0.65f
-        val eyeZ = targetZ + cos(camYaw) * cos(camPitch) * camDist
+        val effectiveCamDist = (camDist / DepthTiltController.userZoom.coerceIn(0.55f, 2.60f)).coerceIn(0.70f, 4.20f)
+        val eyeX = sin(camYaw) * effectiveCamDist
+        val eyeY = sin(camPitch) * effectiveCamDist * 0.65f
+        val eyeZ = targetZ + cos(camYaw) * cos(camPitch) * effectiveCamDist
 
         Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, 0f, 0f, targetZ, 0f, 1f, 0f)
         Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, viewMatrix, 0)
@@ -1583,16 +1396,10 @@ private class DepthGlRenderThread(
         // =====================================================================
         val minDim = minOf(surfaceWidth, surfaceHeight).coerceAtLeast(200).toFloat()
         if (state.isGaussianSplat && hasGaussianCloud) {
-            val (splatScaleX, splatScaleY) = DepthFieldProcessor.computeUncroppedPlaneDims(
-                artworkAspect = cloudArtworkAspect,
-                viewportAspect = viewportAspect,
-                depthStrength = effDepth,
-                camDist = camDist
-            )
             gaussianSplatRenderer.draw(
                 mvpMatrix = mvpMatrix,
-                planeScaleX = splatScaleX,
-                planeScaleY = splatScaleY,
+                planeScaleX = stageScaleX,
+                planeScaleY = stageScaleY,
                 depthStrength = effDepth,
                 densityFraction = state.gaussianSplatDensity,
                 brightness = state.brightness,
@@ -1605,54 +1412,54 @@ private class DepthGlRenderThread(
                 tiltPitch = camPitch,
                 minViewportDimPx = minDim
             )
-            return
+        } else {
+            GLES20.glUseProgram(imageProgramId)
+            GLES20.glUniformMatrix4fv(imgMvpLoc, 1, false, mvpMatrix, 0)
+            GLES20.glUniform1f(imgDepthLoc, effDepth)
+            GLES20.glUniform2f(imgScaleLoc, stageScaleX, stageScaleY)
+            GLES20.glUniform1f(imgBrightLoc, state.brightness)
+
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, imageTextureId)
+            GLES20.glUniform1i(imgTexLoc, 0)
+
+            val imgStride = DepthFieldProcessor.IMAGE_FLOATS_PER_VERTEX * 4
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, imageVboId)
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, imageIboId)
+            GLES20.glEnableVertexAttribArray(imgAttrPos)
+            GLES20.glVertexAttribPointer(imgAttrPos, 2, GLES20.GL_FLOAT, false, imgStride, 0)
+            GLES20.glEnableVertexAttribArray(imgAttrUv)
+            GLES20.glVertexAttribPointer(imgAttrUv, 2, GLES20.GL_FLOAT, false, imgStride, 2 * 4)
+            GLES20.glEnableVertexAttribArray(imgAttrDepth)
+            GLES20.glVertexAttribPointer(imgAttrDepth, 1, GLES20.GL_FLOAT, false, imgStride, 4 * 4)
+
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, imageIndexCount, GLES20.GL_UNSIGNED_SHORT, 0)
+
+            GLES20.glDisableVertexAttribArray(imgAttrPos)
+            GLES20.glDisableVertexAttribArray(imgAttrUv)
+            GLES20.glDisableVertexAttribArray(imgAttrDepth)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         }
-
-        GLES20.glUseProgram(imageProgramId)
-        GLES20.glUniformMatrix4fv(imgMvpLoc, 1, false, mvpMatrix, 0)
-        GLES20.glUniform1f(imgDepthLoc, effDepth)
-        GLES20.glUniform2f(imgScaleLoc, planeScaleX, planeScaleY)
-        GLES20.glUniform1f(imgBrightLoc, state.brightness)
-
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, imageTextureId)
-        GLES20.glUniform1i(imgTexLoc, 0)
-
-        val imgStride = DepthFieldProcessor.IMAGE_FLOATS_PER_VERTEX * 4
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, imageVboId)
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, imageIboId)
-        GLES20.glEnableVertexAttribArray(imgAttrPos)
-        GLES20.glVertexAttribPointer(imgAttrPos, 2, GLES20.GL_FLOAT, false, imgStride, 0)
-        GLES20.glEnableVertexAttribArray(imgAttrUv)
-        GLES20.glVertexAttribPointer(imgAttrUv, 2, GLES20.GL_FLOAT, false, imgStride, 2 * 4)
-        GLES20.glEnableVertexAttribArray(imgAttrDepth)
-        GLES20.glVertexAttribPointer(imgAttrDepth, 1, GLES20.GL_FLOAT, false, imgStride, 4 * 4)
-
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, imageIndexCount, GLES20.GL_UNSIGNED_SHORT, 0)
-
-        GLES20.glDisableVertexAttribArray(imgAttrPos)
-        GLES20.glDisableVertexAttribArray(imgAttrUv)
-        GLES20.glDisableVertexAttribArray(imgAttrDepth)
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
 
         // =====================================================================
         // LAYER 2 (TOP): INDEPENDENT AUDIO & TILT REACTIVE MATERIAL LAYER
         // =====================================================================
         val materialOpacity = (state.depthMaterialOpacity * state.transparency).coerceIn(0f, 1f)
-        if (state.isGaussianSplat || state.depthMaterial == DepthMaterial.NONE || materialOpacity <= 0.01f) {
+        if (activeMat == DepthMaterial.NONE || materialOpacity <= 0.01f) {
             return
         }
 
         val effKick = maxOf(state.kick, kickRingEnv).coerceIn(0f, 1f)
         val effSnare = maxOf(state.snare, snareRingEnv).coerceIn(0f, 1f)
         val effHat = maxOf(state.hat, hatFlashEnv).coerceIn(0f, 1f)
+        val sideOutflowFlag = if (state.isGaussianSplat) 1f else 0f
 
         GLES20.glDepthMask(false)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
 
-        when (state.depthMaterial) {
+        when (activeMat) {
             DepthMaterial.SAND -> {
                 val activeVbo = if (usingGpuSand) sandGpuSimulator.grainSsboId else sandVboId
                 val amountRatio = (state.sandAmount / 1.15f).coerceIn(0.10f, 1.0f)
@@ -1668,16 +1475,19 @@ private class DepthGlRenderThread(
                 }
                 if (activeVbo != 0 && drawCount > 0) {
                     val stride = SandPbdSimulation.BYTES_PER_GRAIN
-                    val pointScale = (minDim * (0.48f + maxOf(planeScaleX, planeScaleY) * 0.42f)).coerceAtLeast(150f)
+                    val pointScale = (minDim * (0.48f + maxOf(stageScaleX, stageScaleY) * 0.42f)).coerceAtLeast(150f)
 
                     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, activeVbo)
 
                     if (sandShadowProgramId != 0) {
                         GLES20.glUseProgram(sandShadowProgramId)
                         GLES20.glUniformMatrix4fv(sndShMvpLoc, 1, false, mvpMatrix, 0)
-                        GLES20.glUniform2f(sndShScaleLoc, planeScaleX, planeScaleY)
+                        GLES20.glUniform2f(sndShScaleLoc, stageScaleX, stageScaleY)
                         GLES20.glUniform1f(sndShPtScaleLoc, pointScale)
                         GLES20.glUniform1f(sndShOpacityLoc, materialOpacity)
+                        if (sndShSideOutflowLoc >= 0) {
+                            GLES20.glUniform1f(sndShSideOutflowLoc, sideOutflowFlag)
+                        }
 
                         GLES20.glEnableVertexAttribArray(sndShAttrPosRadius)
                         GLES20.glVertexAttribPointer(sndShAttrPosRadius, 4, GLES20.GL_FLOAT, false, stride, 0)
@@ -1696,13 +1506,16 @@ private class DepthGlRenderThread(
                     if (sandProgramId != 0) {
                         GLES20.glUseProgram(sandProgramId)
                         GLES20.glUniformMatrix4fv(sndMvpLoc, 1, false, mvpMatrix, 0)
-                        GLES20.glUniform2f(sndScaleLoc, planeScaleX, planeScaleY)
+                        GLES20.glUniform2f(sndScaleLoc, stageScaleX, stageScaleY)
                         GLES20.glUniform1f(sndPtScaleLoc, pointScale)
                         GLES20.glUniform1f(sndHatLoc, effHat)
                         GLES20.glUniform1f(sndOpacityLoc, materialOpacity)
                         GLES20.glUniform1f(sndPhaseLoc, phase)
                         GLES20.glUniform1f(sndIntensityLoc, state.intensity)
                         GLES20.glUniform3f(sndPrimaryLoc, state.primaryRed, state.primaryGreen, state.primaryBlue)
+                        if (sndSideOutflowLoc >= 0) {
+                            GLES20.glUniform1f(sndSideOutflowLoc, sideOutflowFlag)
+                        }
 
                         GLES20.glEnableVertexAttribArray(sndAttrPosRadius)
                         GLES20.glVertexAttribPointer(sndAttrPosRadius, 4, GLES20.GL_FLOAT, false, stride, 0)
@@ -1722,128 +1535,12 @@ private class DepthGlRenderThread(
                 }
             }
 
-            DepthMaterial.WATER -> {
-                val activeWaterVbo = if (usingGpuWater) waterGpuSimulator.particleSsboId else waterVboId
-                val drawCount = if (usingGpuWater) {
-                    (waterGpuSimulator.maxParticles * (state.waterPhysics.amount / 1.35f).coerceIn(0.15f, 1.0f))
-                        .toInt()
-                        .coerceIn(128, waterGpuSimulator.maxParticles)
-                } else {
-                    cpuWaterRenderCount
-                }
-                if (activeWaterVbo != 0 && drawCount > 0 &&
-                    waterSplatProgramId != 0 && waterBlurProgramId != 0 && waterProgramId != 0 &&
-                    waterSplatFboId != 0 && waterBlurTempFboId != 0 && waterBlurFboId != 0
-                ) {
-                    // Pass 1: Splat PBF water particles into offscreen FBO (additive density field)
-                    GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, waterSplatFboId)
-                    GLES20.glViewport(0, 0, waterFboSize, waterFboSize)
-                    GLES20.glClearColor(0f, 0f, 0f, 0f)
-                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                    GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
-
-                    val splatPointSize = if (usingGpuWater) {
-                        (waterFboSize * 0.044f).coerceIn(10f, 24f)
-                    } else {
-                        (waterFboSize * 0.068f).coerceIn(14f, 34f)
-                    }
-                    GLES20.glUseProgram(waterSplatProgramId)
-                    GLES20.glUniform1f(watSplPtSizeLoc, splatPointSize)
-                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, activeWaterVbo)
-                    GLES20.glEnableVertexAttribArray(watSplAttrParticle)
-                    GLES20.glVertexAttribPointer(
-                        watSplAttrParticle,
-                        4,
-                        GLES20.GL_FLOAT,
-                        false,
-                        WaterPbfSimulation.BYTES_PER_PARTICLE,
-                        0
-                    )
-                    GLES20.glDrawArrays(GLES20.GL_POINTS, 0, drawCount)
-                    GLES20.glDisableVertexAttribArray(watSplAttrParticle)
-                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-
-                    // Pass 2 & 3: Separable Gaussian Blur on offscreen buffer -> smooth continuous metaball field
-                    GLES20.glDisable(GLES20.GL_BLEND)
-                    GLES20.glUseProgram(waterBlurProgramId)
-                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVboId)
-                    GLES20.glEnableVertexAttribArray(watBlurAttrQuad)
-                    GLES20.glVertexAttribPointer(watBlurAttrQuad, 2, GLES20.GL_FLOAT, false, 2 * 4, 0)
-                    val invFbo = 1.15f / waterFboSize.toFloat()
-
-                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, waterBlurTempFboId)
-                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, waterSplatTexId)
-                    GLES20.glUniform1i(watBlurTexLoc, 0)
-                    GLES20.glUniform2f(watBlurStepLoc, invFbo, 0f)
-                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
-                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, waterBlurFboId)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, waterBlurTempTexId)
-                    GLES20.glUniform2f(watBlurStepLoc, 0f, invFbo)
-                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
-                    GLES20.glDisableVertexAttribArray(watBlurAttrQuad)
-                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-
-                    // Pass 4: Composite thresholded metaball surface onto main 3D scene with highlights & optional refraction
-                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-                    GLES20.glViewport(0, 0, surfaceWidth.coerceAtLeast(1), surfaceHeight.coerceAtLeast(1))
-                    GLES20.glEnable(GLES20.GL_DEPTH_TEST)
-                    GLES20.glEnable(GLES20.GL_BLEND)
-                    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-
-                    GLES20.glUseProgram(waterProgramId)
-                    GLES20.glUniformMatrix4fv(watMvpLoc, 1, false, mvpMatrix, 0)
-                    GLES20.glUniform1f(watDepthLoc, effDepth)
-                    GLES20.glUniform2f(watScaleLoc, planeScaleX, planeScaleY)
-                    GLES20.glUniform2f(watTexelSizeLoc, 1f / waterFboSize, 1f / waterFboSize)
-                    GLES20.glUniform1f(watOpacityLoc, materialOpacity)
-                    GLES20.glUniform1f(watRefractionLoc, if (state.waterRefractionEnabled) 1f else 0f)
-                    GLES20.glUniform1f(watPhaseLoc, phase)
-                    GLES20.glUniform1f(watHatLoc, effHat)
-                    GLES20.glUniform1f(watSnareLoc, effSnare)
-                    GLES20.glUniform3f(watPrimaryLoc, state.primaryRed, state.primaryGreen, state.primaryBlue)
-                    GLES20.glUniform3f(watSecondaryLoc, state.secondaryRed, state.secondaryGreen, state.secondaryBlue)
-
-                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, imageTextureId)
-                    GLES20.glUniform1i(watImageTexLoc, 0)
-                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, waterBlurTexId)
-                    GLES20.glUniform1i(watWaterTexLoc, 1)
-
-                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, imageVboId)
-                    GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, imageIboId)
-                    GLES20.glEnableVertexAttribArray(watAttrPos)
-                    GLES20.glVertexAttribPointer(watAttrPos, 2, GLES20.GL_FLOAT, false, imgStride, 0)
-                    GLES20.glEnableVertexAttribArray(watAttrUv)
-                    GLES20.glVertexAttribPointer(watAttrUv, 2, GLES20.GL_FLOAT, false, imgStride, 2 * 4)
-                    GLES20.glEnableVertexAttribArray(watAttrDepth)
-                    GLES20.glVertexAttribPointer(watAttrDepth, 1, GLES20.GL_FLOAT, false, imgStride, 4 * 4)
-
-                    GLES20.glDrawElements(GLES20.GL_TRIANGLES, imageIndexCount, GLES20.GL_UNSIGNED_SHORT, 0)
-
-                    GLES20.glDisableVertexAttribArray(watAttrPos)
-                    GLES20.glDisableVertexAttribArray(watAttrUv)
-                    GLES20.glDisableVertexAttribArray(watAttrDepth)
-                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-                    GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
-                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-                }
-            }
-
             DepthMaterial.FIRE -> {
                 if (fireProgramId != 0 && quadVboId != 0 && fluidTexId != 0) {
                     val layerDepthSpan = effDepth.coerceAtLeast(0.32f)
                     GLES20.glUseProgram(fireProgramId)
                     GLES20.glUniformMatrix4fv(frMvpLoc, 1, false, mvpMatrix, 0)
-                    GLES20.glUniform2f(frQuadExtentLoc, planeScaleX, planeScaleY)
+                    GLES20.glUniform2f(frQuadExtentLoc, stageScaleX, stageScaleY)
                     GLES20.glUniform1f(frLayerZLoc, 0.24f + 0.34f * layerDepthSpan)
                     GLES20.glUniform1f(frOpacityLoc, materialOpacity)
                     GLES20.glUniform1f(frRedBoostLoc, maxOf(fireRedShift, effKick * 0.75f).coerceIn(0f, 1f))
@@ -1876,7 +1573,7 @@ private class DepthGlRenderThread(
                         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
                         GLES20.glUseProgram(sparkProgramId)
                         GLES20.glUniformMatrix4fv(spMvpLoc, 1, false, mvpMatrix, 0)
-                        GLES20.glUniform2f(spPlaneScaleLoc, planeScaleX, planeScaleY)
+                        GLES20.glUniform2f(spPlaneScaleLoc, stageScaleX, stageScaleY)
                         GLES20.glUniform1f(spPointScaleLoc, (minDim / 260f).coerceIn(1.3f, 3.4f))
                         GLES20.glUniform1f(spAlphaLoc, materialOpacity)
 
@@ -1909,9 +1606,11 @@ private class DepthGlRenderThread(
             DepthMaterial.SMOKE -> {
                 if (smokeProgramId != 0 && quadVboId != 0 && fluidTexId != 0) {
                     val layerDepthSpan = effDepth.coerceAtLeast(0.32f)
+                    val quadW = if (state.isGaussianSplat) stageScaleX * 1.62f else stageScaleX
+                    val quadH = if (state.isGaussianSplat) stageScaleY * 1.12f else stageScaleY
                     GLES20.glUseProgram(smokeProgramId)
                     GLES20.glUniformMatrix4fv(smMvpLoc, 1, false, mvpMatrix, 0)
-                    GLES20.glUniform2f(smQuadExtentLoc, planeScaleX, planeScaleY)
+                    GLES20.glUniform2f(smQuadExtentLoc, quadW, quadH)
                     GLES20.glUniform1f(smLayerZLoc, 0.22f + 0.32f * layerDepthSpan)
                     GLES20.glUniform2f(
                         smTexelSizeLoc,
@@ -1922,6 +1621,9 @@ private class DepthGlRenderThread(
                     GLES20.glUniform3f(smPrimaryLoc, state.primaryRed, state.primaryGreen, state.primaryBlue)
                     GLES20.glUniform3f(smSecondaryLoc, state.secondaryRed, state.secondaryGreen, state.secondaryBlue)
                     GLES20.glUniform1f(smHatLoc, maxOf(smokeHatWisp, effHat).coerceIn(0f, 1f))
+                    if (smSideOutflowLoc >= 0) {
+                        GLES20.glUniform1f(smSideOutflowLoc, sideOutflowFlag)
+                    }
 
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fluidTexId)
@@ -1955,17 +1657,10 @@ private class DepthGlRenderThread(
             usingGpuSand = false
         }
 
-        waterCpuWorker?.stop()
-        waterCpuWorker = null
-        if (usingGpuWater) {
-            waterGpuSimulator.release()
-            usingGpuWater = false
-        }
-
         fireSmokeWorker?.stop()
         fireSmokeWorker = null
 
-        val bufs = intArrayOf(imageVboId, imageIboId, sandVboId, waterVboId, quadVboId, sparkVboId)
+        val bufs = intArrayOf(imageVboId, imageIboId, sandVboId, quadVboId, sparkVboId)
             .filter { it != 0 }
             .toIntArray()
         if (bufs.isNotEmpty()) {
@@ -1974,39 +1669,22 @@ private class DepthGlRenderThread(
         imageVboId = 0
         imageIboId = 0
         sandVboId = 0
-        waterVboId = 0
         quadVboId = 0
         sparkVboId = 0
 
-        val fbos = intArrayOf(waterSplatFboId, waterBlurTempFboId, waterBlurFboId)
-            .filter { it != 0 }
-            .toIntArray()
-        if (fbos.isNotEmpty()) {
-            GLES20.glDeleteFramebuffers(fbos.size, fbos, 0)
-        }
-        waterSplatFboId = 0
-        waterBlurTempFboId = 0
-        waterBlurFboId = 0
-
-        val texs = intArrayOf(imageTextureId, waterSplatTexId, waterBlurTempTexId, waterBlurTexId, fluidTexId)
+        val texs = intArrayOf(imageTextureId, fluidTexId)
             .filter { it != 0 }
             .toIntArray()
         if (texs.isNotEmpty()) {
             GLES20.glDeleteTextures(texs.size, texs, 0)
         }
         imageTextureId = 0
-        waterSplatTexId = 0
-        waterBlurTempTexId = 0
-        waterBlurTexId = 0
         fluidTexId = 0
 
         intArrayOf(
             imageProgramId,
             sandShadowProgramId,
             sandProgramId,
-            waterSplatProgramId,
-            waterBlurProgramId,
-            waterProgramId,
             fireProgramId,
             sparkProgramId,
             smokeProgramId
@@ -2016,9 +1694,6 @@ private class DepthGlRenderThread(
         imageProgramId = 0
         sandShadowProgramId = 0
         sandProgramId = 0
-        waterSplatProgramId = 0
-        waterBlurProgramId = 0
-        waterProgramId = 0
         fireProgramId = 0
         sparkProgramId = 0
         smokeProgramId = 0

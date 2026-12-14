@@ -72,14 +72,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AudioInputSource
-import com.example.model.LyricEngineStyle
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerConfig
-import com.example.ui.lyrics.TimedLyricBannerHost
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.DepthTiltController
-import com.example.ui.visualizer.depthLyricOverlayTilt
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -235,13 +232,6 @@ internal fun CarAutoBottomDeck(
     currentDevice: OutputDeviceType,
     activeSource: AudioInputSource,
     albumBitmap: Bitmap?,
-    currentLyric: String?,
-    previousLyric: String? = null,
-    nextLyric: String? = null,
-    activeLine: com.example.model.LyricLine? = null,
-    allLines: List<com.example.model.LyricLine> = emptyList(),
-    syncOffsetMs: Long = 0L,
-    isSyncedLyrics: Boolean = true,
     glassStyleEnabled: Boolean = config.playerMenuGlassEnabled,
     playerMenuAlpha: Float = 1f,
     onPlayerMenuInteract: () -> Unit = {},
@@ -252,43 +242,12 @@ internal fun CarAutoBottomDeck(
     onNavigateVisualizerStyles: () -> Unit,
     onNavigateLyrics: () -> Unit,
     onNavigateSettings: () -> Unit,
-    onCycleLyricFontSize: () -> Unit = {},
-    onCycleLyricTransitionEffect: () -> Unit = {},
-    onPromoteToBigLyrics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (config.showLyricsOverlay &&
-            config.lyricEngineStyle == LyricEngineStyle.CLASSIC &&
-            !config.showBigVisualizerLyrics
-        ) {
-            TimedLyricBannerHost(
-                lyricText = currentLyric,
-                fontSize = config.lyricFontSize,
-                fontFamily = config.lyricFontFamily,
-                transitionEffect = config.lyricTransitionEffect,
-                visualEffect = config.lyricVisualEffect,
-                wordMode = config.classicWordMode,
-                wordZoomLevel = config.wordZoomLevel,
-                wordGapScale = config.wordGapScale,
-                activeLine = activeLine,
-                allLines = allLines,
-                playback = playback,
-                syncOffsetMs = syncOffsetMs,
-                isSyncedLyrics = isSyncedLyrics,
-                onCycleFontSize = onCycleLyricFontSize,
-                onCycleTransitionEffect = onCycleLyricTransitionEffect,
-                onLongClickBanner = onPromoteToBigLyrics,
-                modifier = Modifier.depthLyricOverlayTilt(
-                    enabled = true,
-                    depthStrength = config.depthStrength
-                )
-            )
-        }
-
         Surface(
             modifier = Modifier
                 .fillMaxWidth()

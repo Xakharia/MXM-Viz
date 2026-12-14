@@ -2,6 +2,7 @@ package com.example.ui.lyrics
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -227,6 +231,7 @@ fun CinemaKineticLyricsStage(
     opacity: Float,
     isFullscreen: Boolean,
     onSeekToLine: ((Long) -> Unit)? = null,
+    onDoubleTapLyric: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val clockProvider = rememberSyncedLyricClockMs(playback, lyricsState.syncOffsetMs)
@@ -301,6 +306,7 @@ fun CinemaKineticLyricsStage(
                     isVideoBackground = false,
                     compact = false,
                     onSeekToLine = onSeekToLine,
+                    onDoubleTapLyric = onDoubleTapLyric,
                     primaryTagName = "cinema_kinetic_active_line"
                 )
             }
@@ -325,6 +331,7 @@ fun CinemaKineticLyricsOverlay(
     matchVideoMotion: Boolean,
     isVideoBackground: Boolean,
     compact: Boolean,
+    onDoubleTapLyric: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val lines = lyricsState.lyrics?.lines.orEmpty()
@@ -356,6 +363,7 @@ fun CinemaKineticLyricsOverlay(
             isVideoBackground = isVideoBackground,
             compact = compact,
             onSeekToLine = null,
+            onDoubleTapLyric = onDoubleTapLyric,
             primaryTagName = "cinema_kinetic_overlay_active_line"
         )
     }
@@ -377,6 +385,7 @@ private fun CinemaKineticComposition(
     isVideoBackground: Boolean,
     compact: Boolean,
     onSeekToLine: ((Long) -> Unit)?,
+    onDoubleTapLyric: (() -> Unit)?,
     primaryTagName: String
 ) {
     if (lines.isEmpty()) return
@@ -620,9 +629,16 @@ private fun CinemaKineticComposition(
                             textAlign = alignBias,
                             isRtl = primaryIsRtl,
                             beatIntensity = frame.beatIntensity,
-                            allowOversizedEmphasis = primaryPreset == CinemaKineticPreset.WORD_EMPHASIS_IMPACT
+                            allowOversizedEmphasis = primaryPreset == CinemaKineticPreset.WORD_EMPHASIS_IMPACT,
+                            onDoubleTapText = onDoubleTapLyric
                         )
                     } else {
+                        val currentDoubleTap by rememberUpdatedState(onDoubleTapLyric)
+                        val primaryTapMod = if (onDoubleTapLyric != null) {
+                            Modifier.pointerInput(Unit) {
+                                detectTapGestures(onDoubleTap = { currentDoubleTap?.invoke() })
+                            }
+                        } else Modifier
                         Text(
                             text = primaryUpper,
                             style = TextStyle(
@@ -642,7 +658,9 @@ private fun CinemaKineticComposition(
                             ),
                             softWrap = true,
                             overflow = TextOverflow.Clip,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .wrapContentWidth()
+                                .then(primaryTapMod)
                         )
                     }
                 }
@@ -663,8 +681,15 @@ private fun CinemaStaggeredWordBlock(
     textAlign: TextAlign,
     isRtl: Boolean,
     beatIntensity: Float,
-    allowOversizedEmphasis: Boolean
+    allowOversizedEmphasis: Boolean,
+    onDoubleTapText: (() -> Unit)? = null
 ) {
+    val currentDoubleTap by rememberUpdatedState(onDoubleTapText)
+    val flowTapMod = if (onDoubleTapText != null) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { currentDoubleTap?.invoke() })
+        }
+    } else Modifier
     val arrangementH = when (textAlign) {
         TextAlign.Start -> Arrangement.Start
         TextAlign.End -> Arrangement.End
@@ -674,7 +699,10 @@ private fun CinemaStaggeredWordBlock(
     val lineGapDp = (fontSp * 0.08f * spacing).coerceIn(1f, 12f).dp
 
     FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        modifier = Modifier
+            .wrapContentWidth()
+            .then(flowTapMod)
+            .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(wordGapDp, when (textAlign) {
             TextAlign.Start -> Alignment.Start
             TextAlign.End -> Alignment.End

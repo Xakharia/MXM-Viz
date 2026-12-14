@@ -30,6 +30,7 @@ import com.example.model.RefillAudioDriver
 import com.example.model.RenderEngineMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
+import com.example.model.VisualizerStyle
 import com.example.model.WordZoomLevel
 import com.example.model.decodeUserVideoItems
 import com.example.model.encodeUserVideoItems
@@ -63,7 +64,6 @@ class UserPreferencesRepository(private val context: Context) {
         val DEPTH_MATERIAL = stringPreferencesKey("depth_material")
         val DEPTH_MATERIAL_OPACITY = floatPreferencesKey("depth_material_opacity")
         val SMOKE_DENSITY = floatPreferencesKey("smoke_density")
-        val WATER_REFRACTION_ENABLED = booleanPreferencesKey("water_refraction_enabled")
         val GAUSSIAN_SPLAT_DENSITY = floatPreferencesKey("gaussian_splat_density")
         val STEREO_3D_DEPTH_ENABLED = booleanPreferencesKey("stereo_3d_depth_enabled")
         val PLAYER_MENU_GLASS_ENABLED = booleanPreferencesKey("player_menu_glass_enabled")
@@ -72,11 +72,6 @@ class UserPreferencesRepository(private val context: Context) {
         val SAND_THICKNESS = floatPreferencesKey("sand_thickness")
         val SAND_REFILL_SPEED = floatPreferencesKey("sand_refill_speed")
         val SAND_REFILL_AUDIO = stringPreferencesKey("sand_refill_audio")
-        val WATER_AMOUNT = floatPreferencesKey("water_amount")
-        val WATER_WEIGHT = floatPreferencesKey("water_weight")
-        val WATER_THICKNESS = floatPreferencesKey("water_thickness")
-        val WATER_REFILL_SPEED = floatPreferencesKey("water_refill_speed")
-        val WATER_REFILL_AUDIO = stringPreferencesKey("water_refill_audio")
         val FIRE_AMOUNT = floatPreferencesKey("fire_amount")
         val FIRE_WEIGHT = floatPreferencesKey("fire_weight")
         val FIRE_THICKNESS = floatPreferencesKey("fire_thickness")
@@ -102,7 +97,6 @@ class UserPreferencesRepository(private val context: Context) {
         val LYRIC_FONT_SIZE = stringPreferencesKey("lyric_font_size")
         val LYRIC_FONT_FAMILY = stringPreferencesKey("lyric_font_family")
         val LYRIC_TRANSITION_EFFECT = stringPreferencesKey("lyric_transition_effect")
-        val SHOW_BIG_VISUALIZER_LYRICS = booleanPreferencesKey("show_big_visualizer_lyrics")
         val BIG_LYRIC_ANIMATION = stringPreferencesKey("big_lyric_animation")
         val BIG_LYRIC_COLOR = stringPreferencesKey("big_lyric_color")
         val BIG_LYRIC_TRANSPARENCY_PERCENT = intPreferencesKey("big_lyric_transparency_percent")
@@ -148,14 +142,17 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.data.map { it[Keys.FIRST_RUN_PERMISSIONS_PROMPTED] ?: false }
 
     private fun buildConfig(prefs: Preferences): VisualizerConfig {
-        val favSet = prefs[Keys.FAVORITE_STYLES]?.mapNotNull { it.toIntOrNull() }?.toSet() ?: emptySet()
+        val favSet = (prefs[Keys.FAVORITE_STYLES]?.mapNotNull { it.toIntOrNull() }?.toSet() ?: emptySet())
+            .filter { it in 0..VisualizerStyle.entries.lastIndex }
+            .toSet()
         val storedFps = prefs[Keys.TARGET_FPS] ?: 60
         val validFps = if (storedFps in ALLOWED_FPS_OPTIONS) storedFps else 60
+        val safeStyleIdx = (prefs[Keys.STYLE_INDEX] ?: 0).coerceIn(0, VisualizerStyle.entries.lastIndex)
         return VisualizerConfig(
             renderEngineMode = prefs[Keys.RENDER_ENGINE_MODE]?.let {
                 runCatching { RenderEngineMode.valueOf(it) }.getOrNull()
             } ?: RenderEngineMode.OPENGL,
-            styleIndex = prefs[Keys.STYLE_INDEX] ?: 0,
+            styleIndex = safeStyleIdx,
             colorScheme = prefs[Keys.COLOR_SCHEME]?.let {
                 runCatching { VisualizerColorScheme.valueOf(it) }.getOrNull()
             } ?: VisualizerColorScheme.ALBUM_ART,
@@ -180,7 +177,6 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: DepthMaterial.SAND,
             depthMaterialOpacity = (prefs[Keys.DEPTH_MATERIAL_OPACITY] ?: 0.78f).coerceIn(0.0f, 1.0f),
             smokeDensity = (prefs[Keys.SMOKE_DENSITY] ?: 0.72f).coerceIn(0.0f, 1.5f),
-            waterRefractionEnabled = prefs[Keys.WATER_REFRACTION_ENABLED] ?: false,
             gaussianSplatDensity = (prefs[Keys.GAUSSIAN_SPLAT_DENSITY] ?: 1.0f).coerceIn(0.2f, 1.0f),
             stereo3dDepthEnabled = prefs[Keys.STEREO_3D_DEPTH_ENABLED] ?: true,
             playerMenuGlassEnabled = prefs[Keys.PLAYER_MENU_GLASS_ENABLED] ?: true,
@@ -190,15 +186,6 @@ class UserPreferencesRepository(private val context: Context) {
                 thickness = (prefs[Keys.SAND_THICKNESS] ?: 1.0f).coerceIn(0.2f, 2.0f),
                 refillSpeed = (prefs[Keys.SAND_REFILL_SPEED] ?: 1.0f).coerceIn(0.0f, 2.5f),
                 refillAudioDriver = prefs[Keys.SAND_REFILL_AUDIO]?.let {
-                    runCatching { RefillAudioDriver.valueOf(it) }.getOrNull()
-                } ?: RefillAudioDriver.NONE
-            ),
-            waterPhysics = MaterialPhysicsConfig(
-                amount = (prefs[Keys.WATER_AMOUNT] ?: 1.0f).coerceIn(0.1f, 1.5f),
-                weight = (prefs[Keys.WATER_WEIGHT] ?: 1.0f).coerceIn(0.2f, 2.5f),
-                thickness = (prefs[Keys.WATER_THICKNESS] ?: 1.0f).coerceIn(0.2f, 2.0f),
-                refillSpeed = (prefs[Keys.WATER_REFILL_SPEED] ?: 1.0f).coerceIn(0.0f, 2.5f),
-                refillAudioDriver = prefs[Keys.WATER_REFILL_AUDIO]?.let {
                     runCatching { RefillAudioDriver.valueOf(it) }.getOrNull()
                 } ?: RefillAudioDriver.NONE
             ),
@@ -267,7 +254,6 @@ class UserPreferencesRepository(private val context: Context) {
                 if (saved == "FADE") LyricTransitionEffect.SCROLL_UP
                 else runCatching { LyricTransitionEffect.valueOf(saved) }.getOrNull()
             } ?: LyricTransitionEffect.FLOW,
-            showBigVisualizerLyrics = prefs[Keys.SHOW_BIG_VISUALIZER_LYRICS] ?: false,
             bigLyricAnimation = prefs[Keys.BIG_LYRIC_ANIMATION]?.let { saved ->
                 when (saved) {
                     "FADE" -> BigLyricAnimation.SCROLL_UP
@@ -322,7 +308,6 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.DEPTH_MATERIAL] = updated.depthMaterial.name
             prefs[Keys.DEPTH_MATERIAL_OPACITY] = updated.depthMaterialOpacity.coerceIn(0.0f, 1.0f)
             prefs[Keys.SMOKE_DENSITY] = updated.smokeDensity.coerceIn(0.0f, 1.5f)
-            prefs[Keys.WATER_REFRACTION_ENABLED] = updated.waterRefractionEnabled
             prefs[Keys.GAUSSIAN_SPLAT_DENSITY] = updated.gaussianSplatDensity.coerceIn(0.2f, 1.0f)
             prefs[Keys.STEREO_3D_DEPTH_ENABLED] = updated.stereo3dDepthEnabled
             prefs[Keys.PLAYER_MENU_GLASS_ENABLED] = updated.playerMenuGlassEnabled
@@ -331,11 +316,6 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.SAND_THICKNESS] = updated.sandPhysics.thickness.coerceIn(0.2f, 2.0f)
             prefs[Keys.SAND_REFILL_SPEED] = updated.sandPhysics.refillSpeed.coerceIn(0.0f, 2.5f)
             prefs[Keys.SAND_REFILL_AUDIO] = updated.sandPhysics.refillAudioDriver.name
-            prefs[Keys.WATER_AMOUNT] = updated.waterPhysics.amount.coerceIn(0.1f, 1.5f)
-            prefs[Keys.WATER_WEIGHT] = updated.waterPhysics.weight.coerceIn(0.2f, 2.5f)
-            prefs[Keys.WATER_THICKNESS] = updated.waterPhysics.thickness.coerceIn(0.2f, 2.0f)
-            prefs[Keys.WATER_REFILL_SPEED] = updated.waterPhysics.refillSpeed.coerceIn(0.0f, 2.5f)
-            prefs[Keys.WATER_REFILL_AUDIO] = updated.waterPhysics.refillAudioDriver.name
             prefs[Keys.FIRE_AMOUNT] = updated.firePhysics.amount.coerceIn(0.1f, 1.5f)
             prefs[Keys.FIRE_WEIGHT] = updated.firePhysics.weight.coerceIn(0.2f, 2.5f)
             prefs[Keys.FIRE_THICKNESS] = updated.firePhysics.thickness.coerceIn(0.2f, 2.0f)
@@ -373,7 +353,6 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.LYRIC_FONT_SIZE] = updated.lyricFontSize.name
             prefs[Keys.LYRIC_FONT_FAMILY] = updated.lyricFontFamily.name
             prefs[Keys.LYRIC_TRANSITION_EFFECT] = updated.lyricTransitionEffect.name
-            prefs[Keys.SHOW_BIG_VISUALIZER_LYRICS] = updated.showBigVisualizerLyrics
             prefs[Keys.BIG_LYRIC_ANIMATION] = updated.bigLyricAnimation.name
             prefs[Keys.BIG_LYRIC_COLOR] = updated.bigLyricColor.name
             prefs[Keys.BIG_LYRIC_TRANSPARENCY_PERCENT] = updated.bigLyricTransparencyPercent.coerceIn(0, 85)

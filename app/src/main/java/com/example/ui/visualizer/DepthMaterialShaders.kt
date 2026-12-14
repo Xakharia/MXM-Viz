@@ -88,6 +88,7 @@ internal object DepthMaterialShaders {
         uniform mat4 uMvp;
         uniform vec2 uPlaneScale;
         uniform float uPointScale;
+        uniform float uSideOutflow;
 
         attribute vec4 aPosRadius; // x, y, z, radius
         attribute vec4 aVelGlow;   // vx, vy, vz, rippleGlow
@@ -114,7 +115,10 @@ internal object DepthMaterialShaders {
                 groundZ + 0.0025
             );
             vHeightAbove = heightAbove;
-            vFade = 1.0;
+            float ax = abs(aPosRadius.x);
+            vFade = (uSideOutflow > 0.5)
+                ? smoothstep(0.80, 0.94, ax) * (1.0 - smoothstep(0.95, 1.06, ax))
+                : 1.0;
 
             gl_Position = uMvp * vec4(shadowPos, 1.0);
             float sizeBoost = 1.45 + clamp(heightAbove * 2.8, 0.0, 1.2);
@@ -151,6 +155,7 @@ internal object DepthMaterialShaders {
         uniform vec2 uPlaneScale;
         uniform float uPointScale;
         uniform float uHat;
+        uniform float uSideOutflow;
 
         attribute vec4 aPosRadius; // x, y, z, radius
         attribute vec4 aVelGlow;   // vx, vy, vz, rippleGlow
@@ -174,7 +179,10 @@ internal object DepthMaterialShaders {
             vSeed1 = aMeta.x;
             vSeed2 = aMeta.y;
             vRippleGlow = aVelGlow.w;
-            vFade = 1.0;
+            float ax = abs(aPosRadius.x);
+            vFade = (uSideOutflow > 0.5)
+                ? smoothstep(0.80, 0.94, ax) * (1.0 - smoothstep(1.14, 1.60, ax))
+                : 1.0;
 
             vec3 worldPos = vec3(aPosRadius.x * uPlaneScale.x, aPosRadius.y * uPlaneScale.y, aPosRadius.z);
             gl_Position = uMvp * vec4(worldPos, 1.0);
@@ -253,171 +261,7 @@ internal object DepthMaterialShaders {
     """.trimIndent()
 
     /**
-     * TOP LAYER 2A — WATER OFFSCREEN METABALL SPLAT PASS
-     * Renders PBF 2D water particles into an offscreen FBO in simulation [-1, 1] plane coordinates.
-     */
-    val WATER_SPLAT_VERTEX_SHADER = """
-        uniform float uPointSize;
-        attribute vec4 aParticle; // x, y, speed, energy
-        varying float vSpeed;
-        varying float vEnergy;
-        void main() {
-            vSpeed = aParticle.z;
-            vEnergy = aParticle.w;
-            gl_Position = vec4(aParticle.xy, 0.0, 1.0);
-            gl_PointSize = uPointSize;
-        }
-    """.trimIndent()
-
-    val WATER_SPLAT_FRAGMENT_SHADER = """
-        precision mediump float;
-        varying float vSpeed;
-        varying float vEnergy;
-        void main() {
-            vec2 p = gl_PointCoord - vec2(0.5);
-            float r2 = dot(p, p);
-            if (r2 > 0.25) discard;
-            float w = exp(-r2 * 15.5) * (1.0 - smoothstep(0.16, 0.25, r2));
-            gl_FragColor = vec4(
-                w * 0.48,
-                w * clamp(vSpeed * 0.45, 0.0, 1.0),
-                w * clamp(vEnergy, 0.0, 1.0),
-                1.0
-            );
-        }
-    """.trimIndent()
-
-    /**
-     * TOP LAYER 2B — WATER SEPARABLE GAUSSIAN BLUR PASS
-     */
-    val WATER_BLUR_VERTEX_SHADER = """
-        attribute vec2 aQuadPos;
-        varying vec2 vUv;
-        void main() {
-            vUv = aQuadPos * 0.5 + 0.5;
-            gl_Position = vec4(aQuadPos, 0.0, 1.0);
-        }
-    """.trimIndent()
-
-    val WATER_BLUR_FRAGMENT_SHADER = """
-        precision mediump float;
-        uniform sampler2D uSourceTex;
-        uniform vec2 uTexelStep;
-        varying vec2 vUv;
-        void main() {
-            vec4 sum = texture2D(uSourceTex, vUv) * 0.26;
-            sum += texture2D(uSourceTex, vUv - uTexelStep * 1.35) * 0.21;
-            sum += texture2D(uSourceTex, vUv + uTexelStep * 1.35) * 0.21;
-            sum += texture2D(uSourceTex, vUv - uTexelStep * 2.80) * 0.16;
-            sum += texture2D(uSourceTex, vUv + uTexelStep * 2.80) * 0.16;
-            gl_FragColor = sum;
-        }
-    """.trimIndent()
-
-    /**
-     * TOP LAYER 2C — WATER METABALL THRESHOLD, FRESNEL HIGHLIGHTS, TRANSPARENCY & OPTIONAL REFRACTION
-     */
-    val WATER_COMPOSITE_VERTEX_SHADER = """
-        uniform mat4 uMvp;
-        uniform float uDepthStrength;
-        uniform vec2 uPlaneScale;
-
-        attribute vec2 aGridPos;
-        attribute vec2 aTexCoord;
-        attribute float aDepth;
-
-        varying vec2 vUv;
-        varying vec2 vFluidUv;
-
-        void main() {
-            vUv = aTexCoord;
-            vFluidUv = aGridPos * 0.5 + 0.5;
-            float z = aDepth * uDepthStrength * 0.58 + 0.022;
-            gl_Position = uMvp * vec4(aGridPos.x * uPlaneScale.x, aGridPos.y * uPlaneScale.y, z, 1.0);
-        }
-    """.trimIndent()
-
-    val WATER_COMPOSITE_FRAGMENT_SHADER = """
-        precision mediump float;
-        uniform sampler2D uWaterTex;
-        uniform sampler2D uImageTex;
-        uniform vec2 uTexelSize;
-        uniform float uOpacity;
-        uniform float uRefractionEnabled;
-        uniform float uPhase;
-        uniform float uHat;
-        uniform float uSnare;
-        uniform vec3 uPrimary;
-        uniform vec3 uSecondary;
-
-        varying vec2 vUv;
-        varying vec2 vFluidUv;
-
-        void main() {
-            vec4 sCenter = texture2D(uWaterTex, vFluidUv);
-            float density = sCenter.r;
-            // Smooth metaball threshold into a single cohesive liquid surface
-            float surfaceMask = smoothstep(0.24, 0.37, density);
-            if (surfaceMask <= 0.01) discard;
-
-            float dL = texture2D(uWaterTex, vFluidUv - vec2(uTexelSize.x, 0.0)).r;
-            float dR = texture2D(uWaterTex, vFluidUv + vec2(uTexelSize.x, 0.0)).r;
-            float dD = texture2D(uWaterTex, vFluidUv - vec2(0.0, uTexelSize.y)).r;
-            float dU = texture2D(uWaterTex, vFluidUv + vec2(0.0, uTexelSize.y)).r;
-
-            vec3 N = normalize(vec3((dL - dR) * 4.5, (dD - dU) * 4.5, 0.42));
-            vec3 V = vec3(0.0, 0.0, 1.0);
-            vec3 L1 = normalize(vec3(0.45, 0.62, 0.72));
-            vec3 H1 = normalize(L1 + V);
-
-            float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
-            float spec = pow(clamp(dot(N, H1), 0.001, 1.0), 36.0);
-            float meniscusEdge = smoothstep(0.24, 0.34, density) * (1.0 - smoothstep(0.36, 0.58, density));
-
-            vec3 tintBase = mix(vec3(0.08, 0.46, 0.78), mix(uPrimary, vec3(0.38, 0.88, 1.0), 0.60), 0.42);
-            float flowEnergy = clamp(sCenter.g, 0.0, 1.0);
-            float splashSpark = clamp(sCenter.b, 0.0, 1.0);
-
-            float shimmer = pow(
-                max(0.001, sin(vFluidUv.x * 58.0 + uPhase * 11.0) * cos(vFluidUv.y * 54.0 - uPhase * 9.5)),
-                10.0
-            ) * (0.14 + uHat * 2.1 + uSnare * 0.40 + splashSpark * 0.65);
-
-            vec3 surfaceHighlight = vec3(0.86, 0.97, 1.0) * (
-                fresnel * 0.68 +
-                meniscusEdge * 0.48 +
-                spec * 0.92 +
-                flowEnergy * 0.22 +
-                shimmer
-            );
-
-            vec3 finalCol;
-            float finalAlpha;
-            if (uRefractionEnabled > 0.5) {
-                vec2 refrUv = clamp(vUv + N.xy * 0.036, vec2(0.002), vec2(0.998));
-                vec3 under = texture2D(uImageTex, refrUv).rgb;
-                float depthTint = clamp(density * 0.55, 0.14, 0.48);
-                finalCol = mix(under, tintBase, depthTint) + surfaceHighlight;
-                finalAlpha = clamp(surfaceMask * (0.86 + fresnel * 0.14) * uOpacity, 0.0, 0.96);
-            } else {
-                finalCol = tintBase * (0.42 + flowEnergy * 0.25) + surfaceHighlight;
-                float baseBodyAlpha = clamp(0.18 + density * 0.24 + meniscusEdge * 0.32 + fresnel * 0.35 + spec * 0.45 + shimmer * 0.35, 0.0, 0.86);
-                finalAlpha = clamp(surfaceMask * baseBodyAlpha * uOpacity, 0.0, 0.88);
-            }
-
-            if (finalAlpha < 0.01) discard;
-            gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), finalAlpha);
-        }
-    """.trimIndent()
-
-    /**
-     * LEGACY WATER / FIRE / SMOKE SHADER ALIASES (preserved cleanly alongside new FBO / Stable Fluids shaders)
-     */
-    val WATER_VERTEX_SHADER = WATER_COMPOSITE_VERTEX_SHADER
-    val WATER_FRAGMENT_SHADER = WATER_COMPOSITE_FRAGMENT_SHADER
-
-    /**
-     * TOP LAYER 3 & 4 — SHARED UNCROPPED QUAD VERTEX SHADER FOR 128x256 STABLE FLUIDS SOLVER
+     * TOP LAYER 2 & 3 — SHARED UNCROPPED QUAD VERTEX SHADER FOR 128x256 STABLE FLUIDS SOLVER
      */
     val FLUID_QUAD_VERTEX_SHADER = """
         uniform mat4 uMvp;
@@ -485,11 +329,18 @@ internal object DepthMaterialShaders {
         uniform vec3 uPrimary;
         uniform vec3 uSecondary;
         uniform float uHat;
+        uniform float uSideOutflow;
         varying vec2 vUv;
 
         void main() {
             vec4 data = texture2D(uFluidTex, vUv);
             float density = clamp(data.r * 1.35, 0.0, 1.25);
+            if (uSideOutflow > 0.5) {
+                float distCenterX = abs(vUv.x - 0.5) * 2.0; // 0 at center, 1 at outer edge
+                float sideMask = smoothstep(0.46, 0.62, distCenterX) * (1.0 - smoothstep(0.80, 0.99, distCenterX));
+                float vertMask = 1.0 - smoothstep(0.76, 0.99, abs(vUv.y - 0.5) * 2.0);
+                density *= sideMask * vertMask;
+            }
             if (density <= 0.025) discard;
 
             float dL = texture2D(uFluidTex, vUv - vec2(uTexelSize.x, 0.0)).r;

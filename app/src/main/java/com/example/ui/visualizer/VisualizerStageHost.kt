@@ -48,7 +48,6 @@ import com.example.model.VisualizerStyle
 import com.example.ui.lyrics.BigVisualizerLyricsOverlay
 import com.example.ui.lyrics.CinemaKineticLyricsOverlay
 import com.example.ui.lyrics.ModernKineticLyricsOverlay
-import com.example.ui.lyrics.TimedLyricBannerHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -108,8 +107,7 @@ fun VisualizerStageHost(
 
     val needsNonDepthGravity = !config.activeStyle.isDepthFamily && (
         (config.activeStyle.isStereoMeter && config.stereo3dDepthEnabled) ||
-            config.showLyricsOverlay ||
-            config.showBigVisualizerLyrics
+            config.showLyricsOverlay
         )
     val sensorTracker = remember(context) { DepthGravitySensorTracker(context) }
     sensorTracker.tiltSensitivity = config.depthTiltSensitivity.coerceIn(0.2f, 2.5f)
@@ -229,7 +227,7 @@ fun VisualizerStageHost(
                     Image(
                         bitmap = albumBitmap.asImageBitmap(),
                         contentDescription = "Album artwork backdrop",
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
                             .alpha(0.20f)
@@ -380,9 +378,10 @@ fun StageLivePreviewBox(
                 modifier = Modifier
                     .fillMaxSize()
                     .depthTwoFingerTiltGesture(
-                        config.activeStyle.isDepthFamily ||
+                        enabled = config.activeStyle.isDepthFamily ||
                             (config.activeStyle.isStereoMeter && config.stereo3dDepthEnabled) ||
-                            showLyricsPreview
+                            showLyricsPreview,
+                        enablePinchZoom = config.activeStyle.isDepthFamily
                     )
             )
 
@@ -436,42 +435,19 @@ fun StageLivePreviewBox(
                             )
                         }
                         LyricEngineStyle.CLASSIC -> {
-                            if (config.showBigVisualizerLyrics) {
-                                BigVisualizerLyricsOverlay(
-                                    lyricText = previewActiveLyric.orEmpty(),
-                                    config = config,
-                                    albumBitmap = albumBitmap,
-                                    albumPrimary = albumColors.first,
-                                    albumSecondary = albumColors.second,
-                                    activeLine = resolvedPreviewLyrics.lyrics?.lines?.getOrNull(effectiveActiveIndex),
-                                    allLines = resolvedPreviewLyrics.lyrics?.lines.orEmpty(),
-                                    playback = effectivePlayback,
-                                    syncOffsetMs = resolvedPreviewLyrics.syncOffsetMs,
-                                    isSyncedLyrics = true,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                TimedLyricBannerHost(
-                                    lyricText = previewActiveLyric,
-                                    fontSize = config.lyricFontSize,
-                                    fontFamily = config.lyricFontFamily,
-                                    transitionEffect = config.lyricTransitionEffect,
-                                    visualEffect = config.lyricVisualEffect,
-                                    wordMode = config.classicWordMode,
-                                    wordZoomLevel = config.wordZoomLevel,
-                                    wordGapScale = config.wordGapScale,
-                                    activeLine = resolvedPreviewLyrics.lyrics?.lines?.getOrNull(effectiveActiveIndex),
-                                    allLines = resolvedPreviewLyrics.lyrics?.lines.orEmpty(),
-                                    playback = effectivePlayback,
-                                    syncOffsetMs = resolvedPreviewLyrics.syncOffsetMs,
-                                    isSyncedLyrics = true,
-                                    onCycleFontSize = {},
-                                    onCycleTransitionEffect = {},
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                                )
-                            }
+                            BigVisualizerLyricsOverlay(
+                                lyricText = previewActiveLyric.orEmpty(),
+                                config = config,
+                                albumBitmap = albumBitmap,
+                                albumPrimary = albumColors.first,
+                                albumSecondary = albumColors.second,
+                                activeLine = resolvedPreviewLyrics.lyrics?.lines?.getOrNull(effectiveActiveIndex),
+                                allLines = resolvedPreviewLyrics.lyrics?.lines.orEmpty(),
+                                playback = effectivePlayback,
+                                syncOffsetMs = resolvedPreviewLyrics.syncOffsetMs,
+                                isSyncedLyrics = true,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
                 }

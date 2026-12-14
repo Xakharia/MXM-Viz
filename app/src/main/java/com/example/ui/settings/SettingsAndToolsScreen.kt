@@ -52,6 +52,7 @@ import com.example.model.ALLOWED_FPS_OPTIONS
 import com.example.model.AppThemeStyle
 import com.example.model.AudioAnalysisFrame
 import com.example.model.AudioInputSource
+import com.example.model.DepthMaterial
 import com.example.model.LyricsUiState
 import com.example.model.PlaybackMetadata
 import com.example.model.VisualizerColorScheme
@@ -174,8 +175,12 @@ fun SettingsAndToolsScreen(
             }
         }
 
-        // Drum Onset Detection (hidden when video background or Gaussian 3D splat is active)
-        if (!style.isVideoBackground && !style.isGaussianSplat) {
+        // Drum Onset Detection (hidden for video background or Gaussian 3D without Sand/Smoke)
+        if (!style.isVideoBackground &&
+            (!style.isGaussianSplat ||
+                config.depthMaterial == DepthMaterial.SAND ||
+                config.depthMaterial == DepthMaterial.SMOKE)
+        ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,

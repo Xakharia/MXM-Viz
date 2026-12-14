@@ -250,11 +250,10 @@ class SeekProgressBarRobolectricTest {
     }
 
     @Test
-    fun `animated lyric banner renders arabic rtl and cycles font size and effect`() {
+    fun `classic big visualizer overlay renders arabic rtl directly without lyric box`() {
         composeRule.mainClock.autoAdvance = false
-        var fontSize by mutableStateOf(LyricFontSize.NORMAL)
-        var effect by mutableStateOf(LyricTransitionEffect.NORMAL)
         var line by mutableStateOf("أهواك وأتمنى لو أنساك")
+        var doubleTapped by mutableStateOf(0)
 
         fun settle(ms: Long = 100L) {
             composeRule.waitForIdle()
@@ -264,42 +263,34 @@ class SeekProgressBarRobolectricTest {
             composeRule.waitForIdle()
         }
 
-        var promoted by mutableStateOf(false)
-
         composeRule.setContent {
             AAVisualizerTheme {
-                com.example.ui.lyrics.AnimatedLyricLineBanner(
+                com.example.ui.lyrics.BigVisualizerLyricsOverlay(
                     lyricText = line,
-                    fontSize = fontSize,
-                    transitionEffect = effect,
-                    onCycleFontSize = { fontSize = fontSize.next() },
-                    onCycleTransitionEffect = { effect = effect.next() },
-                    onLongClickBanner = { promoted = true }
+                    config = VisualizerConfig(lyricEngineStyle = LyricEngineStyle.CLASSIC),
+                    albumBitmap = null,
+                    albumPrimary = null,
+                    albumSecondary = null,
+                    onDoubleTapLyric = { doubleTapped++ }
                 )
             }
         }
-        settle(100)
+        settle(120)
 
-        composeRule.onNodeWithTag("lyric_banner_interactive")
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertDoesNotExist()
         composeRule.onNodeWithText("أهواك وأتمنى لو أنساك", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
 
-        // Tap banner cycles font size and displays feedback
-        composeRule.onNodeWithTag("lyric_banner_interactive").performClick()
-        settle(200)
-        assertEquals(LyricFontSize.BIG, fontSize)
-        composeRule.onNodeWithTag("lyric_banner_feedback", useUnmergedTree = true)
-            .assertTextContains("Font: Big")
-
-        // Long-press banner promotes lyrics onto visualizer stage
-        composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
-        settle(200)
-        assertTrue(promoted)
+        composeRule.onNodeWithTag("big_visualizer_lyric_text").performTouchInput {
+            doubleClick()
+        }
+        settle(150)
+        assertEquals(1, doubleTapped)
 
         line = "يا مسافر وحدك"
-        settle(450)
+        settle(550)
         composeRule.onNodeWithText("يا مسافر وحدك", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher("LayoutDirection is Rtl") { it.layoutInfo.layoutDirection == LayoutDirection.Rtl })
@@ -391,7 +382,8 @@ class SeekProgressBarRobolectricTest {
         assertTrue("Expected controls box near bottom, bottom=${bounds.bottom}, screenH=$screenH", bounds.top >= screenH * 0.45f)
         assertTrue("Expected controls box <= 1/4th screen area, got ratio=$areaRatio", areaRatio <= 0.25f)
 
-        composeRule.onNodeWithTag("lyric_banner_interactive").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_banner_interactive").assertDoesNotExist()
+        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertIsDisplayed()
     }
 
     @Test
@@ -444,11 +436,16 @@ class SeekProgressBarRobolectricTest {
 
     @Test
     @Config(qualifiers = "w800dp-h400dp-land")
-    fun `holding lyric box enters big visualizer lyrics double tap center cycles animation and hold center exits`() {
+    fun `classic renders without box and double tapping lyric text cycles animations and styles while background double tap cycles color`() {
         composeRule.mainClock.autoAdvance = false
-        var config by mutableStateOf(VisualizerConfig(lyricEngineStyle = LyricEngineStyle.CLASSIC))
+        var config by mutableStateOf(
+            VisualizerConfig(
+                lyricEngineStyle = LyricEngineStyle.CLASSIC,
+                colorScheme = VisualizerColorScheme.CYBER_CYAN
+            )
+        )
 
-        fun settle(ms: Long = 120L) {
+        fun settle(ms: Long = 140L) {
             composeRule.waitForIdle()
             composeRule.mainClock.advanceTimeBy(ms)
             composeRule.waitForIdle()
@@ -458,9 +455,16 @@ class SeekProgressBarRobolectricTest {
             AAVisualizerTheme {
                 Box(modifier = Modifier.size(width = 800.dp, height = 400.dp)) {
                     CarDashboardScreen(
-                        frame = AudioAnalysisFrame(),
+                        frame = AudioAnalysisFrame(bass = 0.7f, rms = 0.6f, beatIntensity = 0.8f),
                         config = config,
-                        playback = PlaybackMetadata(title = "Song", artist = "Artist"),
+                        playback = PlaybackMetadata(
+                            title = "Song",
+                            artist = "Artist",
+                            durationMs = 180_000L,
+                            positionMs = 1500L,
+                            isPlaying = true,
+                            status = PlaybackStatus.PLAYING
+                        ),
                         currentDevice = OutputDeviceType.CAR_AUDIO,
                         activeSource = AudioInputSource.EXTERNAL_SESSION,
                         mediaVolumePercent = 60,
@@ -469,7 +473,7 @@ class SeekProgressBarRobolectricTest {
                                 trackTitle = "Song",
                                 artistName = "Artist",
                                 durationSec = 180,
-                                lines = listOf(LyricLine(0L, "Big Stage Lyric Line")),
+                                lines = listOf(LyricLine(0L, "Big Stage Lyric Line", endTimeMs = 5000L)),
                                 isSynced = true
                             ),
                             activeLineIndex = 0
@@ -483,7 +487,12 @@ class SeekProgressBarRobolectricTest {
                         onPrevTrack = {},
                         onSeekTo = {},
                         onCycleVisualizer = {},
-                        onCycleColorScheme = { VisualizerColorScheme.CYBER_CYAN },
+                        onCycleColorScheme = {
+                            val entries = VisualizerColorScheme.entries
+                            val next = entries[(config.colorScheme.ordinal + 1) % entries.size]
+                            config = config.copy(colorScheme = next)
+                            next
+                        },
                         onToggleFavorite = {},
                         onSetFavoritesOnly = {},
                         onAdjustVolume = { 60 },
@@ -495,47 +504,75 @@ class SeekProgressBarRobolectricTest {
                 }
             }
         }
-        settle(120)
+        settle(160)
 
-        // Initially small lyric banner is shown and big overlay is not active
-        composeRule.onNodeWithTag("lyric_banner_interactive").assertIsDisplayed()
-        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertDoesNotExist()
-
-        // Hold lyric box -> enters Big Visualizer Lyrics
-        composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
-        settle(200)
-        assertTrue(config.showBigVisualizerLyrics)
-        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertIsDisplayed()
+        // Boxed lyric banner never exists; Classic renders directly on visualizer
         composeRule.onNodeWithTag("lyric_banner_interactive").assertDoesNotExist()
+        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertIsDisplayed()
 
-        // Double-tap center of screen cycles big lyric animations
+        // Double-tapping empty visualizer background cycles color palette ONLY (does NOT change lyric mode/style)
+        val initialScheme = config.colorScheme
         composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
-            doubleClick(Offset(width * 0.5f, height * 0.5f))
+            doubleClick(Offset(14f, 14f))
         }
-        settle(250)
-        assertEquals(BigLyricAnimation.TOP_ZOOM_SCROLL, config.bigLyricAnimation)
+        settle(200)
+        assertTrue(config.colorScheme != initialScheme)
+        assertEquals(LyricEngineStyle.CLASSIC, config.lyricEngineStyle)
+        assertEquals(BigLyricAnimation.SCROLL_UP, config.bigLyricAnimation)
 
-        composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
-            doubleClick(Offset(width * 0.5f, height * 0.5f))
+        // Double-tapping Classic lyric text cycles all 6 Classic animations -> then switches to Modern CINEMATIC
+        val expectedClassicAnims = listOf(
+            BigLyricAnimation.TOP_ZOOM_SCROLL,
+            BigLyricAnimation.FLY_IN_OUT,
+            BigLyricAnimation.ROTATE,
+            BigLyricAnimation.DISTORTION,
+            BigLyricAnimation.BOUNCE
+        )
+        expectedClassicAnims.forEach { expected ->
+            composeRule.onNodeWithTag("big_visualizer_lyric_text").performTouchInput { doubleClick() }
+            settle(580)
+            assertEquals(LyricEngineStyle.CLASSIC, config.lyricEngineStyle)
+            assertEquals(expected, config.bigLyricAnimation)
         }
-        settle(250)
-        assertEquals(BigLyricAnimation.FLY_IN_OUT, config.bigLyricAnimation)
 
-        // Click and hold center of screen returns to small lyric box
-        composeRule.onNodeWithTag("visualizer_touch_surface").performTouchInput {
-            longClick(Offset(width * 0.5f, height * 0.5f))
-        }
-        settle(250)
-        assertTrue(!config.showBigVisualizerLyrics)
+        // 6th double-tap finishes Classic animations and switches to Modern CINEMATIC
+        composeRule.onNodeWithTag("big_visualizer_lyric_text").performTouchInput { doubleClick() }
+        settle(220)
+        assertEquals(LyricEngineStyle.MODERN, config.lyricEngineStyle)
+        assertEquals(ModernLyricAnimationStyle.CINEMATIC, config.modernLyricAnimationStyle)
+        composeRule.onNodeWithTag("modern_kinetic_lyrics_overlay").assertIsDisplayed()
         composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertDoesNotExist()
-        composeRule.onNodeWithTag("lyric_banner_interactive").assertIsDisplayed()
+
+        // Double-tapping Modern lyric text cycles remaining 3 Modern styles -> then switches to Kinetic
+        listOf(
+            ModernLyricAnimationStyle.FLOW,
+            ModernLyricAnimationStyle.PIXELATE,
+            ModernLyricAnimationStyle.MINIMAL
+        ).forEach { expected ->
+            composeRule.onNodeWithTag("modern_kinetic_overlay_active_line").performTouchInput { doubleClick() }
+            settle(220)
+            assertEquals(LyricEngineStyle.MODERN, config.lyricEngineStyle)
+            assertEquals(expected, config.modernLyricAnimationStyle)
+        }
+
+        // 4th double-tap in Modern finishes Modern styles and switches to Kinetic (single style)
+        composeRule.onNodeWithTag("modern_kinetic_overlay_active_line").performTouchInput { doubleClick() }
+        settle(220)
+        assertEquals(LyricEngineStyle.KINETIC, config.lyricEngineStyle)
+        composeRule.onNodeWithTag("cinema_kinetic_lyrics_overlay").assertIsDisplayed()
+
+        // 1 double-tap on Kinetic lyric text wraps back to Classic SCROLL_UP
+        composeRule.onNodeWithTag("cinema_kinetic_overlay_active_line").performTouchInput { doubleClick() }
+        settle(220)
+        assertEquals(LyricEngineStyle.CLASSIC, config.lyricEngineStyle)
+        assertEquals(BigLyricAnimation.SCROLL_UP, config.bigLyricAnimation)
+        composeRule.onNodeWithTag("big_visualizer_lyrics_overlay").assertIsDisplayed()
     }
 
     @Test
     @Config(qualifiers = "w480dp-h800dp")
     fun `lyrics menu sheet changes big animation color and transparency`() {
         composeRule.mainClock.autoAdvance = false
-        var bigEnabled by mutableStateOf(false)
         var bigAnim by mutableStateOf(BigLyricAnimation.SCROLL_UP)
         var bigColor by mutableStateOf(BigLyricColorOption.AUTO)
         var transparency by mutableStateOf(20)
@@ -553,14 +590,12 @@ class SeekProgressBarRobolectricTest {
                     lyricsState = LyricsUiState(),
                     autoLyricsEnabled = true,
                     lyricEngineStyle = LyricEngineStyle.CLASSIC,
-                    showBigVisualizerLyrics = bigEnabled,
                     bigLyricAnimation = bigAnim,
                     bigLyricColor = bigColor,
                     bigLyricTransparencyPercent = transparency,
                     onSetAutoLyrics = {},
                     onRefreshLyrics = { _, _, _ -> },
                     onAdjustOffset = {},
-                    onSetBigVisualizerLyrics = { bigEnabled = it },
                     onCycleBigLyricAnimation = { bigAnim = bigAnim.next() },
                     onSelectBigLyricAnimation = { bigAnim = it },
                     onSelectBigLyricColor = { bigColor = it },
@@ -573,19 +608,12 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("lyrics_customize_button").performClick()
         composeRule.waitUntil(timeoutMillis = 3000) {
             composeRule.mainClock.advanceTimeBy(60)
-            composeRule.onAllNodesWithTag("sheet_big_lyrics_switch").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("big_transparency_value").fetchSemanticsNodes().isNotEmpty()
         }
         settle(250)
 
-        // Contextual gating: live preview is shown and Big Lyrics sliders stay hidden until Big Lyrics is enabled
         composeRule.onNodeWithTag("lyrics_sheet_live_preview").assertIsDisplayed()
-        composeRule.onAllNodesWithTag("big_transparency_value").let {
-            assertEquals(0, it.fetchSemanticsNodes().size)
-        }
-
-        composeRule.onNodeWithTag("sheet_big_lyrics_switch").scrollToWithClock(composeRule).performClick()
-        settle(150)
-        assertTrue(bigEnabled)
+        composeRule.onNodeWithTag("sheet_big_lyrics_switch").assertDoesNotExist()
 
         composeRule.onNodeWithTag("big_transparency_value").scrollToWithClock(composeRule).assertTextContains("20% (80% visible)")
 
@@ -650,9 +678,7 @@ class SeekProgressBarRobolectricTest {
         var config by mutableStateOf(
             VisualizerConfig(
                 lyricEngineStyle = LyricEngineStyle.CLASSIC,
-                lyricTransitionEffect = LyricTransitionEffect.SCROLL_UP,
-                bigLyricAnimation = BigLyricAnimation.SCROLL_UP,
-                showBigVisualizerLyrics = false
+                bigLyricAnimation = BigLyricAnimation.SCROLL_UP
             )
         )
         var lyricsState by mutableStateOf(
@@ -712,17 +738,8 @@ class SeekProgressBarRobolectricTest {
         }
         settle(200)
 
-        // Small lyric banner in Classic mode shows ONLY active line (no previous or next context lines)
-        composeRule.onNodeWithTag("lyric_banner_interactive", useUnmergedTree = true)
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("lyric_banner_previous_line", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("lyric_banner_next_line", useUnmergedTree = true).assertDoesNotExist()
-
-        // Switch to Big Lyrics (still in SCROLL_UP mode): only active line renders, no persistent prev/next lines
-        composeRule.onNodeWithTag("lyric_banner_interactive").performTouchInput { longClick() }
-        settle(250)
-        assertTrue(config.showBigVisualizerLyrics)
-
+        // Bordered box does not exist; active line renders directly in SCROLL_UP mode without persistent prev/next lines
+        composeRule.onNodeWithTag("lyric_banner_interactive", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("big_visualizer_lyric_text").assertTextContains("Current active line")
         composeRule.onNodeWithTag("big_lyric_previous_text").assertDoesNotExist()
         composeRule.onNodeWithTag("big_lyric_next_text").assertDoesNotExist()
@@ -735,7 +752,7 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("big_visualizer_lyric_text").assertTextContains("Next upcoming line")
         composeRule.onNodeWithTag("big_lyric_zoomed_out_previous").assertTextContains("Current active line")
 
-        // Drag Big Lyrics vertically and verify offset persists via callback
+        // Drag Classic stage lyrics vertically and verify offset persists via callback
         composeRule.onNodeWithTag("big_lyric_draggable_container").performTouchInput {
             swipeUp()
         }
@@ -748,7 +765,6 @@ class SeekProgressBarRobolectricTest {
     fun `lyrics menu selects atmospheric fx and resets custom big lyric position`() {
         composeRule.mainClock.autoAdvance = false
         var visualFx by mutableStateOf(LyricVisualEffect.NONE)
-        var showBigLyrics by mutableStateOf(false)
         var resetCalled by mutableStateOf(false)
 
         fun settle(ms: Long = 150L) {
@@ -764,13 +780,11 @@ class SeekProgressBarRobolectricTest {
                     lyricsState = LyricsUiState(),
                     autoLyricsEnabled = true,
                     lyricEngineStyle = LyricEngineStyle.CLASSIC,
-                    showBigVisualizerLyrics = showBigLyrics,
                     lyricVisualEffect = visualFx,
                     hasCustomBigLyricPosition = true,
                     onSetAutoLyrics = {},
                     onRefreshLyrics = { _, _, _ -> },
                     onAdjustOffset = {},
-                    onSetBigVisualizerLyrics = { showBigLyrics = it },
                     onSelectVisualEffect = { visualFx = it },
                     onCycleVisualEffect = { visualFx = visualFx.next() },
                     onResetBigLyricPosition = { resetCalled = true }
@@ -798,8 +812,6 @@ class SeekProgressBarRobolectricTest {
         settle(100)
         assertEquals(LyricVisualEffect.MIST, visualFx)
 
-        composeRule.onNodeWithTag("sheet_big_lyrics_switch").scrollToWithClock(composeRule).performClick()
-        settle(120)
         composeRule.onNodeWithTag("reset_lyric_position_button").scrollToWithClock(composeRule).performClick()
         settle(100)
         assertTrue(resetCalled)
@@ -909,7 +921,7 @@ class SeekProgressBarRobolectricTest {
         settle(200)
         assertEquals(LyricEngineStyle.CLASSIC, engineStyle)
         composeRule.onNodeWithTag("classic_word_mode_chip_WORD_BY_WORD").scrollToWithClock(composeRule).assertIsDisplayed()
-        composeRule.onNodeWithTag("sheet_big_lyrics_switch").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("big_anim_chip_ROTATE").scrollToWithClock(composeRule).assertIsDisplayed()
     }
 
     @Test
@@ -986,8 +998,8 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("modern_kinetic_lyrics_overlay").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_banner_interactive").assertDoesNotExist()
 
-        // Double-tap on the lyric itself cycles Modern Kinetic styles: CINEMATIC -> FLOW
-        composeRule.onNodeWithTag("modern_kinetic_lyric_interactive_container").performTouchInput {
+        // Double-tap on the lyric text itself cycles Modern Kinetic styles: CINEMATIC -> FLOW
+        composeRule.onNodeWithTag("modern_kinetic_overlay_active_line").performTouchInput {
             doubleClick()
         }
         settle(200)
@@ -1273,7 +1285,7 @@ class SeekProgressBarRobolectricTest {
         var config by mutableStateOf(
             VisualizerConfig(
                 styleIndex = VisualizerStyle.DEPTH_STAGE.index,
-                depthMaterial = com.example.model.DepthMaterial.WATER
+                depthMaterial = com.example.model.DepthMaterial.FIRE
             )
         )
 
@@ -1315,18 +1327,34 @@ class SeekProgressBarRobolectricTest {
         }
         settle(200)
 
-        // Depth Stage (Water): preview & water_refraction_switch shown; Gaussian & Stereo 3D hidden
+        // Depth Stage (Fire): preview & refill speed shown; Water completely removed; Gaussian & Stereo 3D hidden
         composeRule.onNodeWithTag("visualizer_sheet_live_preview").assertIsDisplayed()
-        composeRule.onNodeWithTag("water_refraction_switch").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("sheet_depth_material_WATER").assertDoesNotExist()
+        composeRule.onNodeWithTag("water_refraction_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("material_refill_speed_slider").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("stereo_3d_depth_switch").assertDoesNotExist()
         composeRule.onNodeWithTag("gaussian_splat_density_slider").assertDoesNotExist()
 
-        // Switch style to Gaussian 3D Splat -> gaussian_splat_density_slider appears, water/drum controls hide
+        // Switch style to Gaussian 3D Splat (FIRE coerces to NONE -> drum & physics cards hide; SAND/SMOKE stay available)
         config = config.copy(styleIndex = VisualizerStyle.GAUSSIAN_3D_SPLAT.index)
         settle(200)
         composeRule.onNodeWithTag("gaussian_splat_density_slider").scrollToWithClock(composeRule).assertIsDisplayed()
-        composeRule.onNodeWithTag("water_refraction_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("sheet_depth_material_FIRE").assertDoesNotExist()
+        composeRule.onNodeWithTag("sheet_depth_material_WATER").assertDoesNotExist()
         composeRule.onNodeWithTag("sheet_drum_detection_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("material_physics_card").assertDoesNotExist()
+
+        // Selecting Sand edge material on Gaussian 3D Splat enables physics & drum onset controls
+        composeRule.onNodeWithTag("sheet_depth_material_SAND").scrollToWithClock(composeRule).performClick()
+        settle(200)
+        composeRule.onNodeWithTag("material_physics_card").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("sheet_drum_detection_card").scrollToWithClock(composeRule).assertIsDisplayed()
+
+        // Selecting Smoke edge material on Gaussian 3D Splat keeps physics & drum onset controls active
+        composeRule.onNodeWithTag("sheet_depth_material_SMOKE").scrollToWithClock(composeRule).performClick()
+        settle(200)
+        composeRule.onNodeWithTag("material_physics_card").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("sheet_drum_detection_card").scrollToWithClock(composeRule).assertIsDisplayed()
 
         // Switch style to Warm Watts Stereo VU -> stereo_3d_depth_switch appears, Depth/Gaussian controls hide
         config = config.copy(styleIndex = VisualizerStyle.GOLD_WATTS_VU.index)

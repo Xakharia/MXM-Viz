@@ -12,6 +12,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -35,6 +36,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -331,6 +334,68 @@ fun computeFourWordFocusWeightsForGroup(
     }
 }
 
+/**
+ * Computes continuous 0..1 "already sung in active group" weights so previous words remain zoomed
+ * while their visual prominence fades seamlessly after their exit overlap window.
+ */
+fun computeFourWordPastWeightsForGroup(
+    words: List<LyricWord>,
+    group: FourWordGroup,
+    nowMs: Long,
+    speed: Float = 1.0f
+): FloatArray {
+    val count = group.wordCount
+    if (count <= 0 || words.isEmpty()) return FloatArray(0)
+    val safeSpeed = speed.coerceIn(0.5f, 1.8f)
+
+    return FloatArray(count) { localIdx ->
+        val globalIdx = group.startWordIndex + localIdx
+        if (globalIdx !in words.indices) return@FloatArray 0f
+
+        val wStart = words[globalIdx].timeMs
+        val wEnd = resolvedWordSlotEndMs(words, globalIdx)
+        val slotDur = (wEnd - wStart).coerceAtLeast(60L)
+
+        val entryEnd = if (globalIdx == 0) {
+            val leadIn = min((slotDur * 0.16f).toLong(), 45L).coerceAtLeast(12L)
+            val riseDur = min((slotDur * 0.42f).toLong(), (120f / safeSpeed).toLong()).coerceAtLeast(24L)
+            min(wEnd - 20L, wStart + riseDur).coerceAtLeast((wStart - leadIn) + 16L)
+        } else {
+            val prevStart = words[globalIdx - 1].timeMs
+            val prevDur = (wStart - prevStart).coerceAtLeast(60L)
+            val maxSafeHalf = min(prevDur, slotDur) * 0.46f
+            val targetHalf = (min(prevDur, slotDur) * 0.38f / safeSpeed).coerceAtLeast(16f)
+            val half = min(maxSafeHalf, min(targetHalf, 165f)).toLong().coerceAtLeast(8L)
+            wStart + half
+        }
+
+        val exitStart: Long
+        val exitEnd: Long
+        if (globalIdx == words.lastIndex) {
+            val tailDur = min((slotDur * 0.36f).toLong(), (150f / safeSpeed).toLong()).coerceAtLeast(24L)
+            exitStart = max(entryEnd, wEnd - tailDur)
+            exitEnd = max(exitStart + 16L, wEnd)
+        } else {
+            val nextEnd = resolvedWordSlotEndMs(words, globalIdx + 1)
+            val nextDur = (nextEnd - wEnd).coerceAtLeast(60L)
+            val maxSafeHalf = min(slotDur, nextDur) * 0.46f
+            val targetHalf = (min(slotDur, nextDur) * 0.38f / safeSpeed).coerceAtLeast(16f)
+            val half = min(maxSafeHalf, min(targetHalf, 165f)).toLong().coerceAtLeast(8L)
+            exitStart = max(entryEnd, wEnd - half)
+            exitEnd = wEnd + half
+        }
+
+        when {
+            nowMs <= exitStart -> 0f
+            nowMs < exitEnd -> {
+                val p = (nowMs - exitStart).toFloat() / (exitEnd - exitStart).coerceAtLeast(1L).toFloat()
+                easeInOutCubic(p)
+            }
+            else -> 1f
+        }.coerceIn(0f, 1f)
+    }
+}
+
 fun computeFourWordFocusState(
     words: List<LyricWord>,
     groups: List<FourWordGroup>,
@@ -506,7 +571,8 @@ fun computeFourWordGroupScalesAndGaps(
     density: Float,
     wordZoomEnabled: Boolean,
     wordZoomLevel: WordZoomLevel,
-    wordGapScale: Float
+    wordGapScale: Float,
+    pastWeights: FloatArray = FloatArray(0)
 ): WordWindowLayoutPlan {
     val n = wordWidthsPx.size
     if (n == 0) return WordWindowLayoutPlan(FloatArray(0), FloatArray(0))
@@ -514,12 +580,15 @@ fun computeFourWordGroupScalesAndGaps(
     val restingDesired = if (wordZoomEnabled) wordZoomLevel.inactiveScale else 0.94f
     val activeDesired = if (wordZoomEnabled) wordZoomLevel.activeScale else 1.10f
 
-    val weights = FloatArray(n) { i ->
-        focusWeights.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+    // Past + active sung words retain zoomed scale; future resting words stay at restingDesired.
+    val zoomWeights = FloatArray(n) { i ->
+        val f = focusWeights.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+        val p = pastWeights.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+        (f + p).coerceIn(0f, 1f)
     }
 
     val scales = FloatArray(n) { i ->
-        restingDesired + (activeDesired - restingDesired) * weights[i]
+        restingDesired + (activeDesired - restingDesired) * zoomWeights[i]
     }
 
     // Respect vertical height bounds cleanly while preserving zoom ratio across words
@@ -535,7 +604,7 @@ fun computeFourWordGroupScalesAndGaps(
     }
 
     val gapsPx = FloatArray((n - 1).coerceAtLeast(0)) { i ->
-        val pairPeak = max(weights[i], weights[i + 1]).coerceIn(0f, 1f)
+        val pairPeak = max(zoomWeights[i], zoomWeights[i + 1]).coerceIn(0f, 1f)
         fontSp * density * computeFourWordGapSpFactor(
             pairPeakFocus = pairPeak,
             wordZoomEnabled = wordZoomEnabled,
@@ -558,12 +627,12 @@ fun computeFourWordGroupScalesAndGaps(
         return WordWindowLayoutPlan(scales, gapsPx)
     }
 
-    // Step 1: Smoothly zoom out less-focused words continuously by (1 - w_i) so active words keep prominence
+    // Step 1: Smoothly zoom out un-sung resting words first so zoomed sung/past words keep prominence
     var focusedPartW = 0f
     var otherPartW = 0f
     for (i in 0 until n) {
         val wordScaledW = wordWidthsPx[i] * scales[i]
-        val w = weights[i]
+        val w = zoomWeights[i]
         focusedPartW += wordScaledW * w
         otherPartW += wordScaledW * (1f - w)
     }
@@ -571,7 +640,7 @@ fun computeFourWordGroupScalesAndGaps(
         val availForOthers = safeWidth - focusedPartW - totalGaps
         val otherShrink = (availForOthers / otherPartW).coerceIn(0.28f, 1f)
         for (i in 0 until n) {
-            val w = weights[i]
+            val w = zoomWeights[i]
             val mul = w + (1f - w) * otherShrink
             scales[i] *= mul
         }
@@ -608,7 +677,8 @@ fun computeFourWordGroupScalesAndGaps(
 
 /**
  * Determines the largest font size (<= [targetBaseSp]) so that EVERY 4-word group across all lines,
- * at any zoom level ([wordZoomLevel]) and gap ([wordGapScale]), fits within [maxWidthPx] and [maxHeightPx].
+ * at any zoom level ([wordZoomLevel]) and gap ([wordGapScale]), fits within [maxWidthPx] and [maxHeightPx]
+ * even when previously sung words in the active group stay zoomed in.
  */
 fun computeFittedFourWordFontSp(
     allTexts: List<String>,
@@ -660,12 +730,12 @@ fun computeFittedFourWordFontSp(
             for (activePos in chunk.indices) {
                 var rowWidth = 0f
                 for (i in chunk.indices) {
-                    val s = if (i == activePos) activeScale else allowedOtherScale
+                    val s = if (i <= activePos) activeScale else allowedOtherScale
                     rowWidth += wordWidths[i] * s
                     if (i > 0) {
-                        val isBesideActive = (i - 1 == activePos) || (i == activePos)
+                        val isZoomedNeighbor = (i - 1 <= activePos) || (i <= activePos)
                         val gapSpFactor = computeFourWordGapSpFactor(
-                            pairPeakFocus = if (isBesideActive) 1f else 0f,
+                            pairPeakFocus = if (isZoomedNeighbor) 1f else 0f,
                             wordZoomEnabled = wordZoomEnabled,
                             zoomLevel = wordZoomLevel,
                             wordGapScale = wordGapScale
@@ -888,12 +958,6 @@ fun ModernKineticLyricsStage(
                     }
                 } else Modifier
 
-                val tapModifier = if (doubleTapStyleEnabled && onDoubleTapLyric != null) {
-                    Modifier.pointerInput(doubleTapStyleEnabled) {
-                        detectTapGestures(onDoubleTap = { currentOnDoubleTap?.invoke() })
-                    }
-                } else Modifier
-
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -903,7 +967,6 @@ fun ModernKineticLyricsStage(
                             translationY = dragFracY * heightPx
                         }
                         .then(dragModifier)
-                        .then(tapModifier)
                         .testTag("modern_kinetic_lyrics_content"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -925,7 +988,8 @@ fun ModernKineticLyricsStage(
                         containerWidthPx = availLineWidthPx,
                         containerHeightPx = heightPx,
                         activeTagName = "modern_kinetic_active_line",
-                        onSeekToLine = onSeekToLine
+                        onSeekToLine = onSeekToLine,
+                        onDoubleTapText = if (doubleTapStyleEnabled && onDoubleTapLyric != null) ({ currentOnDoubleTap?.invoke() }) else null
                     )
                 }
             }
@@ -1036,12 +1100,6 @@ fun ModernKineticLyricsOverlay(
             }
         } else Modifier
 
-        val tapModifier = if (doubleTapStyleEnabled && onDoubleTapLyric != null) {
-            Modifier.pointerInput(doubleTapStyleEnabled) {
-                detectTapGestures(onDoubleTap = { currentOnDoubleTap?.invoke() })
-            }
-        } else Modifier
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1049,32 +1107,38 @@ fun ModernKineticLyricsOverlay(
                     translationX = dragFracX * widthPx
                     translationY = dragFracY * heightPx
                 }
-                .then(dragModifier)
-                .then(tapModifier)
-                .padding(horizontal = horizontalPadDp, vertical = if (compact) 6.dp else 14.dp)
-                .testTag("modern_kinetic_lyric_interactive_container"),
+                .padding(horizontal = horizontalPadDp, vertical = if (compact) 6.dp else 14.dp),
             contentAlignment = Alignment.Center
         ) {
-            SmoothKineticScrollTrack(
-                lines = lines,
-                activeIndex = activeIdx,
-                isSynced = isSynced,
-                clockProvider = clockProvider,
-                animationStyle = animationStyle,
-                wordMode = wordMode,
-                wordZoomEnabled = wordZoomEnabled,
-                wordZoomLevel = wordZoomLevel,
-                wordGapScale = wordGapScale,
-                neonStyle = neonStyle,
-                intensity = intensity,
-                speed = speed,
-                animationsEnabled = animationsEnabled,
-                fontSp = fittedFontSp,
-                containerWidthPx = availLineWidthPx,
-                containerHeightPx = heightPx,
-                activeTagName = "modern_kinetic_overlay_active_line",
-                onSeekToLine = null
-            )
+            Box(
+                modifier = Modifier
+                    .wrapContentSize()
+                    .then(dragModifier)
+                    .testTag("modern_kinetic_lyric_interactive_container"),
+                contentAlignment = Alignment.Center
+            ) {
+                SmoothKineticScrollTrack(
+                    lines = lines,
+                    activeIndex = activeIdx,
+                    isSynced = isSynced,
+                    clockProvider = clockProvider,
+                    animationStyle = animationStyle,
+                    wordMode = wordMode,
+                    wordZoomEnabled = wordZoomEnabled,
+                    wordZoomLevel = wordZoomLevel,
+                    wordGapScale = wordGapScale,
+                    neonStyle = neonStyle,
+                    intensity = intensity,
+                    speed = speed,
+                    animationsEnabled = animationsEnabled,
+                    fontSp = fittedFontSp,
+                    containerWidthPx = availLineWidthPx,
+                    containerHeightPx = heightPx,
+                    activeTagName = "modern_kinetic_overlay_active_line",
+                    onSeekToLine = null,
+                    onDoubleTapText = if (doubleTapStyleEnabled && onDoubleTapLyric != null) ({ currentOnDoubleTap?.invoke() }) else null
+                )
+            }
         }
     }
 }
@@ -1098,7 +1162,8 @@ private fun SmoothKineticScrollTrack(
     containerWidthPx: Float,
     containerHeightPx: Float,
     activeTagName: String,
-    onSeekToLine: ((Long) -> Unit)?
+    onSeekToLine: ((Long) -> Unit)?,
+    onDoubleTapText: (() -> Unit)? = null
 ) {
     if (lines.isEmpty()) return
 
@@ -1108,60 +1173,73 @@ private fun SmoothKineticScrollTrack(
     val density = LocalDensity.current.density
 
     val resolvedTargetIndex = activeIndex.coerceIn(-1, lines.lastIndex)
-    val scrollCursor = remember {
-        Animatable(if (resolvedTargetIndex >= 0) resolvedTargetIndex.toFloat() else 0f)
-    }
+    val transitionAnim = remember { Animatable(1f) }
 
+    var displayLineIdx by remember(lines) { mutableIntStateOf(resolvedTargetIndex) }
+    var outgoingLineIdx by remember(lines) { mutableIntStateOf(-1) }
     var lastObservedActiveIdx by remember(lines) { mutableIntStateOf(resolvedTargetIndex) }
-    var lastReachedActiveIdx by remember(lines) { mutableIntStateOf(resolvedTargetIndex) }
     var pixelExitSnapshot by remember(lines) { mutableStateOf<PixelExitSnapshot?>(null) }
     var pixelExitTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(resolvedTargetIndex, animationStyle, animationsEnabled, effectiveSpeed) {
         val prevIdx = lastObservedActiveIdx
-        if (prevIdx >= 0 &&
-            prevIdx != resolvedTargetIndex &&
-            animationsEnabled &&
-            animationStyle == ModernLyricAnimationStyle.PIXELATE
-        ) {
-            lines.getOrNull(prevIdx)?.let { oldLine ->
-                if (oldLine.text.isNotBlank()) {
-                    pixelExitTick++
-                    pixelExitSnapshot = PixelExitSnapshot(
-                        id = pixelExitTick,
-                        text = oldLine.text,
-                        fontSp = fontSp
-                    )
-                }
-            }
-        } else if (animationStyle != ModernLyricAnimationStyle.PIXELATE) {
-            pixelExitSnapshot = null
-        }
         lastObservedActiveIdx = resolvedTargetIndex
-        if (resolvedTargetIndex >= 0) {
-            lastReachedActiveIdx = resolvedTargetIndex
+
+        if (resolvedTargetIndex < 0) {
+            displayLineIdx = -1
+            outgoingLineIdx = -1
+            pixelExitSnapshot = null
+            transitionAnim.snapTo(1f)
+            return@LaunchedEffect
         }
 
-        if (resolvedTargetIndex < 0) return@LaunchedEffect
+        if (prevIdx >= 0 && prevIdx != resolvedTargetIndex) {
+            if (animationsEnabled && animationStyle == ModernLyricAnimationStyle.PIXELATE) {
+                lines.getOrNull(prevIdx)?.let { oldLine ->
+                    if (oldLine.text.isNotBlank()) {
+                        pixelExitTick++
+                        pixelExitSnapshot = PixelExitSnapshot(
+                            id = pixelExitTick,
+                            text = oldLine.text,
+                            fontSp = fontSp
+                        )
+                    }
+                }
+                outgoingLineIdx = -1
+            } else {
+                pixelExitSnapshot = null
+                outgoingLineIdx = if (animationsEnabled) prevIdx else -1
+            }
+            displayLineIdx = resolvedTargetIndex
 
-        val targetFloat = resolvedTargetIndex.toFloat()
-        if (!animationsEnabled || abs(targetFloat - scrollCursor.value) > 2.5f) {
-            scrollCursor.snapTo(targetFloat)
+            if (!animationsEnabled) {
+                outgoingLineIdx = -1
+                transitionAnim.snapTo(1f)
+            } else {
+                val seqDurMs = (360f / effectiveSpeed).toInt().coerceIn(200, 620)
+                transitionAnim.snapTo(0f)
+                transitionAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = seqDurMs, easing = LinearEasing)
+                )
+                outgoingLineIdx = -1
+            }
         } else {
-            scrollCursor.animateTo(
-                targetValue = targetFloat,
-                animationSpec = tween(durationMillis = scrollDurMs, easing = CinematicEase)
-            )
+            displayLineIdx = resolvedTargetIndex
+            outgoingLineIdx = -1
+            if (animationStyle != ModernLyricAnimationStyle.PIXELATE) {
+                pixelExitSnapshot = null
+            }
+            transitionAnim.snapTo(1f)
         }
     }
 
     val stageAlpha by animateFloatAsState(
         targetValue = if (resolvedTargetIndex >= 0) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
         label = "kineticStageVisibilityAlpha"
     )
 
-    val cursorVal = scrollCursor.value
     val zoomHeightFactor = if (wordMode == ModernLyricWordMode.WORD_BY_WORD && wordZoomEnabled && animationsEnabled) {
         1.30f + wordZoomLevel.activeScale * 0.58f
     } else {
@@ -1172,108 +1250,118 @@ private fun SmoothKineticScrollTrack(
         max(fontSp * density * zoomHeightFactor, 48f * density)
     )
 
-    val startIdx = (floor(cursorVal).toInt() - 2).coerceIn(0, lines.lastIndex)
-    val endIdx = (ceil(cursorVal).toInt() + 2).coerceIn(0, lines.lastIndex)
+    // Sequential gate: outgoing sentence finishes moving up and fading out by 0.45f before next appears.
+    val phase = transitionAnim.value.coerceIn(0f, 1f)
+    val exitCutoff = 0.45f
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.wrapContentSize(),
         contentAlignment = Alignment.Center
     ) {
-        for (idx in startIdx..endIdx) {
-            val line = lines[idx]
-            val rel = idx - cursorVal
-            val absRel = abs(rel)
-            if (absRel > 1.85f) continue
-
-            val isTargetActive = idx == resolvedTargetIndex && resolvedTargetIndex >= 0
-
-            // Exact slot transparency rule:
-            // Active line = 100% opaque (1.0f)
-            // Previous line (rel == -1) = 80% transparent (0.20f)
-            // Next line (rel == +1) = 60% transparent (0.40f)
-            val baseSlotAlpha = when {
-                rel < 0f && absRel <= 1f -> 1f - 0.80f * absRel
-                rel >= 0f && absRel <= 1f -> 1f - 0.60f * absRel
-                rel < -1f -> 0.20f * (1f - ((absRel - 1f) / 0.85f)).coerceIn(0f, 1f)
-                else -> 0.40f * (1f - ((absRel - 1f) / 0.85f)).coerceIn(0f, 1f)
-            }.coerceIn(0f, 1f)
-
-            // In Pixelate mode, finished lines are never shown again once pixelated out.
-            val hideFinishedInPixelate = animationStyle == ModernLyricAnimationStyle.PIXELATE &&
-                ((resolvedTargetIndex >= 0 && idx < resolvedTargetIndex) ||
-                    (resolvedTargetIndex < 0 && lastReachedActiveIdx >= 0 && idx <= lastReachedActiveIdx))
-
-            val effectiveAlpha = if (hideFinishedInPixelate) {
-                0f
-            } else {
-                (baseSlotAlpha * stageAlpha).coerceIn(0f, 1f)
-            }
-
-            if (effectiveAlpha <= 0.005f && !isTargetActive) continue
-
-            val verticalY = rel * slotStepPx
-            val horizontalX = when {
-                !animationsEnabled -> 0f
-                animationStyle == ModernLyricAnimationStyle.FLOW -> rel * containerWidthPx * 0.11f * effectiveIntensity
-                else -> 0f
-            }
-            val tiltX = when {
-                !animationsEnabled -> 0f
-                animationStyle == ModernLyricAnimationStyle.CINEMATIC -> (-24f * rel * effectiveIntensity).coerceIn(-34f, 34f)
-                else -> 0f
-            }
-            val slotScale = when {
-                !animationsEnabled -> if (absRel < 0.5f) 1f else 0.82f
-                animationStyle == ModernLyricAnimationStyle.CINEMATIC -> (1f - 0.16f * absRel).coerceIn(0.72f, 1f)
-                animationStyle == ModernLyricAnimationStyle.FLOW -> (1f - 0.12f * absRel).coerceIn(0.78f, 1f)
-                animationStyle == ModernLyricAnimationStyle.PIXELATE -> (1f - 0.14f * absRel).coerceIn(0.75f, 1f)
-                animationStyle == ModernLyricAnimationStyle.MINIMAL -> (1f - 0.10f * absRel).coerceIn(0.80f, 1f)
-                else -> 1f
-            }
-            val slotBlurPx = if (animationsEnabled &&
+        // Outgoing previous sentence: moves upward and fades out completely before next sentence shows
+        if (outgoingLineIdx in lines.indices && outgoingLineIdx != displayLineIdx && phase < exitCutoff) {
+            val outLine = lines[outgoingLineIdx]
+            val pOut = (phase / exitCutoff).coerceIn(0f, 1f)
+            val easeOut = FastOutSlowInEasing.transform(pOut)
+            val outAlpha = ((1f - easeOut) * stageAlpha).coerceIn(0f, 1f)
+            val outVerticalY = -slotStepPx * 0.95f * easeOut
+            val outHorizontalX = if (animationsEnabled && animationStyle == ModernLyricAnimationStyle.FLOW) {
+                -easeOut * containerWidthPx * 0.11f * effectiveIntensity
+            } else 0f
+            val outTiltX = if (animationsEnabled && animationStyle == ModernLyricAnimationStyle.CINEMATIC) {
+                (22f * easeOut * effectiveIntensity).coerceIn(-34f, 34f)
+            } else 0f
+            val outScale = (1f - 0.16f * easeOut).coerceIn(0.75f, 1f)
+            val outBlurPx = if (animationsEnabled &&
                 animationStyle == ModernLyricAnimationStyle.CINEMATIC &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             ) {
-                (3.2f * absRel * effectiveIntensity).coerceIn(0f, 6f)
-            } else {
-                0f
-            }
+                (3.2f * easeOut * effectiveIntensity).coerceIn(0f, 6f)
+            } else 0f
 
-            val timedWords = remember(idx, line, isSynced) {
+            Box(
+                modifier = Modifier
+                    .wrapContentWidth()
+                    .zIndex(2f)
+                    .graphicsLayer {
+                        alpha = outAlpha
+                        translationY = outVerticalY
+                        translationX = outHorizontalX
+                        scaleX = outScale
+                        scaleY = outScale
+                        rotationX = outTiltX
+                        cameraDistance = 16f * density
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && outBlurPx > 0.6f) {
+                            BlurEffect(outBlurPx, outBlurPx, TileMode.Decal)
+                        } else {
+                            null
+                        }
+                    }
+                    .testTag("${activeTagName}_outgoing"),
+                contentAlignment = Alignment.Center
+            ) {
+                KineticSingleLineText(
+                    text = outLine.text,
+                    animationStyle = animationStyle,
+                    intensity = effectiveIntensity,
+                    animationsEnabled = animationsEnabled,
+                    fontSp = fontSp,
+                    isPrimary = false
+                )
+            }
+        }
+
+        // Incoming / active sentence: stays invisible until previous finishes exiting, then rises into center
+        if (displayLineIdx in lines.indices && resolvedTargetIndex >= 0) {
+            val line = lines[displayLineIdx]
+            val waitingForExit = (outgoingLineIdx >= 0 && phase < exitCutoff) ||
+                (animationStyle == ModernLyricAnimationStyle.PIXELATE && pixelExitSnapshot != null)
+            val pIn = if (waitingForExit) {
+                0f
+            } else if (outgoingLineIdx >= 0) {
+                ((phase - exitCutoff) / (1f - exitCutoff)).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
+            val easeIn = FastOutSlowInEasing.transform(pIn)
+            val activeAlpha = if (waitingForExit) 0f else (easeIn * stageAlpha).coerceIn(0f, 1f)
+            val invIn = 1f - easeIn
+            val activeVerticalY = if (animationsEnabled && outgoingLineIdx >= 0 && animationStyle != ModernLyricAnimationStyle.MINIMAL) {
+                slotStepPx * 0.24f * invIn
+            } else 0f
+            val activeHorizontalX = if (animationsEnabled && outgoingLineIdx >= 0 && animationStyle == ModernLyricAnimationStyle.FLOW) {
+                invIn * containerWidthPx * 0.08f * effectiveIntensity
+            } else 0f
+            val activeTiltX = if (animationsEnabled && outgoingLineIdx >= 0 && animationStyle == ModernLyricAnimationStyle.CINEMATIC) {
+                (-16f * invIn * effectiveIntensity).coerceIn(-24f, 24f)
+            } else 0f
+            val activeScale = if (animationsEnabled && outgoingLineIdx >= 0) {
+                (0.88f + 0.12f * easeIn).coerceIn(0.85f, 1f)
+            } else 1f
+
+            val timedWords = remember(displayLineIdx, line, isSynced) {
                 buildTimedWordsForLine(line, isSynced)
             }
-            val useWordWindow = isTargetActive &&
-                wordMode == ModernLyricWordMode.WORD_BY_WORD &&
+            val useWordWindow = wordMode == ModernLyricWordMode.WORD_BY_WORD &&
                 isSynced &&
                 timedWords.isNotEmpty()
 
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (isTargetActive) 4f else (2f - absRel).coerceAtLeast(0f))
-                    .then(
-                        if (!isTargetActive && isSynced && onSeekToLine != null && line.text.isNotBlank()) {
-                            Modifier.clickable { onSeekToLine(line.timeMs) }
-                        } else {
-                            Modifier
-                        }
-                    )
+                    .wrapContentWidth()
+                    .zIndex(4f)
                     .graphicsLayer {
-                        alpha = effectiveAlpha
-                        translationY = verticalY
-                        translationX = horizontalX
-                        scaleX = slotScale
-                        scaleY = slotScale
-                        rotationX = tiltX
+                        alpha = activeAlpha
+                        translationY = activeVerticalY
+                        translationX = activeHorizontalX
+                        scaleX = activeScale
+                        scaleY = activeScale
+                        rotationX = activeTiltX
                         cameraDistance = 16f * density
                         transformOrigin = TransformOrigin(0.5f, 0.5f)
-                        renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && slotBlurPx > 0.6f) {
-                            BlurEffect(slotBlurPx, slotBlurPx, TileMode.Decal)
-                        } else {
-                            null
-                        }
                     }
-                    .then(if (isTargetActive) Modifier.testTag(activeTagName) else Modifier),
+                    .testTag(activeTagName),
                 contentAlignment = Alignment.Center
             ) {
                 if (useWordWindow) {
@@ -1299,7 +1387,9 @@ private fun SmoothKineticScrollTrack(
                         activeColor = NeonWhite,
                         inactiveColor = TurnedOffNeonTubeColor,
                         useNeonGradientBrush = animationStyle != ModernLyricAnimationStyle.MINIMAL,
-                        neonGlowColor = activeAccentGlow
+                        neonGlowColor = activeAccentGlow,
+                        onDoubleTapText = onDoubleTapText,
+                        modifier = Modifier.wrapContentWidth()
                     )
                 } else {
                     KineticSingleLineText(
@@ -1308,13 +1398,14 @@ private fun SmoothKineticScrollTrack(
                         intensity = effectiveIntensity,
                         animationsEnabled = animationsEnabled,
                         fontSp = fontSp,
-                        isPrimary = isTargetActive
+                        isPrimary = true,
+                        onDoubleTapText = onDoubleTapText
                     )
                 }
             }
         }
 
-        // Pixelate exit animation: outgoing or last lyric shrinks, pixelates, and fades out cleanly.
+        // Pixelate exit animation: outgoing or last lyric shrinks, pixelates, and moves up/fades out first.
         val snap = pixelExitSnapshot
         if (snap != null && animationStyle == ModernLyricAnimationStyle.PIXELATE && animationsEnabled) {
             PixelatingOutgoingLyric(
@@ -1360,6 +1451,7 @@ fun FourWordZoomLine(
     neonGlowColor: Color = NeonCyan,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
+    onDoubleTapText: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isRtl = remember(fullText) { containsRtlScript(fullText) }
@@ -1437,7 +1529,7 @@ fun FourWordZoomLine(
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
-        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        BoxWithConstraints(modifier = modifier) {
             val boundedWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.toFloat() else 0f
             val boundedHeightPx = if (constraints.hasBoundedHeight) constraints.maxHeight.toFloat() else 0f
 
@@ -1473,7 +1565,7 @@ fun FourWordZoomLine(
                     }
                 },
                 label = "fourWordGroupGlide",
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.wrapContentWidth()
             ) { renderedGroupIdx ->
                 val group = groups.getOrElse(renderedGroupIdx) { groups.last() }
                 val groupCount = group.wordCount
@@ -1489,9 +1581,20 @@ fun FourWordZoomLine(
                         speed = effectiveSpeed
                     )
                 }
+                val rawPastWeights = if (!animationsEnabled) {
+                    FloatArray(groupCount) { 0f }
+                } else {
+                    computeFourWordPastWeightsForGroup(
+                        words = resolvedWords,
+                        group = group,
+                        nowMs = frameNowMs,
+                        speed = effectiveSpeed
+                    )
+                }
 
                 // Smooth jitter absorption without adding noticeable vocal lag (~22ms time constant)
                 val smoothedWeights = remember(group, animationsEnabled) { FloatArray(groupCount) { rawWeights.getOrElse(it) { 0f } } }
+                val smoothedPastWeights = remember(group, animationsEnabled) { FloatArray(groupCount) { rawPastWeights.getOrElse(it) { 0f } } }
                 var weightRevision by remember(group) { mutableIntStateOf(0) }
                 LaunchedEffect(group, animationsEnabled) {
                     if (!animationsEnabled) return@LaunchedEffect
@@ -1505,6 +1608,7 @@ fun FourWordZoomLine(
                             val jumped = abs(curNow - lastNowSeen) > 450L
                             lastNowSeen = curNow
                             val target = computeFourWordFocusWeightsForGroup(resolvedWords, group, curNow, effectiveSpeed)
+                            val targetPast = computeFourWordPastWeightsForGroup(resolvedWords, group, curNow, effectiveSpeed)
                             val blend = if (jumped) 1f else (1f - exp(-dtSec * 42f)).coerceIn(0.15f, 1f)
                             var changed = false
                             for (i in 0 until groupCount) {
@@ -1516,6 +1620,14 @@ fun FourWordZoomLine(
                                     smoothedWeights[i] = target.getOrElse(i) { 0f }
                                     changed = true
                                 }
+                                val nextPast = smoothedPastWeights[i] + (targetPast.getOrElse(i) { 0f } - smoothedPastWeights[i]) * blend
+                                if (abs(nextPast - smoothedPastWeights[i]) > 0.0004f) {
+                                    smoothedPastWeights[i] = nextPast
+                                    changed = true
+                                } else if (smoothedPastWeights[i] != targetPast.getOrElse(i) { 0f }) {
+                                    smoothedPastWeights[i] = targetPast.getOrElse(i) { 0f }
+                                    changed = true
+                                }
                             }
                             if (changed) weightRevision++
                         }
@@ -1525,6 +1637,7 @@ fun FourWordZoomLine(
                 weightRevision
 
                 val activeWeights = if (animationsEnabled) smoothedWeights else rawWeights
+                val pastWeights = if (animationsEnabled) smoothedPastWeights else rawPastWeights
                 val groupWordWidths = remember(measuredTokens, startIdx, groupCount) {
                     FloatArray(groupCount) { localIdx ->
                         measuredTokens.first.getOrElse(startIdx + localIdx) { 0f }
@@ -1535,6 +1648,7 @@ fun FourWordZoomLine(
                     wordWidthsPx = groupWordWidths,
                     maxWordHeightPx = measuredTokens.second,
                     focusWeights = activeWeights,
+                    pastWeights = pastWeights,
                     maxWidthPx = boundedWidthPx,
                     maxHeightPx = boundedHeightPx,
                     fontSp = fontSp,
@@ -1555,8 +1669,16 @@ fun FourWordZoomLine(
                     max(planMaxScale, desiredPeakScale)
                 }
 
+                val currentDoubleTapWordText by rememberUpdatedState(onDoubleTapText)
+                val rowTapMod = if (onDoubleTapText != null) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { currentDoubleTapWordText?.invoke() })
+                    }
+                } else Modifier
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .wrapContentWidth()
+                        .then(rowTapMod),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1572,14 +1694,20 @@ fun FourWordZoomLine(
                         }
 
                         val focusW = activeWeights.getOrElse(localIdx) { 0f }.coerceIn(0f, 1f)
+                        val pastW = pastWeights.getOrElse(localIdx) { 0f }.coerceIn(0f, 1f)
+                        val purelyPastW = (pastW * (1f - focusW)).coerceIn(0f, 1f)
                         val wordZoomScale = if (!animationsEnabled) {
                             1.0f
                         } else {
                             layoutPlan.scales.getOrElse(localIdx) { wordZoomLevel.inactiveScale }
                         }
 
-                        // Keep all 4 words in the active group clearly visible while zooming the active one smoothly
-                        val wordAlpha = if (!animationsEnabled) 1.0f else (0.64f + 0.36f * focusW)
+                        // Sung word: bright full alpha; previous words: stay zoomed in but fade cleanly; upcoming words: medium resting alpha
+                        val wordAlpha = if (!animationsEnabled) {
+                            1.0f
+                        } else {
+                            (0.64f + 0.36f * focusW - 0.30f * purelyPastW).coerceIn(0.32f, 1.0f)
+                        }
                         val boldMorph = if (!animationsEnabled) 0.90f else focusW
                         val isGlowingWord = animationsEnabled && useNeonGradientBrush && focusW > 0.22f
 
@@ -1687,8 +1815,15 @@ private fun KineticSingleLineText(
     intensity: Float,
     animationsEnabled: Boolean,
     fontSp: Float,
-    isPrimary: Boolean
+    isPrimary: Boolean,
+    onDoubleTapText: (() -> Unit)? = null
 ) {
+    val currentDoubleTapText by rememberUpdatedState(onDoubleTapText)
+    val textTapMod = if (isPrimary && onDoubleTapText != null) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { currentDoubleTapText?.invoke() })
+        }
+    } else Modifier
     val isRtl = remember(text) { containsRtlScript(text) }
     val brush = remember(animationStyle) {
         when (animationStyle) {
@@ -1758,7 +1893,9 @@ private fun KineticSingleLineText(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .wrapContentWidth()
+                .then(textTapMod)
         )
     }
 }
@@ -1778,7 +1915,7 @@ private fun PixelatingOutgoingLyric(
 
     LaunchedEffect(snapshot.id, speed) {
         progress.snapTo(0f)
-        val durationMs = (540f / speed.coerceIn(0.5f, 1.8f)).toInt().coerceIn(280, 900)
+        val durationMs = (210f / speed.coerceIn(0.5f, 1.8f)).toInt().coerceIn(115, 340)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = tween(durationMillis = durationMs, easing = PixelExitEase)

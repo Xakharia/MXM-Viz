@@ -230,7 +230,7 @@ internal class DepthSandGpuSimulator(
         val grainGroups = (maxGrains + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE
         val gridGroups = (GRID_CELL_COUNT + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE
 
-        // 1. Integrate + cavity shielding + 3D surface normal collision + solid walls
+        // 1. Integrate + cavity shielding + 3D surface normal collision + solid walls or side outflow
         GLES20.glUseProgram(integrateProgram)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uDt"), dt)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uDepthStrength"), params.depthStrength)
@@ -244,6 +244,7 @@ internal class DepthSandGpuSimulator(
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uKickImpulse"), kickStrength * params.intensity)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uSnareRingR"), activeRingR)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uSnareStrength"), activeRingStrength)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(integrateProgram, "uSideEmissionOnly"), if (params.sideEmissionOnly) 1 else 0)
         GLES31.glDispatchCompute(grainGroups, 1, 1)
         GLES31.glMemoryBarrier(GLES31.GL_SHADER_STORAGE_BARRIER_BIT)
 
@@ -272,6 +273,7 @@ internal class DepthSandGpuSimulator(
             GLES20.glUniform1i(GLES20.glGetUniformLocation(applyPbdProgram, "uMaxGrains"), maxGrains)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(applyPbdProgram, "uHeightSide"), heightFieldSide)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(applyPbdProgram, "uHeightTex"), 1)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(applyPbdProgram, "uSideEmissionOnly"), if (params.sideEmissionOnly) 1 else 0)
             GLES31.glDispatchCompute(grainGroups, 1, 1)
             GLES31.glMemoryBarrier(GLES31.GL_SHADER_STORAGE_BARRIER_BIT or GLES31.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT)
         }
@@ -416,6 +418,7 @@ internal class DepthSandGpuSimulator(
             uniform float uKickImpulse;
             uniform float uSnareRingR;
             uniform float uSnareStrength;
+            uniform int uSideEmissionOnly;
 
             $HEIGHT_SAMPLER_GLSL
 
@@ -433,19 +436,33 @@ internal class DepthSandGpuSimulator(
                 prevPos[idx] = g.posRadius;
                 g.velGlow.w = max(0.0, g.velGlow.w - uDt * 2.8);
 
-                vec2 hc = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x, g.posRadius.y);
+                bool sideMode = (uSideEmissionOnly > 0);
+                bool detachedSide = sideMode && abs(g.posRadius.x) >= 0.99;
+                float sideSign = (g.posRadius.x < 0.0) ? -1.0 : 1.0;
+
+                vec2 hc = sampleHeightAndCavity(
+                    uHeightTex,
+                    uHeightSide,
+                    clamp(g.posRadius.x, -1.0, 1.0),
+                    clamp(g.posRadius.y, -1.0, 1.0)
+                );
                 float surfZ = hc.x * uDepthStrength * 0.58;
-                float cavity = hc.y;
+                float cavity = detachedSide ? 0.0 : hc.y;
                 g.meta.w = surfZ;
 
                 float tiltShield = 1.0 - cavity * 0.82;
-                vec3 effGrav = vec3(
-                    uGravity.x * tiltShield,
-                    uGravity.y * tiltShield,
-                    uGravity.z
-                ) * gravAccel;
+                vec3 effGrav = detachedSide
+                    ? vec3(uGravity.x * 0.35, uGravity.y * 0.35, uGravity.z * 0.10) * gravAccel
+                    : vec3(uGravity.x * tiltShield, uGravity.y * tiltShield, uGravity.z) * gravAccel;
 
-                vec3 vel = g.velGlow.xyz * 0.986 + effGrav * uDt;
+                float damp = detachedSide ? 0.968 : 0.986;
+                vec3 vel = g.velGlow.xyz * damp + effGrav * uDt;
+
+                if (sideMode) {
+                    float sepAccel = (0.48 + 0.38 * g.meta.x) * uWeight;
+                    vel.x += sideSign * sepAccel * uDt;
+                    vel.y += sin(g.posRadius.y * 4.5 + g.meta.y * 6.2831) * 0.14 * uDt;
+                }
 
                 if (uKickImpulse > 0.01) {
                     float cavityScale = clamp((1.0 - cavity * 0.84) + max(0.0, uKickImpulse - 0.85) * 0.35, 0.10, 1.0);
@@ -469,10 +486,12 @@ internal class DepthSandGpuSimulator(
                 }
 
                 float eps = 2.0 / float(max(16, uHeightSide));
-                float hL = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x - eps, g.posRadius.y).x * uDepthStrength * 0.58;
-                float hR = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x + eps, g.posRadius.y).x * uDepthStrength * 0.58;
-                float hD = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x, g.posRadius.y - eps).x * uDepthStrength * 0.58;
-                float hU = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x, g.posRadius.y + eps).x * uDepthStrength * 0.58;
+                float clampedPx = clamp(g.posRadius.x, -1.0, 1.0);
+                float clampedPy = clamp(g.posRadius.y, -1.0, 1.0);
+                float hL = sampleHeightAndCavity(uHeightTex, uHeightSide, clampedPx - eps, clampedPy).x * uDepthStrength * 0.58;
+                float hR = sampleHeightAndCavity(uHeightTex, uHeightSide, clampedPx + eps, clampedPy).x * uDepthStrength * 0.58;
+                float hD = sampleHeightAndCavity(uHeightTex, uHeightSide, clampedPx, clampedPy - eps).x * uDepthStrength * 0.58;
+                float hU = sampleHeightAndCavity(uHeightTex, uHeightSide, clampedPx, clampedPy + eps).x * uDepthStrength * 0.58;
                 vec2 wStep = max(vec2(0.0001), 2.0 * eps * effPlane);
                 vec3 surfN = normalize(vec3(-(hR - hL) / wStep.x, -(hU - hD) / wStep.y, 1.0));
 
@@ -480,45 +499,49 @@ internal class DepthSandGpuSimulator(
                 g.posRadius.y += vel.y * invPlane.y * uDt;
                 g.posRadius.z += vel.z * uDt;
 
-                // Resolve surface collision along 3D surface normal N
-                float signedDist = (g.posRadius.z - surfZ) * surfN.z;
-                if (signedDist <= g.posRadius.w) {
-                    float pen = g.posRadius.w - signedDist;
-                    g.posRadius.x += surfN.x * pen * invPlane.x;
-                    g.posRadius.y += surfN.y * pen * invPlane.y;
-                    g.posRadius.z += surfN.z * pen;
+                if (!detachedSide) {
+                    // Resolve surface collision along 3D surface normal N
+                    float signedDist = (g.posRadius.z - surfZ) * surfN.z;
+                    if (signedDist <= g.posRadius.w) {
+                        float pen = g.posRadius.w - signedDist;
+                        g.posRadius.x += surfN.x * pen * invPlane.x;
+                        g.posRadius.y += surfN.y * pen * invPlane.y;
+                        g.posRadius.z += surfN.z * pen;
 
-                    vec3 deltaW = vec3(
-                        (g.posRadius.x - prevPos[idx].x) * effPlane.x,
-                        (g.posRadius.y - prevPos[idx].y) * effPlane.y,
-                        g.posRadius.z - prevPos[idx].z
-                    );
-                    vec3 tanD = deltaW - dot(deltaW, surfN) * surfN;
-                    float tanMag = length(tanD);
+                        vec3 deltaW = vec3(
+                            (g.posRadius.x - prevPos[idx].x) * effPlane.x,
+                            (g.posRadius.y - prevPos[idx].y) * effPlane.y,
+                            g.posRadius.z - prevPos[idx].z
+                        );
+                        vec3 tanD = deltaW - dot(deltaW, surfN) * surfN;
+                        float tanMag = length(tanD);
 
-                    float normalGrav = max(0.05, -dot(effGrav, surfN));
-                    float normalDisp = max(normalGrav * uDt * uDt, pen);
-                    float muS = clamp(0.36 * uThickness, 0.08, 1.05) * (1.0 + cavity * 2.8);
-                    float muD = clamp(0.22 * uThickness, 0.05, 0.80) * (1.0 + cavity * 2.4);
+                        float normalGrav = max(0.05, -dot(effGrav, surfN));
+                        float normalDisp = max(normalGrav * uDt * uDt, pen);
+                        float muS = clamp(0.36 * uThickness, 0.08, 1.05) * (1.0 + cavity * 2.8);
+                        float muD = clamp(0.22 * uThickness, 0.05, 0.80) * (1.0 + cavity * 2.4);
 
-                    if (tanMag > 1e-6) {
-                        if (tanMag <= muS * normalDisp) {
-                            g.posRadius.xyz = prevPos[idx].xyz;
-                            float prevSigned = (g.posRadius.z - surfZ) * surfN.z;
-                            if (prevSigned < g.posRadius.w) {
-                                g.posRadius.z = surfZ + g.posRadius.w / max(0.25, surfN.z);
+                        if (tanMag > 1e-6) {
+                            if (!sideMode && tanMag <= muS * normalDisp) {
+                                g.posRadius.xyz = prevPos[idx].xyz;
+                                float prevSigned = (g.posRadius.z - surfZ) * surfN.z;
+                                if (prevSigned < g.posRadius.w) {
+                                    g.posRadius.z = surfZ + g.posRadius.w / max(0.25, surfN.z);
+                                }
+                            } else {
+                                float slipScale = max(0.0, 1.0 - (muD * normalDisp) / tanMag);
+                                g.posRadius.x = prevPos[idx].x + tanD.x * slipScale * invPlane.x;
+                                g.posRadius.y = prevPos[idx].y + tanD.y * slipScale * invPlane.y;
+                                g.posRadius.z = prevPos[idx].z + tanD.z * slipScale;
                             }
-                        } else {
-                            float slipScale = max(0.0, 1.0 - (muD * normalDisp) / tanMag);
-                            g.posRadius.x = prevPos[idx].x + tanD.x * slipScale * invPlane.x;
-                            g.posRadius.y = prevPos[idx].y + tanD.y * slipScale * invPlane.y;
-                            g.posRadius.z = prevPos[idx].z + tanD.z * slipScale;
                         }
                     }
                 }
 
-                // Solid walls at [-0.98, 0.98]
-                g.posRadius.xy = clamp(g.posRadius.xy, vec2(-0.98), vec2(0.98));
+                if (!sideMode) {
+                    // Solid walls at [-0.98, 0.98]
+                    g.posRadius.xy = clamp(g.posRadius.xy, vec2(-0.98), vec2(0.98));
+                }
                 grains[idx] = g;
             }
         """
@@ -544,8 +567,8 @@ internal class DepthSandGpuSimulator(
                     nextGrain[idx] = -1;
                     return;
                 }
-                int cx = clamp(int((g.posRadius.x + 1.2) * (64.0 / 2.4)), 0, 63);
-                int cy = clamp(int((g.posRadius.y + 1.2) * (64.0 / 2.4)), 0, 63);
+                int cx = clamp(int((g.posRadius.x + 1.65) * (64.0 / 3.3)), 0, 63);
+                int cy = clamp(int((g.posRadius.y + 1.65) * (64.0 / 3.3)), 0, 63);
                 int cell = cy * 64 + cx;
                 nextGrain[idx] = atomicExchange(cellHead[cell], int(idx));
             }
@@ -582,8 +605,8 @@ internal class DepthSandGpuSimulator(
                 float muS = clamp(0.36 * uThickness, 0.08, 1.05);
                 float muD = clamp(0.22 * uThickness, 0.05, 0.80);
 
-                int cx = clamp(int((g.posRadius.x + 1.2) * (64.0 / 2.4)), 0, 63);
-                int cy = clamp(int((g.posRadius.y + 1.2) * (64.0 / 2.4)), 0, 63);
+                int cx = clamp(int((g.posRadius.x + 1.65) * (64.0 / 3.3)), 0, 63);
+                int cy = clamp(int((g.posRadius.y + 1.65) * (64.0 / 3.3)), 0, 63);
 
                 vec3 totalCorr = vec3(0.0);
                 float count = 0.0;
@@ -663,6 +686,7 @@ internal class DepthSandGpuSimulator(
             uniform int uMaxGrains;
             uniform int uHeightSide;
             uniform sampler2D uHeightTex;
+            uniform int uSideEmissionOnly;
 
             $HEIGHT_SAMPLER_GLSL
 
@@ -674,6 +698,42 @@ internal class DepthSandGpuSimulator(
 
                 vec2 effPlane = max(vec2(0.1), uPlaneScale);
                 g.posRadius.xyz += corr[idx].xyz;
+
+                if (uSideEmissionOnly > 0) {
+                    float sideSign = (g.posRadius.x < 0.0) ? -1.0 : 1.0;
+                    if (abs(g.posRadius.x) > 1.62 || abs(g.posRadius.y) > 1.25 || g.posRadius.z < -0.5 || g.posRadius.z > 1.8) {
+                        float rx = sideSign * (0.86 + g.meta.x * 0.14);
+                        float ry = (fract(sin(float(idx) * 12.9898 + g.meta.y * 78.233) * 43758.5453) * 2.0 - 1.0) * 0.96;
+                        float gz = sampleHeightAndCavity(uHeightTex, uHeightSide, clamp(rx, -1.0, 1.0), ry).x * uDepthStrength * 0.58;
+                        g.posRadius.x = rx;
+                        g.posRadius.y = ry;
+                        g.posRadius.z = gz + g.posRadius.w;
+                        g.meta.w = gz;
+                        g.velGlow.xyz = vec3(sideSign * (0.05 + g.meta.y * 0.06), 0.0, 0.0);
+                        prevPos[idx] = g.posRadius;
+                        grains[idx] = g;
+                        return;
+                    }
+                    if (abs(g.posRadius.x) < 0.99) {
+                        float surfZ = sampleHeightAndCavity(uHeightTex, uHeightSide, clamp(g.posRadius.x, -1.0, 1.0), clamp(g.posRadius.y, -1.0, 1.0)).x * uDepthStrength * 0.58;
+                        g.meta.w = surfZ;
+                        float minZ = surfZ + g.posRadius.w;
+                        if (g.posRadius.z < minZ) {
+                            g.posRadius.z = minZ;
+                        }
+                    }
+                    float invDt = 1.0 / max(0.004, uDt);
+                    vec3 pPrev = prevPos[idx].xyz;
+                    vec3 newVel = vec3(
+                        (g.posRadius.x - pPrev.x) * effPlane.x * invDt,
+                        (g.posRadius.y - pPrev.y) * effPlane.y * invDt,
+                        (g.posRadius.z - pPrev.z) * invDt
+                    );
+                    g.velGlow.xyz = clamp(newVel, vec3(-4.5), vec3(4.5));
+                    grains[idx] = g;
+                    return;
+                }
+
                 g.posRadius.xy = clamp(g.posRadius.xy, vec2(-0.98), vec2(0.98));
 
                 float surfZ = sampleHeightAndCavity(uHeightTex, uHeightSide, g.posRadius.x, g.posRadius.y).x * uDepthStrength * 0.58;

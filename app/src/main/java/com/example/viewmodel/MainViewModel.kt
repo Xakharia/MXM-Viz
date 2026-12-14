@@ -19,6 +19,7 @@ import com.example.model.AudioInputSource
 import com.example.model.BUNDLED_VISUALIZER_VIDEOS
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
@@ -378,10 +379,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return next
     }
 
-    fun setBigVisualizerLyrics(enabled: Boolean) {
+    fun cycleLyricModeOrStyleOnDoubleTap(): LyricDoubleTapAdvance {
+        val current = visualizerConfig.value
+        val adv = current.advanceLyricModeOrStyleOnDoubleTap()
         viewModelScope.launch {
-            repo.updateVisualizerConfig { it.copy(showBigVisualizerLyrics = enabled) }
+            repo.updateVisualizerConfig { cfg ->
+                val next = cfg.advanceLyricModeOrStyleOnDoubleTap()
+                cfg.copy(
+                    lyricEngineStyle = next.engineStyle,
+                    bigLyricAnimation = next.bigLyricAnimation,
+                    modernLyricAnimationStyle = next.modernLyricAnimationStyle
+                )
+            }
         }
+        return adv
     }
 
     fun cycleBigLyricAnimation(): BigLyricAnimation {

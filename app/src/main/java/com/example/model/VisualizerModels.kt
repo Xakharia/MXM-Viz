@@ -10,7 +10,6 @@ enum class VisualizerCategory(val label: String) {
     RADIAL("Radial & Halo"),
     WAVEFORM("Waveform"),
     PARTICLES("Particles"),
-    GEOMETRIC("Geometric"),
     PSYCHEDELIC("Psychedelic"),
     RETRO("Retro 2000s"),
     VIDEO("Video"),
@@ -26,25 +25,21 @@ enum class VisualizerStyle(
     CLASSIC_BARS(0, "Classic Spectrum", VisualizerCategory.SPECTRUM, "64-band segmented LED bars with peak hold"),
     MIRROR_SPECTRUM(1, "Mirror Horizon", VisualizerCategory.SPECTRUM, "Symmetrical center-axis spectrum with glow"),
     LIQUID_CONTOUR(2, "Liquid Contour", VisualizerCategory.SPECTRUM, "Smooth cubic-bezier frequency curve"),
-    CIRCULAR_SPECTRUM(3, "Circular Ring", VisualizerCategory.RADIAL, "360-degree radial spectrum bars"),
-    DUAL_RING(4, "Dual Counter-Ring", VisualizerCategory.RADIAL, "Inner bass ring and outer treble corona"),
-    OSCILLOSCOPE(5, "Neon Oscilloscope", VisualizerCategory.WAVEFORM, "Crisp multi-trace time-domain scope"),
-    RIBBON_FLOW(6, "Harmonic Ribbons", VisualizerCategory.WAVEFORM, "Layered sine-modulated silk waves"),
-    PARTICLE_CONSTELLATION(7, "Constellation", VisualizerCategory.PARTICLES, "Connected nodes reacting to beat transients"),
-    KALEIDOSCOPE(8, "Prism Kaleidoscope", VisualizerCategory.GEOMETRIC, "Symmetric crystalline shards pulsing to audio"),
-    HEX_MATRIX(9, "Hexagon Matrix", VisualizerCategory.GEOMETRIC, "Honeycomb audio-reactive cell grid"),
-    PSYCHEDELIC_PLASMA(10, "Chroma Plasma", VisualizerCategory.PSYCHEDELIC, "Organic interference rings and hue shifts"),
-    WINAMP_PEAK(11, "2000s Peak Meter", VisualizerCategory.RETRO, "Retro green-amber-red segmented VU analyzer"),
-    CRT_PHOSPHOR(12, "CRT Phosphor XY", VisualizerCategory.RETRO, "Vintage Lissajous phase & scanline scope"),
-    PIXEL_MATRIX(13, "Dot Matrix VU", VisualizerCategory.RETRO, "Retro 16x12 hardware LED matrix display"),
-    AUTO_MINIMAL(14, "Auto Horizon", VisualizerCategory.RADIAL, "Low-distraction automotive pulse & horizon"),
-    STEREO_LED_VERTICAL(15, "Stereo LED (Vertical)", VisualizerCategory.RETRO, "Vertical stereo blue LED meter with top 2 red peak LEDs"),
-    STEREO_LED_HORIZONTAL(16, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
-    VFD_STEREO_VU(17, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
-    GOLD_WATTS_VU(18, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
-    VIDEO_BACKGROUND(19, "Video Background", VisualizerCategory.VIDEO, "Fullscreen seamless looped video background"),
-    DEPTH_STAGE(20, "Depth Stage", VisualizerCategory.DEPTH, "OpenGL 3D depth-mapped particle & atmospheric material stage"),
-    GAUSSIAN_3D_SPLAT(21, "Gaussian 3D Splat", VisualizerCategory.DEPTH, "OpenGL 3D volumetric Gaussian splatting from album art depth");
+    OSCILLOSCOPE(3, "Neon Oscilloscope", VisualizerCategory.WAVEFORM, "Crisp multi-trace time-domain scope"),
+    RIBBON_FLOW(4, "Harmonic Ribbons", VisualizerCategory.WAVEFORM, "Layered sine-modulated silk waves"),
+    PARTICLE_CONSTELLATION(5, "Constellation", VisualizerCategory.PARTICLES, "Connected nodes reacting to beat transients"),
+    PSYCHEDELIC_PLASMA(6, "Chroma Plasma", VisualizerCategory.PSYCHEDELIC, "Organic interference rings and hue shifts"),
+    WINAMP_PEAK(7, "2000s Peak Meter", VisualizerCategory.RETRO, "Retro green-amber-red segmented VU analyzer"),
+    CRT_PHOSPHOR(8, "CRT Phosphor XY", VisualizerCategory.RETRO, "Vintage Lissajous phase & scanline scope"),
+    PIXEL_MATRIX(9, "Dot Matrix VU", VisualizerCategory.RETRO, "Retro 16x12 hardware LED matrix display"),
+    AUTO_MINIMAL(10, "Auto Horizon", VisualizerCategory.RADIAL, "Low-distraction automotive pulse & horizon"),
+    STEREO_LED_VERTICAL(11, "Stereo LED (Vertical)", VisualizerCategory.RETRO, "Vertical stereo blue LED meter with top 2 red peak LEDs"),
+    STEREO_LED_HORIZONTAL(12, "Stereo LED (Horizontal)", VisualizerCategory.RETRO, "Horizontal stereo blue LED meter with top 2 red peak LEDs"),
+    VFD_STEREO_VU(13, "Cyan VFD Stereo VU", VisualizerCategory.RETRO, "Cyan & red backlit VFD stereo VU meters (stacked in portrait, side-by-side in landscape)"),
+    GOLD_WATTS_VU(14, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
+    VIDEO_BACKGROUND(15, "Video Background", VisualizerCategory.VIDEO, "Fullscreen seamless looped video background"),
+    DEPTH_STAGE(16, "Depth Stage", VisualizerCategory.DEPTH, "OpenGL 3D depth-mapped particle & atmospheric material stage"),
+    GAUSSIAN_3D_SPLAT(17, "Gaussian 3D Splat", VisualizerCategory.DEPTH, "OpenGL 3D volumetric Gaussian splatting from album art depth");
 
     val isStereoMeter: Boolean
         get() = this == STEREO_LED_VERTICAL ||
@@ -230,6 +225,14 @@ enum class LyricEngineStyle(val label: String) {
     fun next(): LyricEngineStyle = entries[(ordinal + 1) % entries.size]
 }
 
+@Immutable
+data class LyricDoubleTapAdvance(
+    val engineStyle: LyricEngineStyle,
+    val bigLyricAnimation: BigLyricAnimation,
+    val modernLyricAnimationStyle: ModernLyricAnimationStyle,
+    val feedbackLabel: String
+)
+
 enum class CinemaKineticPreset(val label: String) {
     OVERSIZED_CROP_ZOOM("Oversized Crop"),
     CROSS_SLIDE_SPLIT("Cross Slide"),
@@ -287,7 +290,6 @@ enum class WordZoomLevel(
 
 enum class DepthMaterial(val label: String) {
     SAND("Sand"),
-    WATER("Water"),
     FIRE("Fire"),
     SMOKE("Smoke"),
     NONE("None");
@@ -344,12 +346,10 @@ data class VisualizerConfig(
     val depthMaterial: DepthMaterial = DepthMaterial.SAND,
     val depthMaterialOpacity: Float = 0.78f,
     val smokeDensity: Float = 0.72f,
-    val waterRefractionEnabled: Boolean = false,
     val gaussianSplatDensity: Float = 1.0f,
     val stereo3dDepthEnabled: Boolean = true,
     val playerMenuGlassEnabled: Boolean = true,
     val sandPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
-    val waterPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
     val showTrackOverlay: Boolean = true,
@@ -379,7 +379,6 @@ data class VisualizerConfig(
     val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
     val lyricFontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,
     val lyricTransitionEffect: LyricTransitionEffect = LyricTransitionEffect.FLOW,
-    val showBigVisualizerLyrics: Boolean = false,
     val bigLyricAnimation: BigLyricAnimation = BigLyricAnimation.SCROLL_UP,
     val bigLyricColor: BigLyricColorOption = BigLyricColorOption.AUTO,
     val bigLyricTransparencyPercent: Int = 20,
@@ -412,7 +411,6 @@ data class VisualizerConfig(
 
     fun physicsFor(material: DepthMaterial): MaterialPhysicsConfig = when (material) {
         DepthMaterial.SAND -> sandPhysics
-        DepthMaterial.WATER -> waterPhysics
         DepthMaterial.FIRE -> firePhysics
         DepthMaterial.SMOKE -> smokePhysics
         DepthMaterial.NONE -> MaterialPhysicsConfig()
@@ -423,9 +421,65 @@ data class VisualizerConfig(
         transform: (MaterialPhysicsConfig) -> MaterialPhysicsConfig
     ): VisualizerConfig = when (material) {
         DepthMaterial.SAND -> copy(sandPhysics = transform(sandPhysics))
-        DepthMaterial.WATER -> copy(waterPhysics = transform(waterPhysics))
         DepthMaterial.FIRE -> copy(firePhysics = transform(firePhysics))
         DepthMaterial.SMOKE -> copy(smokePhysics = transform(smokePhysics))
         DepthMaterial.NONE -> this
+    }
+
+    /**
+     * Cycles modes within the active lyric style, then advances to the next style:
+     * Classic (6 animations) -> Modern (4 animations) -> Kinetic (single style) -> Classic.
+     */
+    fun advanceLyricModeOrStyleOnDoubleTap(): LyricDoubleTapAdvance = when (lyricEngineStyle) {
+        LyricEngineStyle.CLASSIC -> {
+            val anims = BigLyricAnimation.entries
+            val nextIdx = anims.indexOf(bigLyricAnimation) + 1
+            if (nextIdx < anims.size) {
+                val nextAnim = anims[nextIdx]
+                LyricDoubleTapAdvance(
+                    engineStyle = LyricEngineStyle.CLASSIC,
+                    bigLyricAnimation = nextAnim,
+                    modernLyricAnimationStyle = modernLyricAnimationStyle,
+                    feedbackLabel = "Classic: ${nextAnim.label}"
+                )
+            } else {
+                val firstModern = ModernLyricAnimationStyle.entries.first()
+                LyricDoubleTapAdvance(
+                    engineStyle = LyricEngineStyle.MODERN,
+                    bigLyricAnimation = bigLyricAnimation,
+                    modernLyricAnimationStyle = firstModern,
+                    feedbackLabel = "Modern: ${firstModern.label}"
+                )
+            }
+        }
+        LyricEngineStyle.MODERN -> {
+            val styles = ModernLyricAnimationStyle.entries
+            val nextIdx = styles.indexOf(modernLyricAnimationStyle) + 1
+            if (nextIdx < styles.size) {
+                val nextModern = styles[nextIdx]
+                LyricDoubleTapAdvance(
+                    engineStyle = LyricEngineStyle.MODERN,
+                    bigLyricAnimation = bigLyricAnimation,
+                    modernLyricAnimationStyle = nextModern,
+                    feedbackLabel = "Modern: ${nextModern.label}"
+                )
+            } else {
+                LyricDoubleTapAdvance(
+                    engineStyle = LyricEngineStyle.KINETIC,
+                    bigLyricAnimation = bigLyricAnimation,
+                    modernLyricAnimationStyle = modernLyricAnimationStyle,
+                    feedbackLabel = "Kinetic"
+                )
+            }
+        }
+        LyricEngineStyle.KINETIC -> {
+            val firstClassic = BigLyricAnimation.entries.first()
+            LyricDoubleTapAdvance(
+                engineStyle = LyricEngineStyle.CLASSIC,
+                bigLyricAnimation = firstClassic,
+                modernLyricAnimationStyle = modernLyricAnimationStyle,
+                feedbackLabel = "Classic: ${firstClassic.label}"
+            )
+        }
     }
 }

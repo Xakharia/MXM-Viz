@@ -143,18 +143,31 @@ internal fun DepthStageSettingsSection(
                     onUpdateConfig { it.copy(gaussianSplatDensity = v.coerceIn(0.2f, 1.0f)) }
                 }
             )
-            return@Column
         }
 
-        Text("Material", style = MaterialTheme.typography.bodyMedium)
+        val allowedMaterials = if (config.activeStyle.isGaussianSplat) {
+            listOf(DepthMaterial.SAND, DepthMaterial.SMOKE, DepthMaterial.NONE)
+        } else {
+            DepthMaterial.entries
+        }
+        val activeMat = if (config.depthMaterial in allowedMaterials) {
+            config.depthMaterial
+        } else {
+            DepthMaterial.NONE
+        }
+
+        Text(
+            text = if (config.activeStyle.isGaussianSplat) "Edge Material (Sides Only)" else "Material",
+            style = MaterialTheme.typography.bodyMedium
+        )
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            DepthMaterial.entries.forEach { mat ->
+            allowedMaterials.forEach { mat ->
                 FilterChip(
-                    selected = config.depthMaterial == mat,
+                    selected = activeMat == mat,
                     onClick = { onUpdateConfig { it.copy(depthMaterial = mat) } },
                     label = { Text(mat.label, maxLines = 1) },
                     modifier = Modifier.testTag("${materialTagPrefix}depth_material_${mat.name}")
@@ -162,7 +175,6 @@ internal fun DepthStageSettingsSection(
             }
         }
 
-        val activeMat = config.depthMaterial
         if (activeMat != DepthMaterial.NONE) {
             DepthLabeledSlider(
                 label = "Material Opacity",
@@ -266,34 +278,6 @@ internal fun DepthStageSettingsSection(
                             }
                         }
                     )
-
-                    if (activeMat == DepthMaterial.WATER) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = "Water Refraction",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Bend background artwork beneath liquid waves",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = config.waterRefractionEnabled,
-                                onCheckedChange = { checked ->
-                                    onUpdateConfig { it.copy(waterRefractionEnabled = checked) }
-                                },
-                                modifier = Modifier.testTag("${sliderTagPrefix}water_refraction_switch")
-                            )
-                        }
-                    }
 
                     if (activeMat != DepthMaterial.SAND) {
                         DepthLabeledSlider(

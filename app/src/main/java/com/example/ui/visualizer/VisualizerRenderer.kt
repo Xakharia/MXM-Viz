@@ -454,13 +454,9 @@ fun DrawScope.renderVisualizerFrame(
         VisualizerStyle.CLASSIC_BARS -> drawClassicBars(spec, peaks, palette, intensity)
         VisualizerStyle.MIRROR_SPECTRUM -> drawMirrorSpectrum(spec, palette, intensity, frame.beatIntensity)
         VisualizerStyle.LIQUID_CONTOUR -> drawLiquidContour(spec, palette, intensity, phase)
-        VisualizerStyle.CIRCULAR_SPECTRUM -> drawCircularSpectrum(spec, palette, intensity, phase, frame.beatIntensity)
-        VisualizerStyle.DUAL_RING -> drawDualRing(spec, palette, intensity, phase, frame.bass, frame.treble)
         VisualizerStyle.OSCILLOSCOPE -> drawOscilloscope(frame.waveform, palette, intensity, frame.beatIntensity)
         VisualizerStyle.RIBBON_FLOW -> drawRibbonFlow(spec, frame.waveform, palette, intensity, phase)
         VisualizerStyle.PARTICLE_CONSTELLATION -> drawParticleConstellation(spec, palette, intensity, phase, frame.beatIntensity)
-        VisualizerStyle.KALEIDOSCOPE -> drawKaleidoscope(spec, palette, intensity, phase, frame.rms)
-        VisualizerStyle.HEX_MATRIX -> drawHexMatrix(spec, palette, intensity, phase)
         VisualizerStyle.PSYCHEDELIC_PLASMA -> drawPsychedelicPlasma(spec, palette, intensity, phase, frame.bass)
         VisualizerStyle.WINAMP_PEAK -> drawWinampPeak(spec, peaks, palette, intensity)
         VisualizerStyle.CRT_PHOSPHOR -> drawCrtPhosphor(frame.waveform, palette, intensity, phase)
@@ -643,79 +639,6 @@ private fun DrawScope.drawLiquidContour(
         brush = Brush.horizontalGradient(listOf(palette.primary, palette.secondary, palette.tertiary)),
         style = Stroke(width = 5.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
-}
-
-private fun DrawScope.drawCircularSpectrum(
-    spec: FloatArray,
-    palette: VisualizerPalette,
-    intensity: Float,
-    phase: Float,
-    beat: Float
-) {
-    val center = Offset(size.width / 2f, size.height / 2f)
-    val baseR = min(size.width, size.height) * (0.22f + beat * 0.03f)
-    val maxBar = min(size.width, size.height) * 0.24f
-    val count = 64
-    for (i in 0 until count) {
-        val angle = (i.toFloat() / count) * 2f * PI.toFloat() + phase * 0.35f
-        val mag = (spec[i % spec.size] * intensity).coerceIn(0.05f, 1f)
-        val rOut = baseR + mag * maxBar
-        val p1 = Offset(center.x + cos(angle) * baseR, center.y + sin(angle) * baseR)
-        val p2 = Offset(center.x + cos(angle) * rOut, center.y + sin(angle) * rOut)
-        val c = lerp(palette.primary, palette.secondary, i.toFloat() / count)
-        drawLine(c, p1, p2, strokeWidth = 5.5f, cap = StrokeCap.Round)
-    }
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(palette.primary.copy(alpha = 0.16f + beat * 0.18f), Color.Transparent),
-            center = center,
-            radius = baseR * 1.15f
-        ),
-        radius = baseR * 1.15f,
-        center = center
-    )
-    drawCircle(
-        color = palette.highlight.copy(alpha = 0.28f + beat * 0.35f),
-        radius = baseR * 0.85f,
-        center = center,
-        style = Stroke(width = 3.5f, cap = StrokeCap.Round)
-    )
-}
-
-private fun DrawScope.drawDualRing(
-    spec: FloatArray,
-    palette: VisualizerPalette,
-    intensity: Float,
-    phase: Float,
-    bass: Float,
-    treble: Float
-) {
-    val center = Offset(size.width / 2f, size.height / 2f)
-    val dim = min(size.width, size.height)
-    val innerR = dim * (0.15f + bass * 0.05f)
-    val outerR = dim * (0.31f + treble * 0.04f)
-    val count = 48
-    for (i in 0 until count) {
-        val a1 = (i.toFloat() / count) * 2f * PI.toFloat() + phase * 0.6f
-        val a2 = (i.toFloat() / count) * 2f * PI.toFloat() - phase * 0.45f
-        val bassMag = (spec[i % 16] * intensity).coerceIn(0.04f, 1f) * dim * 0.11f
-        val trebMag = (spec[32 + (i % 32)] * intensity).coerceIn(0.04f, 1f) * dim * 0.14f
-
-        drawLine(
-            color = palette.primary.copy(alpha = 0.90f),
-            start = Offset(center.x + cos(a1) * innerR, center.y + sin(a1) * innerR),
-            end = Offset(center.x + cos(a1) * (innerR + bassMag), center.y + sin(a1) * (innerR + bassMag)),
-            strokeWidth = 5f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = palette.secondary.copy(alpha = 0.90f),
-            start = Offset(center.x + cos(a2) * outerR, center.y + sin(a2) * outerR),
-            end = Offset(center.x + cos(a2) * (outerR + trebMag), center.y + sin(a2) * (outerR + trebMag)),
-            strokeWidth = 4f,
-            cap = StrokeCap.Round
-        )
-    }
 }
 
 private fun DrawScope.drawOscilloscope(

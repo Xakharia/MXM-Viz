@@ -308,40 +308,48 @@ fun AnimatedLyricLineBanner(
                         targetState = lyricText,
                         contentAlignment = Alignment.Center,
                         transitionSpec = {
+                            val exitMs = 170
+                            val enterDelay = 175
+                            val enterMs = 200
                             val anim = when (transitionEffect) {
                                 LyricTransitionEffect.NORMAL -> {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 }
                                 LyricTransitionEffect.SCROLL_UP -> {
-                                    (slideInVertically(tween(420, easing = FastOutSlowInEasing)) { h -> h } +
-                                        fadeIn(tween(320, easing = FastOutSlowInEasing))) togetherWith
-                                        (slideOutVertically(tween(380, easing = FastOutSlowInEasing)) { h -> -h } +
-                                            fadeOut(tween(280, easing = FastOutSlowInEasing)))
+                                    (slideInVertically(
+                                        tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)
+                                    ) { h -> h / 2 } +
+                                        fadeIn(tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing))) togetherWith
+                                        (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } +
+                                            fadeOut(tween(exitMs, easing = FastOutSlowInEasing)))
                                 }
                                 LyricTransitionEffect.SLIDE_RTL -> {
-                                    (slideInHorizontally(tween(360, easing = FastOutSlowInEasing)) { width -> width } +
-                                        fadeIn(tween(240))) togetherWith
-                                        (slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { width -> -width } +
-                                            fadeOut(tween(220)))
+                                    (slideInHorizontally(
+                                        tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)
+                                    ) { width -> width } +
+                                        fadeIn(tween(enterMs, delayMillis = enterDelay))) togetherWith
+                                        (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } +
+                                            fadeOut(tween(exitMs)))
                                 }
                                 LyricTransitionEffect.FLOW -> {
                                     (slideInVertically(
-                                        animationSpec = spring(
-                                            dampingRatio = 0.82f,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
-                                    ) { h -> h / 2 } + fadeIn(tween(360)) + scaleIn(
-                                        initialScale = 0.94f,
-                                        animationSpec = tween(360, easing = FastOutSlowInEasing)
-                                    )) togetherWith (slideOutVertically(tween(300, easing = FastOutSlowInEasing)) { h -> -h / 2 } +
-                                        fadeOut(tween(260)) + scaleOut(
-                                            targetScale = 1.04f,
-                                            animationSpec = tween(260)
-                                        ))
+                                        animationSpec = tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)
+                                    ) { h -> h / 2 } +
+                                        fadeIn(tween(enterMs, delayMillis = enterDelay)) +
+                                        scaleIn(
+                                            initialScale = 0.94f,
+                                            animationSpec = tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)
+                                        )) togetherWith
+                                        (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } +
+                                            fadeOut(tween(exitMs)) +
+                                            scaleOut(
+                                                targetScale = 1.04f,
+                                                animationSpec = tween(exitMs)
+                                            ))
                                 }
                             }
                             anim.using(SizeTransform(clip = true) { _, _ ->
-                                tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                tween(durationMillis = enterDelay + enterMs, easing = FastOutSlowInEasing)
                             })
                         },
                         label = "lyricBannerTransition"

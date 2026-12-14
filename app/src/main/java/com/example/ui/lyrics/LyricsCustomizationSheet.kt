@@ -43,7 +43,6 @@ import com.example.model.BigLyricColorOption
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
-import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.LyricsUiState
 import com.example.model.ModernLyricAnimationStyle
@@ -62,15 +61,11 @@ import kotlin.math.roundToInt
 fun LyricsCustomizationSheet(
     lyricFontSize: LyricFontSize,
     lyricFontFamily: LyricFontFamily,
-    lyricTransitionEffect: LyricTransitionEffect,
-    showBigVisualizerLyrics: Boolean,
     bigLyricAnimation: BigLyricAnimation,
     bigLyricColor: BigLyricColorOption,
     bigLyricTransparencyPercent: Int,
     onSelectFontSize: (LyricFontSize) -> Unit,
     onSelectFontFamily: (LyricFontFamily) -> Unit,
-    onSelectTransitionEffect: (LyricTransitionEffect) -> Unit,
-    onSetBigVisualizerLyrics: (Boolean) -> Unit,
     onSelectBigLyricAnimation: (BigLyricAnimation) -> Unit,
     onSelectBigLyricColor: (BigLyricColorOption) -> Unit,
     onSetBigLyricTransparencyPercent: (Int) -> Unit,
@@ -147,8 +142,6 @@ fun LyricsCustomizationSheet(
         classicWordMode = classicWordMode,
         lyricFontSize = lyricFontSize,
         lyricFontFamily = lyricFontFamily,
-        lyricTransitionEffect = lyricTransitionEffect,
-        showBigVisualizerLyrics = showBigVisualizerLyrics,
         bigLyricAnimation = bigLyricAnimation,
         bigLyricColor = bigLyricColor,
         bigLyricTransparencyPercent = bigLyricTransparencyPercent,
@@ -697,7 +690,7 @@ fun LyricsCustomizationSheet(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "Double-tap the lyric text to cycle Cinematic, Flow, Pixelate & Minimal",
+                        text = "Double-tap the lyric text to cycle styles & animations",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -736,54 +729,29 @@ fun LyricsCustomizationSheet(
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Big Lyrics on Visualizer",
-                    style = MaterialTheme.typography.titleSmall
+                    text = "Classic Stage Position",
+                    style = MaterialTheme.typography.labelLarge
                 )
                 Text(
-                    text = "Hold lyric box to enable • Hold screen center to return",
+                    text = if (hasCustomBigLyricPosition) {
+                        "Custom dragged position saved • Drag text on stage to move"
+                    } else {
+                        "Centered • Drag lyric text on stage to reposition"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Switch(
-                checked = showBigVisualizerLyrics,
-                onCheckedChange = onSetBigVisualizerLyrics,
-                modifier = Modifier.testTag("sheet_big_lyrics_switch")
-            )
-        }
-
-        if (showBigVisualizerLyrics) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            OutlinedButton(
+                onClick = onResetBigLyricPosition,
+                modifier = Modifier.testTag("reset_lyric_position_button")
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Big Lyrics Position",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Text(
-                        text = if (hasCustomBigLyricPosition) {
-                            "Custom dragged position saved • Drag text on stage to move"
-                        } else {
-                            "Centered • Drag big lyric text on stage to reposition"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = onResetBigLyricPosition,
-                    modifier = Modifier.testTag("reset_lyric_position_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CenterFocusStrong,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(" Reset", maxLines = 1)
-                }
+                Icon(
+                    imageVector = Icons.Default.CenterFocusStrong,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(" Reset", maxLines = 1)
             }
         }
 
@@ -865,97 +833,95 @@ fun LyricsCustomizationSheet(
             }
         }
 
-        if (showBigVisualizerLyrics) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Big Lyrics Animation (Double-tap screen center)",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BigLyricAnimation.entries.forEach { anim ->
-                        FilterChip(
-                            selected = bigLyricAnimation == anim,
-                            onClick = { onSelectBigLyricAnimation(anim) },
-                            label = { Text(anim.label) },
-                            modifier = Modifier.testTag("big_anim_chip_${anim.name}")
-                        )
-                    }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Classic Animation (Double-tap lyric text)",
+                style = MaterialTheme.typography.labelLarge
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                BigLyricAnimation.entries.forEach { anim ->
+                    FilterChip(
+                        selected = bigLyricAnimation == anim,
+                        onClick = { onSelectBigLyricAnimation(anim) },
+                        label = { Text(anim.label) },
+                        modifier = Modifier.testTag("big_anim_chip_${anim.name}")
+                    )
                 }
             }
+        }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Big Lyrics Color",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BigLyricColorOption.entries.forEach { option ->
-                        FilterChip(
-                            selected = bigLyricColor == option,
-                            onClick = { onSelectBigLyricColor(option) },
-                            leadingIcon = {
-                                if (option.argbHex != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(option.argbHex))
-                                            .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(Color.White, Color(0xFF00E5FF), Color(0xFF141824))
-                                                )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Classic Lyric Color",
+                style = MaterialTheme.typography.labelLarge
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                BigLyricColorOption.entries.forEach { option ->
+                    FilterChip(
+                        selected = bigLyricColor == option,
+                        onClick = { onSelectBigLyricColor(option) },
+                        leadingIcon = {
+                            if (option.argbHex != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(option.argbHex))
+                                        .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(Color.White, Color(0xFF00E5FF), Color(0xFF141824))
                                             )
-                                            .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(if (option == BigLyricColorOption.AUTO) "Auto (Contrast)" else option.label)
-                            },
-                            modifier = Modifier.testTag("big_color_chip_${option.name}")
-                        )
-                    }
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                                )
+                            }
+                        },
+                        label = {
+                            Text(if (option == BigLyricColorOption.AUTO) "Auto (Contrast)" else option.label)
+                        },
+                        modifier = Modifier.testTag("big_color_chip_${option.name}")
+                    )
                 }
             }
+        }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val clamped = bigLyricTransparencyPercent.coerceIn(0, 85)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Big Lyrics Transparency",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Text(
-                        text = "$clamped% (${100 - clamped}% visible)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("big_transparency_value")
-                    )
-                }
-                Slider(
-                    value = clamped.toFloat(),
-                    onValueChange = { onSetBigLyricTransparencyPercent(it.roundToInt().coerceIn(0, 85)) },
-                    valueRange = 0f..85f,
-                    modifier = Modifier.testTag("big_transparency_slider")
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val clamped = bigLyricTransparencyPercent.coerceIn(0, 85)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Classic Lyric Transparency",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Text(
+                    text = "$clamped% (${100 - clamped}% visible)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("big_transparency_value")
                 )
             }
+            Slider(
+                value = clamped.toFloat(),
+                onValueChange = { onSetBigLyricTransparencyPercent(it.roundToInt().coerceIn(0, 85)) },
+                valueRange = 0f..85f,
+                modifier = Modifier.testTag("big_transparency_slider")
+            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1010,34 +976,6 @@ fun LyricsCustomizationSheet(
             }
         }
 
-        if (!showBigVisualizerLyrics) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Small Lyric Box Effect",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    LyricTransitionEffect.entries.forEach { eff ->
-                        FilterChip(
-                            selected = lyricTransitionEffect == eff,
-                            onClick = { onSelectTransitionEffect(eff) },
-                            label = {
-                                Text(
-                                    text = eff.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1
-                                )
-                            },
-                            modifier = Modifier.testTag("sheet_effect_chip_${eff.name}")
-                        )
-                    }
-                }
-            }
-        }
-
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "Atmospheric Lyric FX",
@@ -1062,36 +1000,6 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("lyric_fx_chip_${fx.name}")
                     )
                 }
-            }
-
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Live FX Preview",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF0A0D14))
-                    .padding(6.dp)
-                    .testTag("lyric_fx_live_preview")
-            ) {
-                AnimatedLyricLineBanner(
-                    lyricText = "Feel the rhythm glow in the dark",
-                    fontSize = LyricFontSize.NORMAL,
-                    transitionEffect = lyricTransitionEffect,
-                    fontFamily = lyricFontFamily,
-                    visualEffect = lyricVisualEffect,
-                    wordMode = classicWordMode,
-                    wordZoomLevel = wordZoomLevel,
-                    wordGapScale = wordGapScale,
-                    onCycleFontSize = {},
-                    onCycleTransitionEffect = {},
-                    containerColor = Color(0xFF0E131D).copy(alpha = 0.85f),
-                    borderColor = Color.White.copy(alpha = 0.14f)
-                )
             }
         }
 

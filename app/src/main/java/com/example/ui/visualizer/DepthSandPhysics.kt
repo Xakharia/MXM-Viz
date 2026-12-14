@@ -23,7 +23,8 @@ internal data class SandPhysicsParams(
     val thickness: Float = 1.0f,
     val amount: Float = 1.0f,
     val refillSpeed: Float = 1.0f,
-    val intensity: Float = 1.0f
+    val intensity: Float = 1.0f,
+    val sideEmissionOnly: Boolean = false
 )
 
 internal class DepthHeightField(
@@ -149,21 +150,34 @@ internal class SandPbdSimulation(
             surfNormalZ[i] = 1f
 
             if (i < initialActive) {
-                // 2D R2 low-discrepancy scatter across the whole image so all grains cover [-0.96, 0.96] evenly
-                val uX = ((0.5 + i * R2_ALPHA1) % 1.0).toFloat()
-                val uY = ((0.5 + i * R2_ALPHA2) % 1.0).toFloat()
-                val jitterX = (s1 - 0.5f) * 0.016f
-                val jitterY = (s2 - 0.5f) * 0.016f
-                val rx = ((uX * 2f - 1f) * 0.96f + jitterX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-                val ry = ((uY * 2f - 1f) * 0.96f + jitterY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-                val gz = heightField.sampleWorldZ(rx, ry, initialParams.depthStrength)
+                val rx: Float
+                val ry: Float
+                val initVx: Float
+                if (initialParams.sideEmissionOnly) {
+                    val sideSign = if ((i and 1) == 0) -1f else 1f
+                    val uEdge = ((0.5 + (i / 2) * R2_ALPHA1) % 1.0).toFloat()
+                    val uY = ((0.5 + (i / 2) * R2_ALPHA2) % 1.0).toFloat()
+                    rx = sideSign * (0.85f + uEdge * 0.24f)
+                    ry = ((uY * 2f - 1f) * 0.96f + (s2 - 0.5f) * 0.016f).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+                    initVx = sideSign * (0.06f + s1 * 0.08f)
+                } else {
+                    // 2D R2 low-discrepancy scatter across the whole image so all grains cover [-0.96, 0.96] evenly
+                    val uX = ((0.5 + i * R2_ALPHA1) % 1.0).toFloat()
+                    val uY = ((0.5 + i * R2_ALPHA2) % 1.0).toFloat()
+                    val jitterX = (s1 - 0.5f) * 0.016f
+                    val jitterY = (s2 - 0.5f) * 0.016f
+                    rx = ((uX * 2f - 1f) * 0.96f + jitterX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+                    ry = ((uY * 2f - 1f) * 0.96f + jitterY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+                    initVx = 0f
+                }
+                val gz = heightField.sampleWorldZ(rx.coerceIn(-1f, 1f), ry.coerceIn(-1f, 1f), initialParams.depthStrength)
                 posX[i] = rx
                 posY[i] = ry
                 posZ[i] = gz + radius[i] + s2 * 0.004f
                 prevX[i] = posX[i]
                 prevY[i] = posY[i]
                 prevZ[i] = posZ[i]
-                velX[i] = 0f
+                velX[i] = initVx
                 velY[i] = 0f
                 velZ[i] = 0f
                 groundZ[i] = gz
@@ -251,15 +265,26 @@ internal class SandPbdSimulation(
             prevZ[i] = posZ[i]
             rippleGlow[i] = max(0f, rippleGlow[i] - dt * 2.8f)
 
-            val cavity = heightField.sampleNormalizedCavity(posX[i], posY[i])
+            val sideMode = params.sideEmissionOnly
+            val detachedSide = sideMode && abs(posX[i]) >= 0.99f
+            val sideSign = if (posX[i] < 0f) -1f else 1f
+            val cavity = if (detachedSide) 0f else heightField.sampleNormalizedCavity(posX[i], posY[i])
             val tiltShield = 1f - cavity * 0.82f
-            val effGx = gWorldX * tiltShield
-            val effGy = gWorldY * tiltShield
-            val effGz = gWorldZ
+            val effGx = if (detachedSide) gWorldX * 0.35f else gWorldX * tiltShield
+            val effGy = if (detachedSide) gWorldY * 0.35f else gWorldY * tiltShield
+            val effGz = if (detachedSide) gWorldZ * 0.10f else gWorldZ
 
-            var vx = velX[i] * velDamp + effGx * dt
-            var vy = velY[i] * velDamp + effGy * dt
-            var vz = velZ[i] * velDamp + effGz * dt
+            var vx = velX[i] * (if (detachedSide) 0.968f else velDamp) + effGx * dt
+            var vy = velY[i] * (if (detachedSide) 0.968f else velDamp) + effGy * dt
+            var vz = velZ[i] * (if (detachedSide) 0.968f else velDamp) + effGz * dt
+
+            if (sideMode) {
+                // Separate horizontally off the left/right image edges and drift outward into open side margins
+                val sepAccel = (0.48f + 0.38f * seed1[i]) * weight
+                vx += sideSign * sepAccel * dt
+                val wave = kotlin.math.sin((posY[i] * 4.5f + seed2[i] * 6.2831f).toDouble()).toFloat()
+                vy += wave * 0.14f * dt
+            }
 
             if (activeRing) {
                 val wx = posX[i] * planeScaleX
@@ -292,7 +317,7 @@ internal class SandPbdSimulation(
             val nz = 1f / normalLen
             surfNormalZ[i] = nz
 
-            val surfZ = heightField.sampleWorldZ(posX[i], posY[i], params.depthStrength)
+            val surfZ = heightField.sampleWorldZ(posX[i].coerceIn(-1f, 1f), posY[i].coerceIn(-1f, 1f), params.depthStrength)
             groundZ[i] = surfZ
 
             // Predict position
@@ -300,51 +325,55 @@ internal class SandPbdSimulation(
             posY[i] += vy * invPlaneY * dt
             posZ[i] += vz * dt
 
-            // Resolve surface collision along the 3D surface normal N
-            val signedDist = (posZ[i] - surfZ) * nz
-            if (signedDist <= radius[i]) {
-                val pen = radius[i] - signedDist
-                posX[i] += nx * pen * invPlaneX
-                posY[i] += ny * pen * invPlaneY
-                posZ[i] += nz * pen
+            // Resolve surface collision along the 3D surface normal N while over the artwork image
+            if (!detachedSide) {
+                val signedDist = (posZ[i] - surfZ) * nz
+                if (signedDist <= radius[i]) {
+                    val pen = radius[i] - signedDist
+                    posX[i] += nx * pen * invPlaneX
+                    posY[i] += ny * pen * invPlaneY
+                    posZ[i] += nz * pen
 
-                val ddx = (posX[i] - prevX[i]) * planeScaleX
-                val ddy = (posY[i] - prevY[i]) * planeScaleY
-                val ddz = posZ[i] - prevZ[i]
+                    val ddx = (posX[i] - prevX[i]) * planeScaleX
+                    val ddy = (posY[i] - prevY[i]) * planeScaleY
+                    val ddz = posZ[i] - prevZ[i]
 
-                val dDotN = ddx * nx + ddy * ny + ddz * nz
-                val tanX = ddx - dDotN * nx
-                val tanY = ddy - dDotN * ny
-                val tanZ = ddz - dDotN * nz
-                val tanMag = sqrt(tanX * tanX + tanY * tanY + tanZ * tanZ)
+                    val dDotN = ddx * nx + ddy * ny + ddz * nz
+                    val tanX = ddx - dDotN * nx
+                    val tanY = ddy - dDotN * ny
+                    val tanZ = ddz - dDotN * nz
+                    val tanMag = sqrt(tanX * tanX + tanY * tanY + tanZ * tanZ)
 
-                val normalGrav = max(0.05f, -(effGx * nx + effGy * ny + effGz * nz))
-                val normalDisp = max(normalGrav * dt * dt, pen)
-                val effMuStatic = muStatic * (1f + cavity * 2.8f)
-                val effMuDynamic = muDynamic * (1f + cavity * 2.4f)
+                    val normalGrav = max(0.05f, -(effGx * nx + effGy * ny + effGz * nz))
+                    val normalDisp = max(normalGrav * dt * dt, pen)
+                    val effMuStatic = muStatic * (1f + cavity * 2.8f)
+                    val effMuDynamic = muDynamic * (1f + cavity * 2.4f)
 
-                if (tanMag > 1e-6f) {
-                    val staticThresh = effMuStatic * normalDisp
-                    if (tanMag <= staticThresh) {
-                        posX[i] = prevX[i]
-                        posY[i] = prevY[i]
-                        posZ[i] = prevZ[i]
-                        val prevSigned = (posZ[i] - surfZ) * nz
-                        if (prevSigned < radius[i]) {
-                            posZ[i] = surfZ + radius[i] / nz
+                    if (tanMag > 1e-6f) {
+                        val staticThresh = effMuStatic * normalDisp
+                        if (tanMag <= staticThresh && !sideMode) {
+                            posX[i] = prevX[i]
+                            posY[i] = prevY[i]
+                            posZ[i] = prevZ[i]
+                            val prevSigned = (posZ[i] - surfZ) * nz
+                            if (prevSigned < radius[i]) {
+                                posZ[i] = surfZ + radius[i] / nz
+                            }
+                        } else {
+                            val slipScale = max(0f, 1f - (effMuDynamic * normalDisp) / tanMag)
+                            posX[i] = prevX[i] + (tanX * slipScale) * invPlaneX
+                            posY[i] = prevY[i] + (tanY * slipScale) * invPlaneY
+                            posZ[i] = prevZ[i] + (tanZ * slipScale)
                         }
-                    } else {
-                        val slipScale = max(0f, 1f - (effMuDynamic * normalDisp) / tanMag)
-                        posX[i] = prevX[i] + (tanX * slipScale) * invPlaneX
-                        posY[i] = prevY[i] + (tanY * slipScale) * invPlaneY
-                        posZ[i] = prevZ[i] + (tanZ * slipScale)
                     }
                 }
             }
 
-            // Solid walls at [-0.98, 0.98]
-            posX[i] = posX[i].coerceIn(-WALL_LIMIT, WALL_LIMIT)
-            posY[i] = posY[i].coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            if (!sideMode) {
+                // Solid walls at [-0.98, 0.98]
+                posX[i] = posX[i].coerceIn(-WALL_LIMIT, WALL_LIMIT)
+                posY[i] = posY[i].coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            }
         }
 
         // 2. Spatial-hash PBD grain-grain collisions + Coulomb pile friction
@@ -372,7 +401,8 @@ internal class SandPbdSimulation(
                                     i, j,
                                     planeScaleX, planeScaleY,
                                     invPlaneX, invPlaneY,
-                                    muStatic, muDynamic, params.depthStrength
+                                    muStatic, muDynamic, params.depthStrength,
+                                    params.sideEmissionOnly
                                 )
                             }
                             j = nextGrain[j]
@@ -382,10 +412,40 @@ internal class SandPbdSimulation(
             }
         }
 
-        // 3. Final solid-wall clamp, height-field re-clamp, and velocity update (zeroing inward wall velocity)
+        // 3. Final wall / side-outflow boundary, height-field re-clamp, and velocity update
         val invDt = 1f / dt
         for (i in 0 until maxGrains) {
             if (state[i] != STATE_ON_STAGE) continue
+
+            if (params.sideEmissionOnly) {
+                val sideSign = if (posX[i] < 0f) -1f else 1f
+                if (abs(posX[i]) > SIDE_OUTFLOW_LIMIT || abs(posY[i]) > 1.25f || posZ[i] < -0.5f || posZ[i] > 1.8f) {
+                    val rx = sideSign * (0.86f + seed1[i] * 0.14f)
+                    val ry = (hash01(i, 409) * 2f - 1f) * 0.96f
+                    val gz = heightField.sampleWorldZ(rx.coerceIn(-1f, 1f), ry, params.depthStrength)
+                    posX[i] = rx
+                    posY[i] = ry
+                    posZ[i] = gz + radius[i]
+                    prevX[i] = rx
+                    prevY[i] = ry
+                    prevZ[i] = posZ[i]
+                    velX[i] = sideSign * (0.05f + seed2[i] * 0.06f)
+                    velY[i] = 0f
+                    velZ[i] = 0f
+                    groundZ[i] = gz
+                    continue
+                }
+                if (abs(posX[i]) < 0.99f) {
+                    val minZ = groundZ[i] + radius[i] / surfNormalZ[i].coerceAtLeast(0.25f)
+                    if (posZ[i] < minZ) {
+                        posZ[i] = minZ
+                    }
+                }
+                velX[i] = ((posX[i] - prevX[i]) * planeScaleX * invDt).coerceIn(-4.5f, 4.5f)
+                velY[i] = ((posY[i] - prevY[i]) * planeScaleY * invDt).coerceIn(-4.5f, 4.5f)
+                velZ[i] = ((posZ[i] - prevZ[i]) * invDt).coerceIn(-4.5f, 4.5f)
+                continue
+            }
 
             posX[i] = posX[i].coerceIn(-WALL_LIMIT, WALL_LIMIT)
             posY[i] = posY[i].coerceIn(-WALL_LIMIT, WALL_LIMIT)
@@ -420,7 +480,8 @@ internal class SandPbdSimulation(
         invPlaneY: Float,
         muStatic: Float,
         muDynamic: Float,
-        depthStrength: Float
+        depthStrength: Float,
+        sideEmissionOnly: Boolean
     ) {
         val dxW = (posX[i] - posX[j]) * planeScaleX
         val dyW = (posY[i] - posY[j]) * planeScaleY
@@ -451,12 +512,14 @@ internal class SandPbdSimulation(
         val corrX = nx * halfPen * invPlaneX
         val corrY = ny * halfPen * invPlaneY
         val corrZ = nz * halfPen
+        val clampLimX = if (sideEmissionOnly) SIDE_OUTFLOW_LIMIT else WALL_LIMIT
+        val clampLimY = if (sideEmissionOnly) 1.24f else WALL_LIMIT
 
-        posX[i] = (posX[i] + corrX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-        posY[i] = (posY[i] + corrY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+        posX[i] = (posX[i] + corrX).coerceIn(-clampLimX, clampLimX)
+        posY[i] = (posY[i] + corrY).coerceIn(-clampLimY, clampLimY)
         posZ[i] += corrZ
-        posX[j] = (posX[j] - corrX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-        posY[j] = (posY[j] - corrY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+        posX[j] = (posX[j] - corrX).coerceIn(-clampLimX, clampLimX)
+        posY[j] = (posY[j] - corrY).coerceIn(-clampLimY, clampLimY)
         posZ[j] -= corrZ
 
         // Inter-grain Coulomb friction
@@ -475,16 +538,16 @@ internal class SandPbdSimulation(
             } else {
                 (muDynamic * pen / tanLen).coerceAtMost(0.38f)
             }
-            posX[i] = (posX[i] - tanX * frictionFactor * invPlaneX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-            posY[i] = (posY[i] - tanY * frictionFactor * invPlaneY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            posX[i] = (posX[i] - tanX * frictionFactor * invPlaneX).coerceIn(-clampLimX, clampLimX)
+            posY[i] = (posY[i] - tanY * frictionFactor * invPlaneY).coerceIn(-clampLimY, clampLimY)
             posZ[i] -= tanZ * frictionFactor
-            posX[j] = (posX[j] + tanX * frictionFactor * invPlaneX).coerceIn(-WALL_LIMIT, WALL_LIMIT)
-            posY[j] = (posY[j] + tanY * frictionFactor * invPlaneY).coerceIn(-WALL_LIMIT, WALL_LIMIT)
+            posX[j] = (posX[j] + tanX * frictionFactor * invPlaneX).coerceIn(-clampLimX, clampLimX)
+            posY[j] = (posY[j] + tanY * frictionFactor * invPlaneY).coerceIn(-clampLimY, clampLimY)
             posZ[j] += tanZ * frictionFactor
         }
 
-        groundZ[i] = heightField.sampleWorldZ(posX[i], posY[i], depthStrength)
-        groundZ[j] = heightField.sampleWorldZ(posX[j], posY[j], depthStrength)
+        groundZ[i] = heightField.sampleWorldZ(posX[i].coerceIn(-1f, 1f), posY[i].coerceIn(-1f, 1f), depthStrength)
+        groundZ[j] = heightField.sampleWorldZ(posX[j].coerceIn(-1f, 1f), posY[j].coerceIn(-1f, 1f), depthStrength)
     }
 
     private fun rebuildSpatialHash() {
@@ -545,11 +608,12 @@ internal class SandPbdSimulation(
         const val STATE_POOLED = 0
         const val STATE_ON_STAGE = 1
         const val WALL_LIMIT = 0.98f
+        const val SIDE_OUTFLOW_LIMIT = 1.62f
 
         private const val BASE_GRAVITY_ACCEL = 3.25f
         private const val GRID_DIM = 64
         private const val GRID_CELL_COUNT = GRID_DIM * GRID_DIM
-        private const val HASH_HALF_EXTENT = 1.2f
+        private const val HASH_HALF_EXTENT = 1.65f
         private const val HASH_INV_CELL = GRID_DIM / (HASH_HALF_EXTENT * 2f)
 
         // Plastic constant 2D R2 low-discrepancy constants for uniform whole-image grain scatter
@@ -591,6 +655,7 @@ internal class DepthSandCpuWorker(
     private var pendingResetNonce = -1
 
     private var appliedResetNonce = -1
+    private var appliedSideEmissionOnly: Boolean? = null
 
     @Volatile
     private var pendingHeightField: DepthHeightField? = null
@@ -703,8 +768,9 @@ internal class DepthSandCpuWorker(
             val params = latestParams
             var forcePublish = false
             val resetNonce = pendingResetNonce
-            if (resetNonce != appliedResetNonce) {
+            if (resetNonce != appliedResetNonce || appliedSideEmissionOnly != params.sideEmissionOnly) {
                 appliedResetNonce = resetNonce
+                appliedSideEmissionOnly = params.sideEmissionOnly
                 pendingKickStrength = 0f
                 pendingSnareStrength = 0f
                 sim.reset(params)

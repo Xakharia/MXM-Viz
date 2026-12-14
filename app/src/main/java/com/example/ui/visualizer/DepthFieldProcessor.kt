@@ -23,6 +23,7 @@ import java.nio.ShortBuffer
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -83,6 +84,10 @@ internal object DepthTiltController {
     var autoMotionBlend: Float = 0f
         private set
 
+    @Volatile
+    var userZoom: Float = 1.0f
+        private set
+
     private var hasPrevRawTilt = false
     private var prevSensorX = 0f
     private var prevSensorY = 0f
@@ -93,6 +98,15 @@ internal object DepthTiltController {
     fun addDragDelta(dxNorm: Float, dyNorm: Float) {
         dragTiltX = (dragTiltX + dxNorm * 1.35f).coerceIn(-0.55f, 0.55f)
         dragTiltY = (dragTiltY - dyNorm * 1.25f).coerceIn(-0.48f, 0.48f)
+    }
+
+    fun addZoomScale(scaleFactor: Float) {
+        if (!scaleFactor.isFinite() || scaleFactor <= 0f) return
+        userZoom = (userZoom * scaleFactor).coerceIn(0.55f, 2.60f)
+    }
+
+    fun resetZoom() {
+        userZoom = 1.0f
     }
 
     fun markMultiTouchActive() {
@@ -208,15 +222,19 @@ internal object DepthTiltController {
 }
 
 /**
- * Intercepts two-finger drag gestures on the stage surface to tilt the 3D Depth camera
- * while leaving single-finger swipes (style cycling / volume gestures) untouched.
+ * Intercepts two-finger drag and optional pinch-zoom gestures on the stage surface
+ * to tilt/zoom the 3D Depth & Gaussian camera while leaving single-finger swipes untouched.
  */
-fun Modifier.depthTwoFingerTiltGesture(enabled: Boolean): Modifier {
+fun Modifier.depthTwoFingerTiltGesture(
+    enabled: Boolean,
+    enablePinchZoom: Boolean = false
+): Modifier {
     if (!enabled) return this
-    return this.pointerInput(Unit) {
+    return this.pointerInput(enablePinchZoom) {
         awaitPointerEventScope {
             var prevCenterX = 0f
             var prevCenterY = 0f
+            var prevSpan = 0f
             var trackingTwoFingers = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -231,6 +249,10 @@ fun Modifier.depthTwoFingerTiltGesture(enabled: Boolean): Modifier {
                     }
                     val cx = sumX / pressed.size
                     val cy = sumY / pressed.size
+                    val span = hypot(
+                        pressed[1].position.x - pressed[0].position.x,
+                        pressed[1].position.y - pressed[0].position.y
+                    )
                     if (trackingTwoFingers) {
                         val w = size.width.coerceAtLeast(1).toFloat()
                         val h = size.height.coerceAtLeast(1).toFloat()
@@ -239,9 +261,16 @@ fun Modifier.depthTwoFingerTiltGesture(enabled: Boolean): Modifier {
                         if (abs(dxNorm) < 0.25f && abs(dyNorm) < 0.25f) {
                             DepthTiltController.addDragDelta(dxNorm, dyNorm)
                         }
+                        if (enablePinchZoom && prevSpan > 18f && span > 18f) {
+                            val ratio = (span / prevSpan).coerceIn(0.85f, 1.18f)
+                            if (abs(ratio - 1f) > 0.002f) {
+                                DepthTiltController.addZoomScale(ratio)
+                            }
+                        }
                     }
                     prevCenterX = cx
                     prevCenterY = cy
+                    prevSpan = span
                     trackingTwoFingers = true
                     for (p in pressed) {
                         p.consume()
@@ -250,6 +279,7 @@ fun Modifier.depthTwoFingerTiltGesture(enabled: Boolean): Modifier {
                     if (trackingTwoFingers) {
                         DepthTiltController.markMultiTouchActive()
                     }
+                    prevSpan = 0f
                     trackingTwoFingers = false
                 }
             }
@@ -326,18 +356,6 @@ internal data class DepthSandMesh(
     val grainCount: Int,
     val floatsPerGrain: Int,
     val vertexBuffer: FloatBuffer
-)
-
-/**
- * Independent top-layer transparent triangle mesh for Water surface in front of the image.
- */
-internal data class DepthWaterMesh(
-    val side: Int,
-    val vertexCount: Int,
-    val indexCount: Int,
-    val floatsPerVertex: Int,
-    val vertexBuffer: FloatBuffer,
-    val indexBuffer: ShortBuffer
 )
 
 internal class DepthAdaptiveQuality {
@@ -445,8 +463,6 @@ internal object DepthFieldProcessor {
     const val IMAGE_FLOATS_PER_VERTEX = 5 // nx, ny, u, v, depth
     const val SAND_GRID_SIDE = 140 // 19,600 grains across 4 strata
     const val SAND_FLOATS_PER_VERTEX = 5 // nx, ny, depth, seed1, seed2
-    const val WATER_GRID_SIDE = 80
-    const val WATER_FLOATS_PER_VERTEX = 4 // nx, ny, baseDepth, seed
 
     /**
      * Computes planeScale so the image quad just covers the perspective viewport
@@ -691,72 +707,6 @@ internal object DepthFieldProcessor {
             grainCount = total,
             floatsPerGrain = SAND_FLOATS_PER_VERTEX,
             vertexBuffer = vb
-        )
-    }
-
-    /**
-     * Builds the independent transparent Water surface grid floating in front of the image.
-     */
-    fun buildWaterSurfaceMesh(gridSide: Int = WATER_GRID_SIDE): DepthWaterMesh {
-        val side = gridSide.coerceIn(24, 128)
-        val total = side * side
-        val vertices = FloatArray(total * WATER_FLOATS_PER_VERTEX)
-        var ptr = 0
-        for (y in 0 until side) {
-            val v = y / (side - 1f)
-            val ny = 1f - v * 2f
-            for (x in 0 until side) {
-                val u = x / (side - 1f)
-                val nx = u * 2f - 1f
-                val distSq = nx * nx + ny * ny
-                val dome = exp((-distSq * 0.8f).toDouble()).toFloat()
-                vertices[ptr++] = nx
-                vertices[ptr++] = ny
-                vertices[ptr++] = dome
-                vertices[ptr++] = hashSeed01(x, y)
-            }
-        }
-
-        val cells = side - 1
-        val indexCount = cells * cells * 6
-        val indices = ShortArray(indexCount)
-        var iPtr = 0
-        for (y in 0 until cells) {
-            val rowA = y * side
-            val rowB = (y + 1) * side
-            for (x in 0 until cells) {
-                val tl = (rowA + x).toShort()
-                val tr = (rowA + x + 1).toShort()
-                val bl = (rowB + x).toShort()
-                val br = (rowB + x + 1).toShort()
-                indices[iPtr++] = tl
-                indices[iPtr++] = bl
-                indices[iPtr++] = tr
-                indices[iPtr++] = tr
-                indices[iPtr++] = bl
-                indices[iPtr++] = br
-            }
-        }
-
-        val vb = ByteBuffer.allocateDirect(vertices.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .put(vertices)
-        vb.position(0)
-
-        val ib = ByteBuffer.allocateDirect(indices.size * 2)
-            .order(ByteOrder.nativeOrder())
-            .asShortBuffer()
-            .put(indices)
-        ib.position(0)
-
-        return DepthWaterMesh(
-            side = side,
-            vertexCount = total,
-            indexCount = indexCount,
-            floatsPerVertex = WATER_FLOATS_PER_VERTEX,
-            vertexBuffer = vb,
-            indexBuffer = ib
         )
     }
 

@@ -376,6 +376,8 @@ private class UnifiedGlRenderThread(
 
     private var uploadedAlbumVersion = -1L
     private var hasAlbumTexture = false
+    private var albumTexWidth = 1
+    private var albumTexHeight = 1
     private var albumTextureId = 0
     private var audioTextureId = 0
     private var quadVboId = 0
@@ -701,8 +703,12 @@ private class UnifiedGlRenderThread(
         val bmp = pendingAlbumBitmap
         if (bmp != null && !bmp.isRecycled) {
             GlUtils.uploadBitmapToTexture(albumTextureId, bmp)
+            albumTexWidth = bmp.width.coerceAtLeast(1)
+            albumTexHeight = bmp.height.coerceAtLeast(1)
             hasAlbumTexture = true
         } else {
+            albumTexWidth = 1
+            albumTexHeight = 1
             hasAlbumTexture = false
         }
         uploadedAlbumVersion = ver
@@ -762,18 +768,22 @@ private class UnifiedGlRenderThread(
         GLES20.glClearColor(snap.bgRed, snap.bgGreen, snap.bgBlue, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-        // Optional album art backdrop inside GL
+        // Optional album art backdrop inside GL (fit-to-screen, centered)
         if (snap.config.showAlbumArtBg &&
             hasAlbumTexture &&
             !snap.config.useOledBlackBg &&
             style.supportsAlbumArtBackdrop
         ) {
+            val viewAspect = w.toFloat() / h.toFloat().coerceAtLeast(1f)
+            val artAspect = albumTexWidth.toFloat() / albumTexHeight.toFloat().coerceAtLeast(1f)
+            val fitScaleX = if (artAspect >= viewAspect) 1f else (artAspect / viewAspect).coerceIn(0.15f, 1f)
+            val fitScaleY = if (artAspect >= viewAspect) (viewAspect / artAspect).coerceIn(0.15f, 1f) else 1f
             GLES20.glUseProgram(blitProgramId)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, albumTextureId)
             GLES20.glUniform1i(blitTexLoc, 0)
             GLES20.glUniform1f(blitAlphaLoc, 0.20f)
-            GLES20.glUniform2f(blitScaleLoc, 1f, 1f)
+            GLES20.glUniform2f(blitScaleLoc, fitScaleX, fitScaleY)
             GLES20.glUniform2f(blitOffsetLoc, 0f, 0f)
             GlUtils.drawTexturedQuad(quadVboId, blitPosLoc, quadVaoId)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)

@@ -343,42 +343,7 @@ internal object UnifiedGlShaders {
                     col = mix(col, mix(c, uHighlight, 0.45), clamp(line + glowLine, 0.0, 1.0));
                     alpha = max(alpha, clamp(line + glowLine * 0.7, 0.0, 1.0));
                 } else if (uStyleIndex == 3) {
-                    // 3: Circular Ring
-                    float r = length(centered);
-                    float ang = atan(centered.y, centered.x);
-                    float normA = fract((ang - uPhase * 0.35) / TAU + 1.0);
-                    float slice = floor(normA * 64.0) / 64.0;
-                    float localA = abs(fract(normA * 64.0) - 0.5);
-                    float mag = max(0.04, sampleSpec(slice));
-                    float baseR = 0.21 + uBeat * 0.03;
-                    float outerR = baseR + mag * 0.24;
-                    if (r >= baseR && r <= outerR && localA < 0.34) {
-                        col = paletteColor(slice);
-                        alpha = (1.0 - smoothstep(0.24, 0.34, localA)) * 0.95;
-                    }
-                    float ring = exp(-abs(r - baseR * 0.86) * 210.0);
-                    col += uHighlight * ring * (0.45 + uBeat * 0.55);
-                    alpha = max(alpha, ring * 0.8);
-                } else if (uStyleIndex == 4) {
-                    // 4: Dual Counter-Ring
-                    float r = length(centered);
-                    float ang = atan(centered.y, centered.x);
-                    float nA1 = fract((ang - uPhase * 0.6) / TAU + 1.0);
-                    float nA2 = fract((ang + uPhase * 0.45) / TAU + 1.0);
-                    float innerR = 0.14 + uBass * 0.05;
-                    float mag1 = sampleSpec(fract(floor(nA1 * 48.0) / 192.0)) * 0.12;
-                    float outerR = 0.30 + uTreble * 0.04;
-                    float mag2 = sampleSpec(0.5 + fract(floor(nA2 * 48.0) / 96.0) * 0.5) * 0.14;
-                    if (r >= innerR && r <= innerR + mag1 && abs(fract(nA1 * 48.0) - 0.5) < 0.32) {
-                        col = uPrimary;
-                        alpha = 0.92;
-                    }
-                    if (r >= outerR && r <= outerR + mag2 && abs(fract(nA2 * 48.0) - 0.5) < 0.30) {
-                        col = uSecondary;
-                        alpha = max(alpha, 0.92);
-                    }
-                } else if (uStyleIndex == 5) {
-                    // 5: Neon Oscilloscope
+                    // 3: Neon Oscilloscope
                     float w1 = 0.5 + sampleWave128(uv.x) * 0.35;
                     float w2 = 0.5 + sampleWave128(uv.x) * 0.19;
                     float d1 = abs(uv.y - w1);
@@ -388,8 +353,8 @@ internal object UnifiedGlShaders {
                     float trace2 = exp(-d2 * 140.0) * 0.55;
                     col = uSecondary * trace2 + mix(uPrimary, uHighlight, trace1) * (trace1 + glow1);
                     alpha = clamp(trace1 + glow1 + trace2, 0.0, 1.0);
-                } else if (uStyleIndex == 6) {
-                    // 6: Harmonic Ribbons
+                } else if (uStyleIndex == 4) {
+                    // 4: Harmonic Ribbons
                     float env = sin(uv.x * PI);
                     float wf = sampleWave128(uv.x) * 0.13;
                     for (int l = 0; l < 4; l++) {
@@ -402,8 +367,8 @@ internal object UnifiedGlShaders {
                         col += rc * line * (0.85 - lf * 0.14);
                         alpha = max(alpha, line * (0.85 - lf * 0.14));
                     }
-                } else if (uStyleIndex == 7) {
-                    // 7: Particle Constellation
+                } else if (uStyleIndex == 5) {
+                    // 5: Particle Constellation
                     float minD = 999.0;
                     vec3 acc = vec3(0.0);
                     for (int i = 0; i < 18; i++) {
@@ -422,37 +387,8 @@ internal object UnifiedGlShaders {
                     }
                     col = acc;
                     alpha = clamp(length(acc), 0.0, 1.0);
-                } else if (uStyleIndex == 8) {
-                    // 8: Prism Kaleidoscope
-                    float r = length(centered);
-                    float ang = atan(centered.y, centered.x) - uPhase * 0.5;
-                    float seg = 12.0;
-                    float sector = abs(fract(ang / TAU * seg) - 0.5) * 2.0;
-                    float idx = floor(fract(ang / TAU) * seg) / seg;
-                    float mag = sampleSpec(idx);
-                    float maxR = 0.44 * (0.32 + mag * 0.62 + uBeat * 0.14);
-                    float edge = abs(r - maxR * (1.0 - sector * 0.35));
-                    float fill = (r < maxR * (1.0 - sector * 0.35)) ? 0.36 : 0.0;
-                    float stroke = exp(-edge * 130.0);
-                    vec3 c = paletteColor(idx);
-                    col = c * (fill + stroke);
-                    alpha = clamp(fill + stroke, 0.0, 0.95);
-                } else if (uStyleIndex == 9) {
-                    // 9: Hexagon Matrix
-                    vec2 grid = centered * 6.5;
-                    vec2 cell = floor(grid);
-                    vec2 f = fract(grid) - 0.5;
-                    float cellHash = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
-                    float mag = clamp(sampleSpec(cellHash), 0.08, 1.0);
-                    vec2 p = abs(f);
-                    float hexD = max(p.x * 0.866025 + p.y * 0.5, p.y);
-                    float targetR = 0.42 * (0.45 + mag * 0.55);
-                    float stroke = exp(-abs(hexD - targetR) * 65.0);
-                    float fill = hexD < targetR ? (0.14 + mag * 0.54) : 0.0;
-                    col = mix(uSecondary, uPrimary, mag) * (fill + stroke);
-                    alpha = clamp(fill + stroke, 0.0, 0.95);
-                } else if (uStyleIndex == 10) {
-                    // 10: Chroma Plasma
+                } else if (uStyleIndex == 6) {
+                    // 6: Chroma Plasma
                     vec3 acc = vec3(0.0);
                     for (int i = 0; i < 6; i++) {
                         float fi = float(i);
@@ -466,8 +402,8 @@ internal object UnifiedGlShaders {
                     }
                     col = acc;
                     alpha = clamp(length(acc) * 0.9, 0.0, 0.95);
-                } else if (uStyleIndex == 11) {
-                    // 11: Winamp Peak Meter
+                } else if (uStyleIndex == 7) {
+                    // 7: Winamp Peak Meter
                     float cols = 24.0;
                     float segs = 16.0;
                     float cid = floor(uv.x * cols);
@@ -485,8 +421,8 @@ internal object UnifiedGlShaders {
                         col = activeSeg ? sCol : sCol * 0.12;
                         alpha = activeSeg ? 0.96 : 0.45;
                     }
-                } else if (uStyleIndex == 12) {
-                    // 12: CRT Phosphor XY
+                } else if (uStyleIndex == 8) {
+                    // 8: CRT Phosphor XY
                     float cs = cos(uPhase * 0.4);
                     float sn = sin(uPhase * 0.4);
                     float bestD = 999.0;
@@ -503,8 +439,8 @@ internal object UnifiedGlShaders {
                     float scan = 0.86 + 0.14 * sin(uv.y * uResolution.y * 0.75);
                     col = (vec3(0.72, 0.96, 0.79) * core + vec3(0.0, 1.0, 0.40) * halo) * scan;
                     alpha = clamp(core + halo, 0.0, 1.0);
-                } else if (uStyleIndex == 13) {
-                    // 13: Dot Matrix VU
+                } else if (uStyleIndex == 9) {
+                    // 9: Dot Matrix VU
                     float cols = 16.0;
                     float rows = 12.0;
                     float cid = floor(uv.x * cols);
@@ -522,8 +458,8 @@ internal object UnifiedGlShaders {
                         col = c * 0.12;
                         alpha = (d < 0.32) ? 0.25 : 0.0;
                     }
-                } else if (uStyleIndex == 14) {
-                    // 14: Auto Horizon
+                } else if (uStyleIndex == 10) {
+                    // 10: Auto Horizon
                     float env = sin(uv.x * PI);
                     float specY = 0.55 - sampleSpec(uv.x) * 0.25 * env;
                     float d = abs(uv.y - specY);
@@ -532,8 +468,8 @@ internal object UnifiedGlShaders {
                     float orb = exp(-orbD * orbD * 18.0) * (0.28 + uBass * 0.45);
                     col = mix(uPrimary, uSecondary, uv.x) * line + uPrimary * orb;
                     alpha = clamp(line + orb, 0.0, 1.0);
-                } else if (uStyleIndex == 15) {
-                    // 15: Stereo LED Vertical (with 3D depth parallax & tilting drop shadows)
+                } else if (uStyleIndex == 11) {
+                    // 11: Stereo LED Vertical (with 3D depth parallax & tilting drop shadows)
                     vec2 shift = (uv - 0.5) + uStereoTilt * 0.03 * uStereo3d;
                     vec2 p = shift * vec2(aspect, 1.0);
                     float colW = 0.14 * min(aspect, 1.0);
@@ -579,8 +515,8 @@ internal object UnifiedGlShaders {
                             }
                         }
                     }
-                } else if (uStyleIndex == 16) {
-                    // 16: Stereo LED Horizontal (with 3D depth parallax & tilting drop shadows)
+                } else if (uStyleIndex == 12) {
+                    // 12: Stereo LED Horizontal (with 3D depth parallax & tilting drop shadows)
                     vec2 shift = (uv - 0.5) + uStereoTilt * 0.03 * uStereo3d;
                     vec2 p = shift * vec2(aspect, 1.0);
                     float meterHalfW = 0.36 * aspect;

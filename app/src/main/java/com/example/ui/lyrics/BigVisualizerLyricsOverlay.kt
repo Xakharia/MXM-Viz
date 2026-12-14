@@ -6,12 +6,14 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -224,7 +227,8 @@ fun BigVisualizerLyricsOverlay(
     playback: PlaybackMetadata = PlaybackMetadata(),
     syncOffsetMs: Long = 0L,
     isSyncedLyrics: Boolean = true,
-    onUpdatePosition: ((Float, Float) -> Unit)? = null
+    onUpdatePosition: ((Float, Float) -> Unit)? = null,
+    onDoubleTapLyric: (() -> Unit)? = null
 ) {
     val clockProvider = rememberSyncedLyricClockMs(playback, syncOffsetMs)
 
@@ -386,25 +390,27 @@ fun BigVisualizerLyricsOverlay(
 
         val activeAnchorY = if (config.bigLyricAnimation == BigLyricAnimation.TOP_ZOOM_SCROLL) topAnchorY else 0f
 
+        val dragModifier = Modifier
+            .pointerInput(widthPx, heightPx, onUpdatePosition) {
+                detectDragGestures(
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragFracX = (dragFracX + dragAmount.x / widthPx).coerceIn(-0.42f, 0.42f)
+                        dragFracY = (dragFracY + dragAmount.y / heightPx).coerceIn(-0.42f, 0.42f)
+                    },
+                    onDragEnd = { onUpdatePosition?.invoke(dragFracX, dragFracY) },
+                    onDragCancel = { onUpdatePosition?.invoke(dragFracX, dragFracY) }
+                )
+            }
+            .testTag("big_lyric_draggable_container")
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     translationX = dragFracX * widthPx
                     translationY = dragFracY * heightPx
-                }
-                .pointerInput(widthPx, heightPx, onUpdatePosition) {
-                    detectDragGestures(
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            dragFracX = (dragFracX + dragAmount.x / widthPx).coerceIn(-0.42f, 0.42f)
-                            dragFracY = (dragFracY + dragAmount.y / heightPx).coerceIn(-0.42f, 0.42f)
-                        },
-                        onDragEnd = { onUpdatePosition?.invoke(dragFracX, dragFracY) },
-                        onDragCancel = { onUpdatePosition?.invoke(dragFracX, dragFracY) }
-                    )
-                }
-                .testTag("big_lyric_draggable_container"),
+                },
             contentAlignment = Alignment.Center
         ) {
             if (activeText.isNotBlank()) {
@@ -429,14 +435,16 @@ fun BigVisualizerLyricsOverlay(
                     }
                 }
 
+                val hasOutgoing = !outgoingText.isNullOrBlank() && progressProvider() < 0.99f
                 // Active line only (no persistent previous or next context lines)
-                if (!outgoingText.isNullOrBlank() && progressProvider() < 0.99f) {
+                if (hasOutgoing) {
                     val outgoingTag = if (config.bigLyricAnimation == BigLyricAnimation.TOP_ZOOM_SCROLL) {
                         "big_lyric_zoomed_out_previous"
                     } else null
                     AnimatedBigLyricTextInstance(
                         text = outgoingText,
                         isIncoming = false,
+                        hasOutgoing = true,
                         progressProvider = progressProvider,
                         animation = config.bigLyricAnimation,
                         fontFamily = config.lyricFontFamily,
@@ -465,6 +473,7 @@ fun BigVisualizerLyricsOverlay(
                 AnimatedBigLyricTextInstance(
                     text = activeText,
                     isIncoming = true,
+                    hasOutgoing = hasOutgoing,
                     progressProvider = progressProvider,
                     animation = config.bigLyricAnimation,
                     fontFamily = config.lyricFontFamily,
@@ -481,7 +490,9 @@ fun BigVisualizerLyricsOverlay(
                     heightPx = heightPx,
                     slotOffsetPx = slotOffsetPx,
                     topAnchorY = topAnchorY,
-                    isPrimaryTag = true
+                    isPrimaryTag = true,
+                    dragModifier = dragModifier,
+                    onDoubleTapLyric = onDoubleTapLyric
                 )
             }
         }
@@ -492,6 +503,7 @@ fun BigVisualizerLyricsOverlay(
 private fun AnimatedBigLyricTextInstance(
     text: String,
     isIncoming: Boolean,
+    hasOutgoing: Boolean,
     progressProvider: () -> Float,
     animation: BigLyricAnimation,
     fontFamily: LyricFontFamily,
@@ -509,7 +521,9 @@ private fun AnimatedBigLyricTextInstance(
     isPrimaryTag: Boolean,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
-    customTag: String? = null
+    customTag: String? = null,
+    dragModifier: Modifier = Modifier,
+    onDoubleTapLyric: (() -> Unit)? = null
 ) {
     val isRtl = remember(text) { containsRtlScript(text) }
     val composeFont = fontFamily.toComposeFontFamily()
@@ -528,9 +542,15 @@ private fun AnimatedBigLyricTextInstance(
     )
 
     val applyLayerTransform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
-        val p = progressProvider().coerceIn(0f, 1f)
-        val ease = FastOutSlowInEasing.transform(p)
-        val easeOut = 1f - (1f - p).pow(3)
+        val rawP = progressProvider().coerceIn(0f, 1f)
+        val exitCutoff = 0.46f
+        val localP = when {
+            !hasOutgoing -> rawP
+            !isIncoming -> (rawP / exitCutoff).coerceIn(0f, 1f)
+            else -> ((rawP - exitCutoff) / (1f - exitCutoff)).coerceIn(0f, 1f)
+        }
+        val ease = FastOutSlowInEasing.transform(localP)
+        val easeOut = 1f - (1f - localP).pow(3)
 
         var alphaVal = 1f
         var scaleXVal = 1f
@@ -540,102 +560,112 @@ private fun AnimatedBigLyricTextInstance(
         var rotZ = 0f
         var rotX = 0f
 
-        when (animation) {
-            BigLyricAnimation.SCROLL_UP -> {
-                if (isIncoming) {
-                    transY = slotOffsetPx * 0.48f * (1f - ease)
-                    val s = 0.92f + 0.08f * ease
-                    scaleXVal = s
-                    scaleYVal = s
-                    alphaVal = (p * 1.55f).coerceIn(0f, 1f)
-                } else {
-                    transY = -slotOffsetPx * 1.25f * ease
-                    val s = 1f - 0.32f * ease
-                    scaleXVal = s
-                    scaleYVal = s
-                    alphaVal = (1f - p * 1.35f).coerceIn(0f, 1f)
+        if (hasOutgoing && isIncoming && rawP < exitCutoff) {
+            alphaVal = 0f
+            transY = slotOffsetPx * 0.35f
+        } else if (hasOutgoing && !isIncoming && rawP >= exitCutoff) {
+            alphaVal = 0f
+            transY = -slotOffsetPx * 1.25f
+        } else {
+            when (animation) {
+                BigLyricAnimation.SCROLL_UP -> {
+                    if (isIncoming) {
+                        transY = slotOffsetPx * 0.36f * (1f - ease)
+                        val s = 0.92f + 0.08f * ease
+                        scaleXVal = s
+                        scaleYVal = s
+                        alphaVal = (localP * 1.45f).coerceIn(0f, 1f)
+                    } else {
+                        transY = -slotOffsetPx * 1.25f * ease
+                        val s = 1f - 0.32f * ease
+                        scaleXVal = s
+                        scaleYVal = s
+                        alphaVal = (1f - ease).coerceIn(0f, 1f)
+                    }
                 }
-            }
-            BigLyricAnimation.TOP_ZOOM_SCROLL -> {
-                if (isIncoming) {
-                    transY = topAnchorY
-                    val s = 0.94f + 0.06f * ease
-                    scaleXVal = s
-                    scaleYVal = s
-                    alphaVal = (ease * 1.45f).coerceIn(0f, 1f)
-                } else {
-                    val zoomOut = (1f - 0.56f * ease).coerceAtLeast(0.42f)
-                    transY = topAnchorY + slotOffsetPx * 1.25f * ease
-                    scaleXVal = zoomOut
-                    scaleYVal = zoomOut
-                    alphaVal = (1f - ease).coerceIn(0f, 1f).pow(1.15f)
+                BigLyricAnimation.TOP_ZOOM_SCROLL -> {
+                    if (isIncoming) {
+                        transY = topAnchorY
+                        val s = 0.94f + 0.06f * ease
+                        scaleXVal = s
+                        scaleYVal = s
+                        alphaVal = (ease * 1.45f).coerceIn(0f, 1f)
+                    } else {
+                        val zoomOut = (1f - 0.56f * ease).coerceAtLeast(0.42f)
+                        transY = topAnchorY - slotOffsetPx * 1.05f * ease
+                        scaleXVal = zoomOut
+                        scaleYVal = zoomOut
+                        alphaVal = (1f - ease).coerceIn(0f, 1f).pow(1.1f)
+                    }
                 }
-            }
-            BigLyricAnimation.FLY_IN_OUT -> {
-                val dir = if (isRtl) -1f else 1f
-                if (isIncoming) {
-                    val inv = 1f - easeOut
-                    transX = dir * widthPx * 0.52f * inv
-                    transY = heightPx * 0.14f * inv
-                    rotZ = dir * 7f * inv
-                    alphaVal = (p * 1.8f).coerceIn(0f, 1f)
-                } else {
-                    val eIn = p.pow(2)
-                    transX = -dir * widthPx * 0.52f * eIn
-                    transY = -heightPx * 0.14f * eIn
-                    rotZ = -dir * 7f * eIn
-                    alphaVal = (1f - p * 1.4f).coerceIn(0f, 1f)
+                BigLyricAnimation.FLY_IN_OUT -> {
+                    val dir = if (isRtl) -1f else 1f
+                    if (isIncoming) {
+                        val inv = 1f - easeOut
+                        transX = dir * widthPx * 0.28f * inv
+                        transY = heightPx * 0.12f * inv
+                        rotZ = dir * 7f * inv
+                        alphaVal = (localP * 1.6f).coerceIn(0f, 1f)
+                    } else {
+                        val eIn = localP.pow(2)
+                        transX = -dir * widthPx * 0.42f * eIn
+                        transY = -slotOffsetPx * 1.05f * ease
+                        rotZ = -dir * 7f * eIn
+                        alphaVal = (1f - ease).coerceIn(0f, 1f)
+                    }
                 }
-            }
-            BigLyricAnimation.ROTATE -> {
-                if (isIncoming) {
-                    val inv = 1f - easeOut
-                    rotZ = -26f * inv
-                    rotX = -38f * inv
-                    val s = 0.72f + 0.28f * easeOut
-                    scaleXVal = s
-                    scaleYVal = s
-                    alphaVal = (p * 1.7f).coerceIn(0f, 1f)
-                } else {
-                    rotZ = 24f * p
-                    rotX = 38f * p
-                    val s = 1f - 0.28f * p
-                    scaleXVal = s
-                    scaleYVal = s
-                    alphaVal = (1f - p * 1.5f).coerceIn(0f, 1f)
+                BigLyricAnimation.ROTATE -> {
+                    if (isIncoming) {
+                        val inv = 1f - easeOut
+                        rotZ = -26f * inv
+                        rotX = -38f * inv
+                        val s = 0.72f + 0.28f * easeOut
+                        scaleXVal = s
+                        scaleYVal = s
+                        alphaVal = (localP * 1.6f).coerceIn(0f, 1f)
+                    } else {
+                        rotZ = 24f * localP
+                        rotX = 38f * localP
+                        transY = -slotOffsetPx * 0.95f * ease
+                        val s = 1f - 0.28f * localP
+                        scaleXVal = s
+                        scaleYVal = s
+                        alphaVal = (1f - ease).coerceIn(0f, 1f)
+                    }
                 }
-            }
-            BigLyricAnimation.DISTORTION -> {
-                val decay = (1f - p).coerceIn(0f, 1f)
-                val wave = sin(p * 5f * PI.toFloat()) * decay
-                if (isIncoming) {
-                    scaleXVal = 1f + 0.22f * wave
-                    scaleYVal = 1f - 0.12f * wave
-                    transX = 18f * sin(p * 16f) * decay
-                    rotZ = 4.5f * sin(p * 12f) * decay
-                    alphaVal = (p * 1.6f).coerceIn(0f, 1f)
-                } else {
-                    scaleXVal = 1f + 0.28f * p
-                    scaleYVal = (1f - 0.35f * p).coerceAtLeast(0.4f)
-                    transX = -22f * sin(p * 16f) * decay
-                    alphaVal = (1f - p * 1.7f).coerceIn(0f, 1f)
+                BigLyricAnimation.DISTORTION -> {
+                    val decay = (1f - localP).coerceIn(0f, 1f)
+                    val wave = sin(localP * 5f * PI.toFloat()) * decay
+                    if (isIncoming) {
+                        scaleXVal = 1f + 0.22f * wave
+                        scaleYVal = 1f - 0.12f * wave
+                        transX = 18f * sin(localP * 16f) * decay
+                        rotZ = 4.5f * sin(localP * 12f) * decay
+                        alphaVal = (localP * 1.5f).coerceIn(0f, 1f)
+                    } else {
+                        scaleXVal = 1f + 0.28f * localP
+                        scaleYVal = (1f - 0.35f * localP).coerceAtLeast(0.4f)
+                        transX = -22f * sin(localP * 16f) * decay
+                        transY = -slotOffsetPx * 0.95f * ease
+                        alphaVal = (1f - ease).coerceIn(0f, 1f)
+                    }
                 }
-            }
-            BigLyricAnimation.BOUNCE -> {
-                if (isIncoming) {
-                    val damp = exp(-p * 4.2f)
-                    val bounceOsc = abs(cos(p * 2.5f * PI.toFloat())) * damp
-                    transY = -heightPx * 0.20f * bounceOsc
-                    val squash = sin(p * 3.0f * PI.toFloat()) * 0.14f * damp
-                    scaleXVal = 1f + squash
-                    scaleYVal = 1f - squash
-                    alphaVal = (p * 2.5f).coerceIn(0f, 1f)
-                } else {
-                    transY = heightPx * 0.18f * p
-                    val s = (1f - 0.25f * p).coerceAtLeast(0.6f)
-                    scaleXVal = s
-                    scaleYVal = s
-                    alphaVal = (1f - p * 1.8f).coerceIn(0f, 1f)
+                BigLyricAnimation.BOUNCE -> {
+                    if (isIncoming) {
+                        val damp = exp(-localP * 4.2f)
+                        val bounceOsc = abs(cos(localP * 2.5f * PI.toFloat())) * damp
+                        transY = -heightPx * 0.20f * bounceOsc
+                        val squash = sin(localP * 3.0f * PI.toFloat()) * 0.14f * damp
+                        scaleXVal = 1f + squash
+                        scaleYVal = 1f - squash
+                        alphaVal = (localP * 2.2f).coerceIn(0f, 1f)
+                    } else {
+                        transY = -slotOffsetPx * 1.05f * ease
+                        val s = (1f - 0.25f * localP).coerceAtLeast(0.6f)
+                        scaleXVal = s
+                        scaleYVal = s
+                        alphaVal = (1f - ease).coerceIn(0f, 1f)
+                    }
                 }
             }
         }
@@ -660,13 +690,29 @@ private fun AnimatedBigLyricTextInstance(
     }
     val useWordFocus = isIncoming && wordMode == ModernLyricWordMode.WORD_BY_WORD && wordTokens.isNotEmpty()
 
+    val currentDoubleTap by rememberUpdatedState(onDoubleTapLyric)
+    val textTapMod = if (isIncoming && onDoubleTapLyric != null) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { currentDoubleTap?.invoke() })
+        }
+    } else Modifier
+
+    val tagMod = when {
+        customTag != null -> Modifier.testTag(customTag)
+        isPrimaryTag -> Modifier.testTag("big_visualizer_lyric_text")
+        else -> Modifier
+    }
+
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .graphicsLayer(applyLayerTransform)
+                .wrapContentSize()
+                .then(if (isIncoming) dragModifier else Modifier)
+                .padding(horizontal = 24.dp, vertical = 14.dp)
+                .then(textTapMod),
             contentAlignment = Alignment.Center
         ) {
             if (!useWordFocus && animation == BigLyricAnimation.DISTORTION && isIncoming) {
@@ -679,21 +725,16 @@ private fun AnimatedBigLyricTextInstance(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .wrapContentWidth()
                         .graphicsLayer {
                             val p = progressProvider().coerceIn(0f, 1f)
                             if (p >= 0.94f) {
                                 alpha = 0f
                             } else {
                                 val split = (1f - p) * 14f
-                                val decay = (1f - p).coerceIn(0f, 1f)
-                                val wave = sin(p * 5f * PI.toFloat()) * decay
                                 alpha = 0.55f * (1f - p)
-                                translationX = 18f * sin(p * 16f) * decay + split
+                                translationX = split
                                 translationY = -split * 0.35f
-                                scaleX = 1f + 0.22f * wave
-                                scaleY = 1f - 0.12f * wave
-                                rotationZ = 4.5f * sin(p * 12f) * decay
                             }
                         }
                 )
@@ -706,21 +747,16 @@ private fun AnimatedBigLyricTextInstance(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .wrapContentWidth()
                         .graphicsLayer {
                             val p = progressProvider().coerceIn(0f, 1f)
                             if (p >= 0.94f) {
                                 alpha = 0f
                             } else {
                                 val split = (1f - p) * 14f
-                                val decay = (1f - p).coerceIn(0f, 1f)
-                                val wave = sin(p * 5f * PI.toFloat()) * decay
                                 alpha = 0.55f * (1f - p)
-                                translationX = 18f * sin(p * 16f) * decay - split
+                                translationX = -split
                                 translationY = split * 0.35f
-                                scaleX = 1f + 0.22f * wave
-                                scaleY = 1f - 0.12f * wave
-                                rotationZ = 4.5f * sin(p * 12f) * decay
                             }
                         }
                 )
@@ -733,16 +769,8 @@ private fun AnimatedBigLyricTextInstance(
                     effect = visualEffect,
                     appearance = appearance,
                     maxLines = 1,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer(applyLayerTransform)
+                    modifier = Modifier.wrapContentWidth()
                 )
-            }
-
-            val tagMod = when {
-                customTag != null -> Modifier.testTag(customTag)
-                isPrimaryTag -> Modifier.testTag("big_visualizer_lyric_text")
-                else -> Modifier
             }
 
             if (useWordFocus) {
@@ -763,9 +791,9 @@ private fun AnimatedBigLyricTextInstance(
                     shadowColor = appearance.shadowColor,
                     wordZoomLevel = wordZoomLevel,
                     wordGapScale = wordGapScale,
+                    onDoubleTapText = null,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer(applyLayerTransform)
+                        .wrapContentWidth()
                         .then(tagMod)
                 )
             } else {
@@ -778,8 +806,7 @@ private fun AnimatedBigLyricTextInstance(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer(applyLayerTransform)
+                        .wrapContentWidth()
                         .then(tagMod)
                 )
             }

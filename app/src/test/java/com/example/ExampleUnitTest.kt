@@ -9,6 +9,7 @@ import com.example.model.AudioInputSource
 import com.example.model.BUNDLED_VISUALIZER_VIDEOS
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
@@ -42,6 +43,7 @@ import com.example.ui.lyrics.computeFourWordFocusState
 import com.example.ui.lyrics.computeFourWordFocusWeightsForGroup
 import com.example.ui.lyrics.computeFourWordGapSpFactor
 import com.example.ui.lyrics.computeFourWordGroupScalesAndGaps
+import com.example.ui.lyrics.computeFourWordPastWeightsForGroup
 import com.example.model.MaterialPhysicsConfig
 import com.example.model.RefillAudioDriver
 import com.example.model.RenderEngineMode
@@ -69,8 +71,6 @@ import com.example.ui.visualizer.SandPhysicsParams
 import com.example.ui.visualizer.StableFluidSolver2D
 import com.example.ui.visualizer.StagePreviewArbitrator
 import com.example.ui.visualizer.StereoTiltMath
-import com.example.ui.visualizer.WaterPbfSimulation
-import com.example.ui.visualizer.WaterPhysicsParams
 import com.example.ui.visualizer.computeAudioModulatedRefillSpeed
 import com.example.ui.visualizer.computeVideoFillTransform
 import com.example.ui.visualizer.computeVideoMotionEstimate
@@ -90,17 +90,17 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas22UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas18UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(22, styles.size)
-        assertEquals(22, styles.map { it.index }.distinct().size)
-        assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[15])
-        assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[16])
-        assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[17])
-        assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[18])
-        assertEquals(VisualizerStyle.VIDEO_BACKGROUND, styles[19])
-        assertEquals(VisualizerStyle.DEPTH_STAGE, styles[20])
-        assertEquals(VisualizerStyle.GAUSSIAN_3D_SPLAT, styles[21])
+        assertEquals(18, styles.size)
+        assertEquals(18, styles.map { it.index }.distinct().size)
+        assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[11])
+        assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[12])
+        assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[13])
+        assertEquals(VisualizerStyle.GOLD_WATTS_VU, styles[14])
+        assertEquals(VisualizerStyle.VIDEO_BACKGROUND, styles[15])
+        assertEquals(VisualizerStyle.DEPTH_STAGE, styles[16])
+        assertEquals(VisualizerStyle.GAUSSIAN_3D_SPLAT, styles[17])
         assertEquals(VisualizerCategory.VIDEO, VisualizerStyle.VIDEO_BACKGROUND.category)
         assertEquals(VisualizerCategory.DEPTH, VisualizerStyle.DEPTH_STAGE.category)
         assertTrue(VisualizerStyle.VIDEO_BACKGROUND.isVideoBackground)
@@ -119,18 +119,22 @@ class ExampleUnitTest {
             "EMBER_VORTEX",
             "LAVA_AURORA",
             "SOLAR_HALO",
-            "ORBITAL_GYRO"
+            "ORBITAL_GYRO",
+            "CIRCULAR_SPECTRUM",
+            "DUAL_RING",
+            "KALEIDOSCOPE",
+            "HEX_MATRIX"
         )
         assertTrue(styles.none { it.name in removedNames })
 
-        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 18, 20), favoritesOnlyMode = false)
-        assertEquals(22, cfgAll.displayableStyles().size)
+        val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 14, 16), favoritesOnlyMode = false)
+        assertEquals(18, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
-        assertEquals(listOf(2, 5, 18, 20), cfgFavOnly.displayableStyles().map { it.index })
+        assertEquals(listOf(2, 5, 14, 16), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(22, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(18, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test
@@ -360,7 +364,6 @@ class ExampleUnitTest {
     @Test
     fun bigVisualizerLyricsDefaultsAndAutoContrastWork() {
         val cfg = VisualizerConfig()
-        assertFalse(cfg.showBigVisualizerLyrics)
         assertEquals(BigLyricAnimation.SCROLL_UP, cfg.bigLyricAnimation)
         assertEquals(BigLyricColorOption.AUTO, cfg.bigLyricColor)
         assertEquals(20, cfg.bigLyricTransparencyPercent)
@@ -519,6 +522,62 @@ class ExampleUnitTest {
 
         assertEquals(ModernLyricWordMode.LINE_BY_LINE, ModernLyricWordMode.WORD_BY_WORD.next())
         assertEquals(ModernLyricWordMode.WORD_BY_WORD, ModernLyricWordMode.LINE_BY_LINE.next())
+    }
+
+    @Test
+    fun doubleTapLyricAdvancesAllClassicThenAllModernThenSingleKineticThenWraps() {
+        var cfg = VisualizerConfig(
+            lyricEngineStyle = LyricEngineStyle.CLASSIC,
+            bigLyricAnimation = BigLyricAnimation.SCROLL_UP,
+            modernLyricAnimationStyle = ModernLyricAnimationStyle.PIXELATE
+        )
+        fun step(): LyricDoubleTapAdvance {
+            val adv = cfg.advanceLyricModeOrStyleOnDoubleTap()
+            cfg = cfg.copy(
+                lyricEngineStyle = adv.engineStyle,
+                bigLyricAnimation = adv.bigLyricAnimation,
+                modernLyricAnimationStyle = adv.modernLyricAnimationStyle
+            )
+            return adv
+        }
+
+        // Classic: 5 advances through remaining Classic animations, then 6th moves to Modern CINEMATIC
+        val expectedClassicAnims = listOf(
+            BigLyricAnimation.TOP_ZOOM_SCROLL,
+            BigLyricAnimation.FLY_IN_OUT,
+            BigLyricAnimation.ROTATE,
+            BigLyricAnimation.DISTORTION,
+            BigLyricAnimation.BOUNCE
+        )
+        expectedClassicAnims.forEach { expected ->
+            val adv = step()
+            assertEquals(LyricEngineStyle.CLASSIC, adv.engineStyle)
+            assertEquals(expected, adv.bigLyricAnimation)
+        }
+
+        val intoModern = step()
+        assertEquals(LyricEngineStyle.MODERN, intoModern.engineStyle)
+        assertEquals(ModernLyricAnimationStyle.CINEMATIC, intoModern.modernLyricAnimationStyle)
+
+        // Modern: 3 advances through remaining Modern styles, then 4th moves to Kinetic
+        val expectedModernStyles = listOf(
+            ModernLyricAnimationStyle.FLOW,
+            ModernLyricAnimationStyle.PIXELATE,
+            ModernLyricAnimationStyle.MINIMAL
+        )
+        expectedModernStyles.forEach { expected ->
+            val adv = step()
+            assertEquals(LyricEngineStyle.MODERN, adv.engineStyle)
+            assertEquals(expected, adv.modernLyricAnimationStyle)
+        }
+
+        val intoKinetic = step()
+        assertEquals(LyricEngineStyle.KINETIC, intoKinetic.engineStyle)
+
+        // Kinetic: acts as a single style -> 1 double tap wraps back to Classic SCROLL_UP
+        val backToClassic = step()
+        assertEquals(LyricEngineStyle.CLASSIC, backToClassic.engineStyle)
+        assertEquals(BigLyricAnimation.SCROLL_UP, backToClassic.bigLyricAnimation)
     }
 
     @Test
@@ -939,9 +998,8 @@ class ExampleUnitTest {
         assertEquals(0.72f, cfg.smokeDensity, 0.001f)
         assertEquals(1.0f, cfg.drumSensitivity, 0.001f)
 
-        assertEquals(5, DepthMaterial.entries.size)
-        assertEquals(DepthMaterial.WATER, DepthMaterial.SAND.next())
-        assertEquals(DepthMaterial.FIRE, DepthMaterial.WATER.next())
+        assertEquals(4, DepthMaterial.entries.size)
+        assertEquals(DepthMaterial.FIRE, DepthMaterial.SAND.next())
         assertEquals(DepthMaterial.SMOKE, DepthMaterial.FIRE.next())
         assertEquals(DepthMaterial.NONE, DepthMaterial.SMOKE.next())
         assertEquals(DepthMaterial.SAND, DepthMaterial.NONE.next())
@@ -971,13 +1029,10 @@ class ExampleUnitTest {
         assertTrue("Portrait planeScale ($portraitScale) should be < 1.0", portraitScale in 0.80f..0.86f)
         assertTrue("Landscape planeScale ($landscapeScale) should exceed portrait", landscapeScale > portraitScale)
 
-        // Independent top-layer Sand (19,600 grains in 4 strata) & Water (80x80 indexed triangles)
+        // Independent top-layer Sand (19,600 grains in 4 strata)
         val sandMesh = DepthFieldProcessor.buildSandGrainMesh()
         assertEquals(19_600, sandMesh.grainCount)
         assertEquals(DepthFieldProcessor.SAND_FLOATS_PER_VERTEX, sandMesh.floatsPerGrain)
-        val waterMesh = DepthFieldProcessor.buildWaterSurfaceMesh()
-        assertEquals(80, waterMesh.side)
-        assertEquals(79 * 79 * 6, waterMesh.indexCount)
 
         // Blurred luma (radius 2) + center bias (0.20) + 2%/98% stretch gives full 0..1 range & center > corner
         val side = 32
@@ -1050,6 +1105,18 @@ class ExampleUnitTest {
         val beforeSandNonce = DepthTiltController.resetSandNonce
         DepthTiltController.requestResetSand()
         assertEquals(beforeSandNonce + 1, DepthTiltController.resetSandNonce)
+
+        // Two-finger pinch zoom clamps smoothly to [0.55, 2.60] and resets cleanly to 1.0
+        DepthTiltController.resetZoom()
+        assertEquals(1.0f, DepthTiltController.userZoom, 0.001f)
+        DepthTiltController.addZoomScale(1.8f)
+        assertEquals(1.8f, DepthTiltController.userZoom, 0.001f)
+        DepthTiltController.addZoomScale(5.0f)
+        assertEquals(2.60f, DepthTiltController.userZoom, 0.001f)
+        DepthTiltController.addZoomScale(0.1f)
+        assertEquals(0.55f, DepthTiltController.userZoom, 0.001f)
+        DepthTiltController.resetZoom()
+        assertEquals(1.0f, DepthTiltController.userZoom, 0.001f)
 
         // Fire spark system spawns bursts and steps upward + fades
         val sparks = FireSparkSystem(maxSparks = 32)
@@ -1167,7 +1234,7 @@ class ExampleUnitTest {
             it.copy(amount = 1.3f, weight = 1.8f, thickness = 0.7f, refillSpeed = 1.5f, refillAudioDriver = RefillAudioDriver.BASS)
         }
         assertEquals(MaterialPhysicsConfig(1.3f, 1.8f, 0.7f, 1.5f, RefillAudioDriver.BASS), tuned.physicsFor(DepthMaterial.SAND))
-        assertEquals(1.0f, tuned.physicsFor(DepthMaterial.WATER).weight, 0.001f)
+        assertEquals(1.0f, tuned.physicsFor(DepthMaterial.SMOKE).weight, 0.001f)
     }
 
     @Test
@@ -1299,7 +1366,6 @@ class ExampleUnitTest {
 
         val defaults = VisualizerConfig()
         assertTrue(defaults.playerMenuGlassEnabled)
-        assertFalse(defaults.waterRefractionEnabled)
         assertTrue(defaults.stereo3dDepthEnabled)
         assertEquals(1.0f, defaults.gaussianSplatDensity, 0.001f)
 
@@ -1425,36 +1491,8 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun waterPbfAndFireSmokeStableFluidSimulationsRespondToTiltAndDrums() {
-        // 1. Water PBF: sloshing right pours off tilted lip & refills from top stream
-        val water = WaterPbfSimulation(maxParticles = 320)
-        val initialActive = water.activeOnStageCount
-        assertTrue("Expected initial active water pool (got $initialActive)", initialActive in 200..320)
-
-        val drainTilt = WaterPhysicsParams(gravityX = 0.85f, gravityY = 0f, refillSpeed = 0f)
-        repeat(160) {
-            water.step(1f / 60f, drainTilt, solverIterations = 1)
-        }
-        val drainedCount = water.activeOnStageCount
-        assertTrue("Strong tilt should drain water over the lip ($drainedCount < $initialActive)", drainedCount < initialActive)
-
-        val refillParams = WaterPhysicsParams(gravityX = 0f, gravityY = 0f, refillSpeed = 2.0f)
-        repeat(120) {
-            water.step(1f / 60f, refillParams, solverIterations = 1)
-        }
-        assertTrue("Top stream should refill water (${water.activeOnStageCount} > $drainedCount)", water.activeOnStageCount > drainedCount)
-
-        // Kick splash raises upward velocity & energy; snare adds ripple wave energy
-        val splashWater = WaterPbfSimulation(maxParticles = 128)
-        splashWater.triggerKickSplash(strength = 1.0f, intensity = 1.2f)
-        val avgVyKick = splashWater.velY.take(128).average()
-        assertTrue("Kick splash must impart upward velocity ($avgVyKick)", avgVyKick > 0.2)
-
-        val rippleWater = WaterPbfSimulation(maxParticles = 128)
-        rippleWater.triggerSnareRipple(strength = 1.0f, intensity = 1.0f)
-        assertTrue("Snare ripple must energize water surface", rippleWater.energy.take(128).max() > 0.1f)
-
-        // 2. Fire Stable Fluids (buoyancy upward, kick red burst, snare blue flame shift)
+    fun fireSmokeStableFluidsAndGaussianSideOutflowMaterialsWorkCorrectly() {
+        // 1. Fire Stable Fluids (buoyancy upward, kick red burst, snare blue flame shift)
         val fireSolver = StableFluidSolver2D(width = 32, height = 64)
         val fireParams = FireSmokeParams(mode = FluidSolverMode.FIRE, gravityX = 0f, gravityY = -1f)
         repeat(45) { fireSolver.step(1f / 45f, fireParams) }
@@ -1469,7 +1507,7 @@ class ExampleUnitTest {
         fireSolver.triggerSnare(FluidSolverMode.FIRE, strength = 1.0f, intensity = 1.0f)
         assertTrue("Snare adds blueShift in auxFieldB", fireSolver.auxFieldB.max() > 0.5f)
 
-        // 3. Smoke Stable Fluids (slow-fading density, tilt drift + fast swipe push, kick puff, snare swirl)
+        // 2. Smoke Stable Fluids (slow-fading density, tilt drift + fast swipe push, kick puff, snare swirl)
         val smokeSolver = StableFluidSolver2D(width = 32, height = 64)
         val smokeParams = FireSmokeParams(mode = FluidSolverMode.SMOKE, gravityX = 0.5f, gravityY = -1f, tiltVelX = 1.8f, tiltVelY = 0f)
         repeat(10) { smokeSolver.step(1f / 45f, smokeParams) }
@@ -1483,6 +1521,64 @@ class ExampleUnitTest {
         val rgba = ByteBuffer.allocateDirect(32 * 64 * 4)
         smokeSolver.packRgbaBytes(rgba, FluidSolverMode.SMOKE)
         assertEquals(32 * 64 * 4, rgba.remaining())
+
+        // 3. Gaussian Side-Outflow Smoke keeps the center artwork clear while emitting along left/right edges
+        val sideSmoke = StableFluidSolver2D(width = 32, height = 64)
+        val sideSmokeParams = FireSmokeParams(mode = FluidSolverMode.SMOKE, sideOutflowOnly = true)
+        repeat(12) { sideSmoke.step(1f / 45f, sideSmokeParams) }
+        val midRow = 32 * 32
+        val centerDensity = sideSmoke.primaryField[midRow + 16]
+        val edgeMax = (0..7).maxOf { x -> maxOf(sideSmoke.primaryField[midRow + x], sideSmoke.primaryField[midRow + (31 - x)]) }
+        assertTrue("Side smoke center interior must remain clean ($centerDensity)", centerDensity <= 0.01f)
+        assertTrue("Side smoke edges must emit visible density ($edgeMax)", edgeMax > 0.1f)
+
+        // 4. Gaussian Side-Only Sand seeds along left/right edges & drifts outward beyond +/-0.98
+        val sideSand = SandPbdSimulation(maxGrains = 160)
+        val sideSandParams = SandPhysicsParams(
+            boundX = SandPbdSimulation.SIDE_OUTFLOW_LIMIT,
+            boundY = SandPbdSimulation.WALL_LIMIT,
+            gravityZ = -1f,
+            sideEmissionOnly = true
+        )
+        sideSand.initializeSeedField(sideSandParams, fillRatio = 1.0f)
+        for (i in 0 until sideSand.maxGrains) {
+            val ax = kotlin.math.abs(sideSand.posX[i])
+            assertTrue("Gaussian side sand seed posX[$i]=${sideSand.posX[i]} must lie near edges", ax > 0.78f)
+        }
+        repeat(35) { sideSand.step(1f / 60f, sideSandParams, solverIterations = 1) }
+        val driftedBeyondArtEdge = (0 until sideSand.maxGrains).count { kotlin.math.abs(sideSand.posX[it]) > 0.98f }
+        assertTrue("Side sand should separate & drift past +/-0.98 edge ($driftedBeyondArtEdge)", driftedBeyondArtEdge > 15)
+    }
+
+    @Test
+    fun fourWordPastWordsStayZoomedWhileFadingOut() {
+        val line = LyricLine(timeMs = 1000L, text = "One Two Three Four", endTimeMs = 5000L)
+        val words = buildTimedWordsForLine(line, isSynced = true)
+        val groups = buildFourWordGroups(words)
+        assertEquals(1, groups.size)
+
+        // At 3200ms word 2 ("Three") is active; words 0 & 1 are past words
+        val focus = computeFourWordFocusWeightsForGroup(words, groups[0], nowMs = 3200L)
+        val past = computeFourWordPastWeightsForGroup(words, groups[0], nowMs = 3200L)
+        assertTrue("First word must be marked past (${past[0]})", past[0] > 0.95f)
+        assertTrue("Active word must not be past (${past[2]})", past[2] < 0.05f)
+        assertEquals(0f, past[3], 0.01f)
+
+        val plan = computeFourWordGroupScalesAndGaps(
+            wordWidthsPx = FloatArray(4) { 100f },
+            maxWordHeightPx = 40f,
+            focusWeights = focus,
+            maxWidthPx = 2000f,
+            maxHeightPx = 400f,
+            fontSp = 24f,
+            density = 1f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_2X,
+            wordGapScale = 1.0f,
+            pastWeights = past
+        )
+        assertEquals(plan.scales[2], plan.scales[0], 0.05f)
+        assertTrue("Future resting word stays smaller (${plan.scales[3]} < ${plan.scales[0]})", plan.scales[3] < plan.scales[0] - 0.5f)
     }
 
     @Test
