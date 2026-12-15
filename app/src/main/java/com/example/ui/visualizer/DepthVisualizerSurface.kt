@@ -81,7 +81,7 @@ internal data class DepthRenderState(
     val sandRefillAudioDriver: RefillAudioDriver = RefillAudioDriver.NONE,
     val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
     val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
-    val brightness: Float = 1.0f,
+    val brightness: Float = 0.80f,
     val transparency: Float = 0.95f,
     val bass: Float = 0f,
     val beatIntensity: Float = 0f,

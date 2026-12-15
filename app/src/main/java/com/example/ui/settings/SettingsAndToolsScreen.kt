@@ -141,8 +141,8 @@ fun SettingsAndToolsScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StageLivePreviewBox(
             previewKey = "settings_screen",
@@ -162,7 +162,7 @@ fun SettingsAndToolsScreen(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -212,7 +212,7 @@ fun SettingsAndToolsScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                 modifier = Modifier.testTag("drum_detection_settings_card")
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -265,7 +265,7 @@ fun SettingsAndToolsScreen(
                             },
                             valueRange = 0.3f..2.5f,
                             modifier = Modifier
-                                .fillMaxWidth(0.75f)
+                                .fillMaxWidth(0.62f)
                                 .testTag("settings_drum_sensitivity_slider")
                         )
                     }
@@ -321,22 +321,22 @@ fun SettingsAndToolsScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                 modifier = Modifier.testTag("depth_stage_settings_card")
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = if (style.isGaussianSplat) "Gaussian 3D Splat" else "Depth Stage",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    DepthStageSettingsSection(
-                        config = config,
-                        onUpdateConfig = onUpdateConfig,
-                        sliderTagPrefix = "settings_",
-                        materialTagPrefix = "settings_",
-                        compactEngineStyle = true,
-                        onShowInfo = { t, d -> infoDialogContent = t to d }
-                    )
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (style.isGaussianSplat) "Gaussian 3D Splat" else "Depth Stage",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        DepthStageSettingsSection(
+                            config = config,
+                            onUpdateConfig = onUpdateConfig,
+                            sliderTagPrefix = "settings_",
+                            materialTagPrefix = "settings_",
+                            compactEngineStyle = true,
+                            onShowInfo = { t, d -> infoDialogContent = t to d }
+                        )
+                    }
                 }
             }
-        }
 
         // Personalization & Theme Styles
         Surface(
@@ -344,7 +344,7 @@ fun SettingsAndToolsScreen(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Personalization & Visual Style", style = MaterialTheme.typography.titleMedium)
 
                 val matchSongArt = config.colorScheme == VisualizerColorScheme.ALBUM_ART
@@ -480,7 +480,7 @@ fun SettingsAndToolsScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
             modifier = Modifier.testTag("input_section_card")
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Input", style = MaterialTheme.typography.titleMedium)
                 Text(
                     engineStatus,

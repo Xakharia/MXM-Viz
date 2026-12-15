@@ -76,6 +76,7 @@ import com.example.ui.visualizer.SandPbdSimulation
 import com.example.ui.visualizer.SandPhysicsParams
 import com.example.ui.visualizer.StableFluidSolver2D
 import com.example.ui.visualizer.StagePreviewArbitrator
+import com.example.ui.visualizer.StereoMeterBallistics
 import com.example.ui.visualizer.StereoTiltMath
 import com.example.ui.visualizer.computeAudioModulatedRefillSpeed
 import com.example.ui.visualizer.computeVideoFillTransform
@@ -203,7 +204,8 @@ class ExampleUnitTest {
         assertEquals(listOf(30, 60, 90), ALLOWED_FPS_OPTIONS)
         assertEquals(60, VisualizerConfig().targetFps)
         assertEquals(VisualizerColorScheme.ALBUM_ART, VisualizerConfig().colorScheme)
-        assertTrue(VisualizerConfig().glowBlur > 0.5f)
+        assertEquals(0.19f, VisualizerConfig().glowBlur, 0.001f)
+        assertEquals(0.80f, VisualizerConfig().brightness, 0.001f)
         assertTrue(VisualizerColorScheme.entries.size >= 2)
     }
 
@@ -1694,5 +1696,63 @@ class ExampleUnitTest {
         assertEquals(0, findActiveWordIndex(words, 1200L))
         assertEquals(2, findActiveWordIndex(words, 3200L))
         assertEquals(4, findActiveWordIndex(words, 5200L))
+    }
+
+    @Test
+    fun stereoMeterBallisticsSmoothSwingAndFpsIndependenceWorkCorrectly() {
+        val stepFrame = AudioAnalysisFrame(
+            leftLevel = 0.92f,
+            rightLevel = 0.45f,
+            leftRmsLevel = 0.90f,
+            rightRmsLevel = 0.40f,
+            leftDb = -1.2f,
+            rightDb = -8.5f,
+            leftRmsDb = -2.0f,
+            rightRmsDb = -10.5f,
+            isTrueStereo = true
+        )
+
+        // Analog VU spring-damper starts at 0, accelerates steadily (no 78% instant snap), and produces subtle motion trail
+        val rms60 = StereoMeterBallistics()
+        val firstStep = rms60.stepRms(stepFrame, intensity = 1.0f, dtSec = 1f / 60f)
+        assertTrue("First 16.6ms step should start moving smoothly, got ${firstStep.leftNeedle}", firstStep.leftNeedle in 0.01f..0.10f)
+        assertTrue("Trail needle lags slightly behind leading needle during fast upward swing", firstStep.leftTrailNeedle < firstStep.leftNeedle)
+
+        repeat(2) { rms60.stepRms(stepFrame, intensity = 1.0f, dtSec = 1f / 60f) } // 3 x 16.67ms = 50ms total
+
+        // FPS-independence check: 6 x 8.33ms (120Hz) and 1 x 50ms sub-stepped match 3 x 16.67ms (60Hz)
+        val rms120 = StereoMeterBallistics()
+        repeat(6) { rms120.stepRms(stepFrame, intensity = 1.0f, dtSec = 1f / 120f) }
+
+        val rmsSingle50 = StereoMeterBallistics()
+        rmsSingle50.stepRms(stepFrame, intensity = 1.0f, dtSec = 0.05f)
+
+        assertEquals(rms60.leftNeedle, rms120.leftNeedle, 0.01f)
+        assertEquals(rms60.leftNeedle, rmsSingle50.leftNeedle, 0.01f)
+
+        // After ~350ms, needle settles steadily near target 0.90 without wild oscillation
+        repeat(18) { rms60.stepRms(stepFrame, intensity = 1.0f, dtSec = 1f / 60f) }
+        assertTrue("Settled VU needle should reach near target (${rms60.leftNeedle})", rms60.leftNeedle in 0.84f..0.95f)
+
+        // LED ballistics: fast attack, quick smooth fade on silence, and peak hold > 0
+        val led = StereoMeterBallistics()
+        val atkRes = led.stepPeak(stepFrame, intensity = 1.0f, dtSec = 1f / 60f)
+        assertTrue("LED attacks quickly toward 0.92 (${atkRes.left})", atkRes.left in 0.25f..0.55f)
+        assertEquals(0.92f, atkRes.leftPeak, 0.001f)
+
+        repeat(6) { led.stepPeak(stepFrame, intensity = 1.0f, dtSec = 1f / 60f) }
+        val silence = AudioAnalysisFrame(leftDb = -60f, rightDb = -60f, isTrueStereo = true)
+        val decay1 = led.stepPeak(silence, intensity = 1.0f, dtSec = 1f / 60f)
+        assertTrue("LED fades smoothly instead of instant zero drop (${decay1.left})", decay1.left in 0.55f..0.88f)
+        // Peak hold remains above decaying bar while hold timer is active
+        assertTrue("Peak hold stays pinned briefly (${decay1.leftPeak} >= ${decay1.left})", decay1.leftPeak >= decay1.left)
+
+        // Glow pass + foreground pass within 0.5ms deduplicates cleanly
+        val dt1 = led.resolveCanvasDtSec(100_000_000L)
+        val dtDup = led.resolveCanvasDtSec(100_500_000L)
+        val dtNext = led.resolveCanvasDtSec(116_666_667L)
+        assertTrue(dt1 != null)
+        assertEquals(null, dtDup)
+        assertTrue(dtNext != null && dtNext in 0.014f..0.020f)
     }
 }

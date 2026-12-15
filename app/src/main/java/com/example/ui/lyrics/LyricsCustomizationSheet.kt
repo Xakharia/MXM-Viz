@@ -155,9 +155,9 @@ fun LyricsCustomizationSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
             .testTag("lyrics_customization_sheet"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = "Lyrics Engine & Visuals",
@@ -270,7 +270,7 @@ fun LyricsCustomizationSheet(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clamped = cinemaIntensity.coerceIn(0.2f, 1.5f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -288,15 +288,19 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("cinema_intensity_value")
                     )
                 }
-                Slider(
-                    value = clamped,
-                    onValueChange = { onSetCinemaIntensity(it.coerceIn(0.2f, 1.5f)) },
-                    valueRange = 0.2f..1.5f,
-                    modifier = Modifier.testTag("cinema_intensity_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clamped,
+                        onValueChange = { onSetCinemaIntensity(it.coerceIn(0.2f, 1.5f)) },
+                        valueRange = 0.2f..1.5f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("cinema_intensity_slider")
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clamped = cinemaSpeed.coerceIn(0.5f, 1.8f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -314,15 +318,19 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("cinema_speed_value")
                     )
                 }
-                Slider(
-                    value = clamped,
-                    onValueChange = { onSetCinemaSpeed(it.coerceIn(0.5f, 1.8f)) },
-                    valueRange = 0.5f..1.8f,
-                    modifier = Modifier.testTag("cinema_speed_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clamped,
+                        onValueChange = { onSetCinemaSpeed(it.coerceIn(0.5f, 1.8f)) },
+                        valueRange = 0.5f..1.8f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("cinema_speed_slider")
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clamped = cinemaScale.coerceIn(0.6f, 1.6f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -340,15 +348,19 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("cinema_scale_value")
                     )
                 }
-                Slider(
-                    value = clamped,
-                    onValueChange = { onSetCinemaScale(it.coerceIn(0.6f, 1.6f)) },
-                    valueRange = 0.6f..1.6f,
-                    modifier = Modifier.testTag("cinema_scale_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clamped,
+                        onValueChange = { onSetCinemaScale(it.coerceIn(0.6f, 1.6f)) },
+                        valueRange = 0.6f..1.6f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("cinema_scale_slider")
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clamped = cinemaSpacing.coerceIn(0.6f, 1.6f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -366,15 +378,19 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("cinema_spacing_value")
                     )
                 }
-                Slider(
-                    value = clamped,
-                    onValueChange = { onSetCinemaSpacing(it.coerceIn(0.6f, 1.6f)) },
-                    valueRange = 0.6f..1.6f,
-                    modifier = Modifier.testTag("cinema_spacing_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clamped,
+                        onValueChange = { onSetCinemaSpacing(it.coerceIn(0.6f, 1.6f)) },
+                        valueRange = 0.6f..1.6f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("cinema_spacing_slider")
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clamped = cinemaOpacity.coerceIn(0.3f, 1.0f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -392,12 +408,16 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("cinema_opacity_value")
                     )
                 }
-                Slider(
-                    value = clamped,
-                    onValueChange = { onSetCinemaOpacity(it.coerceIn(0.3f, 1.0f)) },
-                    valueRange = 0.3f..1.0f,
-                    modifier = Modifier.testTag("cinema_opacity_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clamped,
+                        onValueChange = { onSetCinemaOpacity(it.coerceIn(0.3f, 1.0f)) },
+                        valueRange = 0.3f..1.0f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("cinema_opacity_slider")
+                    )
+                }
             }
 
             Row(
@@ -547,7 +567,7 @@ fun LyricsCustomizationSheet(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                     val clampedGap = wordGapScale.coerceIn(0.5f, 2.5f)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -565,12 +585,16 @@ fun LyricsCustomizationSheet(
                             modifier = Modifier.testTag("modern_word_gap_value")
                         )
                     }
-                    Slider(
-                        value = clampedGap,
-                        onValueChange = { onSetWordGapScale(it.coerceIn(0.5f, 2.5f)) },
-                        valueRange = 0.5f..2.5f,
-                        modifier = Modifier.testTag("modern_word_gap_slider")
-                    )
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Slider(
+                            value = clampedGap,
+                            onValueChange = { onSetWordGapScale(it.coerceIn(0.5f, 2.5f)) },
+                            valueRange = 0.5f..2.5f,
+                            modifier = Modifier
+                                .fillMaxWidth(0.62f)
+                                .testTag("modern_word_gap_slider")
+                        )
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -627,7 +651,7 @@ fun LyricsCustomizationSheet(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clampedIntensity = modernIntensity.coerceIn(0.2f, 1.5f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -645,16 +669,20 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("modern_intensity_value")
                     )
                 }
-                Slider(
-                    value = clampedIntensity,
-                    onValueChange = { onSetModernIntensity(it.coerceIn(0.2f, 1.5f)) },
-                    valueRange = 0.2f..1.5f,
-                    enabled = modernAnimationsEnabled,
-                    modifier = Modifier.testTag("modern_intensity_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clampedIntensity,
+                        onValueChange = { onSetModernIntensity(it.coerceIn(0.2f, 1.5f)) },
+                        valueRange = 0.2f..1.5f,
+                        enabled = modernAnimationsEnabled,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("modern_intensity_slider")
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clampedSpeed = modernSpeed.coerceIn(0.5f, 1.8f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -672,13 +700,17 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("modern_speed_value")
                     )
                 }
-                Slider(
-                    value = clampedSpeed,
-                    onValueChange = { onSetModernSpeed(it.coerceIn(0.5f, 1.8f)) },
-                    valueRange = 0.5f..1.8f,
-                    enabled = modernAnimationsEnabled,
-                    modifier = Modifier.testTag("modern_speed_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clampedSpeed,
+                        onValueChange = { onSetModernSpeed(it.coerceIn(0.5f, 1.8f)) },
+                        valueRange = 0.5f..1.8f,
+                        enabled = modernAnimationsEnabled,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("modern_speed_slider")
+                    )
+                }
             }
 
             Row(
@@ -864,7 +896,7 @@ fun LyricsCustomizationSheet(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val clampedGap = wordGapScale.coerceIn(0.5f, 2.5f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -882,12 +914,16 @@ fun LyricsCustomizationSheet(
                         modifier = Modifier.testTag("classic_word_gap_value")
                     )
                 }
-                Slider(
-                    value = clampedGap,
-                    onValueChange = { onSetWordGapScale(it.coerceIn(0.5f, 2.5f)) },
-                    valueRange = 0.5f..2.5f,
-                    modifier = Modifier.testTag("classic_word_gap_slider")
-                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = clampedGap,
+                        onValueChange = { onSetWordGapScale(it.coerceIn(0.5f, 2.5f)) },
+                        valueRange = 0.5f..2.5f,
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .testTag("classic_word_gap_slider")
+                    )
+                }
             }
         }
 
@@ -956,7 +992,7 @@ fun LyricsCustomizationSheet(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             val clamped = bigLyricTransparencyPercent.coerceIn(0, 85)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -974,12 +1010,16 @@ fun LyricsCustomizationSheet(
                     modifier = Modifier.testTag("big_transparency_value")
                 )
             }
-            Slider(
-                value = clamped.toFloat(),
-                onValueChange = { onSetBigLyricTransparencyPercent(it.roundToInt().coerceIn(0, 85)) },
-                valueRange = 0f..85f,
-                modifier = Modifier.testTag("big_transparency_slider")
-            )
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Slider(
+                    value = clamped.toFloat(),
+                    onValueChange = { onSetBigLyricTransparencyPercent(it.roundToInt().coerceIn(0, 85)) },
+                    valueRange = 0f..85f,
+                    modifier = Modifier
+                        .fillMaxWidth(0.62f)
+                        .testTag("big_transparency_slider")
+                )
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

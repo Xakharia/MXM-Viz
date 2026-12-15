@@ -105,7 +105,7 @@ internal fun DepthStageSettingsSection(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -394,8 +394,8 @@ internal fun DepthStageSettingsSection(
                     .testTag("${sliderTagPrefix}material_physics_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -534,7 +534,7 @@ private fun DepthLabeledSlider(
     onShowInfo: ((String, String) -> Unit)? = null,
     onValueChange: (Float) -> Unit
 ) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -562,26 +562,17 @@ private fun DepthLabeledSlider(
                 color = MaterialTheme.colorScheme.primary
             )
         }
-        if (narrowSlider) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                Slider(
-                    value = value,
-                    onValueChange = onValueChange,
-                    valueRange = range,
-                    modifier = Modifier
-                        .fillMaxWidth(0.75f)
-                        .testTag(sliderTag)
-                )
-            }
-        } else {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
             Slider(
                 value = value,
                 onValueChange = onValueChange,
                 valueRange = range,
-                modifier = Modifier.testTag(sliderTag)
+                modifier = Modifier
+                    .fillMaxWidth(0.62f)
+                    .testTag(sliderTag)
             )
         }
     }

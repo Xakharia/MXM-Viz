@@ -22,8 +22,92 @@ private data class StereoMeterSlot(
     val bounds: Rect,
     val channelTag: String,
     val needleLevel: Float,
+    val trailNeedleLevel: Float,
     val channelDb: Float
 )
+
+private object AnalogMeterPaints {
+    val vfdMode = Paint().apply {
+        isAntiAlias = true
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.06f
+    }
+    val vfdTopLabel = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(71, 216, 236)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    val vfdInnerLabel = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(66, 198, 220)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    val vfdSignCyan = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(71, 216, 236)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    val vfdSignRed = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(229, 56, 22)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    val vfdVu = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(34, 184, 131)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        letterSpacing = 0.08f
+    }
+    val vfdCh = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.argb(235, 71, 216, 236)
+        textAlign = Paint.Align.LEFT
+        typeface = Typeface.MONOSPACE
+    }
+    val goldMode = Paint().apply {
+        isAntiAlias = true
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.06f
+    }
+    val goldWattLabel = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(26, 17, 4)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.SERIF
+    }
+    val goldDbLabel = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(34, 22, 6)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    val goldWattsTitle = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(26, 17, 4)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        letterSpacing = 0.08f
+    }
+    val goldStamp = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(214, 62, 14)
+        textAlign = Paint.Align.RIGHT
+        typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+    }
+    val goldCh = Paint().apply {
+        isAntiAlias = true
+        color = android.graphics.Color.rgb(34, 22, 6)
+        textAlign = Paint.Align.LEFT
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+}
 
 private fun computeStereoMeterSlots(
     canvasWidth: Float,
@@ -45,12 +129,14 @@ private fun computeStereoMeterSlots(
                 bounds = Rect(padX, headerSpace, padX + boxW, headerSpace + boxH),
                 channelTag = "L",
                 needleLevel = stereo.leftNeedle,
+                trailNeedleLevel = stereo.leftTrailNeedle,
                 channelDb = stereo.leftDb
             ),
             StereoMeterSlot(
                 bounds = Rect(padX, headerSpace + boxH + gap, padX + boxW, headerSpace + boxH * 2f + gap),
                 channelTag = "R",
                 needleLevel = stereo.rightNeedle,
+                trailNeedleLevel = stereo.rightTrailNeedle,
                 channelDb = stereo.rightDb
             )
         )
@@ -63,12 +149,14 @@ private fun computeStereoMeterSlots(
                 bounds = Rect(padX, headerSpace, padX + boxW, headerSpace + boxH),
                 channelTag = "L",
                 needleLevel = stereo.leftNeedle,
+                trailNeedleLevel = stereo.leftTrailNeedle,
                 channelDb = stereo.leftDb
             ),
             StereoMeterSlot(
                 bounds = Rect(padX + boxW + gap, headerSpace, padX + boxW * 2f + gap, headerSpace + boxH),
                 channelTag = "R",
                 needleLevel = stereo.rightNeedle,
+                trailNeedleLevel = stereo.rightTrailNeedle,
                 channelDb = stereo.rightDb
             )
         )
@@ -87,9 +175,11 @@ internal fun DrawScope.drawVfdStereoVu(
     glow: Float,
     gravityX: Float = 0f,
     gravityY: Float = 0f,
-    stereo3dEnabled: Boolean = true
+    stereo3dEnabled: Boolean = true,
+    dtSec: Float = 1f / 60f,
+    ballistics: StereoMeterBallistics? = null
 ) {
-    val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
     drawVfdBackgroundAndHeader(stereo.isTrueStereo, isGlowPass)
 
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
@@ -98,6 +188,7 @@ internal fun DrawScope.drawVfdStereoVu(
             bounds = slot.bounds,
             channelTag = slot.channelTag,
             needleLevel = slot.needleLevel,
+            trailNeedleLevel = slot.trailNeedleLevel,
             channelDb = slot.channelDb,
             isGlowPass = isGlowPass,
             glow = glow,
@@ -120,22 +211,17 @@ internal fun DrawScope.drawVfdBackgroundAndHeader(
             color = Color.White.copy(alpha = 0.024f),
             start = Offset(0f, y),
             end = Offset(size.width, y),
-            strokeWidth = 1f
+            strokeWidth = 1.2f
         )
-        y += 5f
+        y += 9f
     }
-    val modePaint = Paint().apply {
-        isAntiAlias = true
-        color = if (isTrueStereo) {
-            android.graphics.Color.argb(230, 82, 229, 247)
-        } else {
-            android.graphics.Color.argb(210, 180, 224, 232)
-        }
-        textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-        letterSpacing = 0.06f
+    val modePaint = AnalogMeterPaints.vfdMode
+    modePaint.color = if (isTrueStereo) {
+        android.graphics.Color.argb(230, 82, 229, 247)
+    } else {
+        android.graphics.Color.argb(210, 180, 224, 232)
     }
+    modePaint.textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
     drawContext.canvas.nativeCanvas.drawText(
         if (isTrueStereo) "TRUE STEREO L/R • VFD VU (RMS)" else "Stereo • VFD VU (RMS)",
         size.width * 0.5f,
@@ -218,20 +304,10 @@ internal fun DrawScope.drawVfdDialFaceOnly(bounds: Rect) {
         0.43f to "3", 0.51f to "2", 0.59f to "1", 0.67f to "0",
         0.78f to "1", 0.89f to "2", 1.00f to "3"
     )
-    val topLabelPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(71, 216, 236)
-        textSize = (arcR * 0.115f).coerceIn(13f, 26f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.MONOSPACE
-    }
-    val innerLabelPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(66, 198, 220)
-        textSize = (arcR * 0.078f).coerceIn(10f, 18f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.MONOSPACE
-    }
+    val topLabelPaint = AnalogMeterPaints.vfdTopLabel
+    topLabelPaint.textSize = (arcR * 0.115f).coerceIn(13f, 26f)
+    val innerLabelPaint = AnalogMeterPaints.vfdInnerLabel
+    innerLabelPaint.textSize = (arcR * 0.078f).coerceIn(10f, 18f)
     topTicks.forEach { (frac, label) ->
         val deg = startDeg + frac * sweepDeg
         val rad = Math.toRadians(deg.toDouble()).toFloat()
@@ -252,13 +328,10 @@ internal fun DrawScope.drawVfdDialFaceOnly(bounds: Rect) {
 
     val minusRad = Math.toRadians((startDeg - 4f).toDouble()).toFloat()
     val plusRad = Math.toRadians((endDeg + 4f).toDouble()).toFloat()
-    val signPaintCyan = Paint(topLabelPaint).apply {
-        textSize = (arcR * 0.14f).coerceIn(15f, 30f)
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val signPaintRed = Paint(signPaintCyan).apply {
-        color = android.graphics.Color.rgb(229, 56, 22)
-    }
+    val signPaintCyan = AnalogMeterPaints.vfdSignCyan
+    signPaintCyan.textSize = (arcR * 0.14f).coerceIn(15f, 30f)
+    val signPaintRed = AnalogMeterPaints.vfdSignRed
+    signPaintRed.textSize = signPaintCyan.textSize
     drawContext.canvas.nativeCanvas.drawText(
         "-",
         pivot.x + cos(minusRad) * (arcR * 1.08f),
@@ -290,14 +363,8 @@ internal fun DrawScope.drawVfdDialFaceOnly(bounds: Rect) {
         )
     }
 
-    val vuPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(34, 184, 131)
-        textSize = (arcR * 0.24f).coerceIn(22f, 52f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        letterSpacing = 0.08f
-    }
+    val vuPaint = AnalogMeterPaints.vfdVu
+    vuPaint.textSize = (arcR * 0.24f).coerceIn(22f, 52f)
     drawContext.canvas.nativeCanvas.drawText("VU", pivot.x, pivot.y - arcR * 0.44f, vuPaint)
 }
 
@@ -305,6 +372,7 @@ private fun DrawScope.drawSingleVfdVuMeter(
     bounds: Rect,
     channelTag: String,
     needleLevel: Float,
+    trailNeedleLevel: Float,
     channelDb: Float,
     isGlowPass: Boolean,
     glow: Float,
@@ -370,25 +438,43 @@ private fun DrawScope.drawSingleVfdVuMeter(
         arcRadiusPx = arcR,
         stereo3dEnabled = stereo3dEnabled
     )
+    val trailDelta = kotlin.math.abs(needleLevel - trailNeedleLevel)
+    if (trailDelta > 0.004f) {
+        val steps = 3
+        for (s in 1..steps) {
+            val t = s / (steps + 1f)
+            val ghostLvl = trailNeedleLevel + (needleLevel - trailNeedleLevel) * t
+            val ghostDeg = startDeg + ghostLvl.coerceIn(0f, 1f) * sweepDeg
+            val ghostRad = Math.toRadians(ghostDeg.toDouble()).toFloat()
+            val ghostAlpha = (0.09f + t * 0.14f) * (trailDelta * 12f).coerceIn(0.25f, 1f)
+            drawLine(
+                color = needleCyan.copy(alpha = ghostAlpha),
+                start = Offset(pivot.x + cos(ghostRad) * (arcR * 0.16f), pivot.y + sin(ghostRad) * (arcR * 0.16f)),
+                end = Offset(pivot.x + cos(ghostRad) * (arcR * 1.05f), pivot.y + sin(ghostRad) * (arcR * 1.05f)),
+                strokeWidth = (arcR * 0.030f).coerceIn(3f, 6.5f),
+                cap = StrokeCap.Round
+            )
+        }
+    }
     drawLine(
         color = Color.Black.copy(alpha = 0.46f),
         start = nStart + shadowOffset,
         end = nTip + shadowOffset,
-        strokeWidth = (arcR * 0.032f).coerceIn(3.5f, 7.5f),
+        strokeWidth = (arcR * 0.034f).coerceIn(3.8f, 8.0f),
         cap = StrokeCap.Round
     )
     drawLine(
-        color = needleCyan.copy(alpha = 0.35f),
+        color = needleCyan.copy(alpha = 0.38f),
         start = nStart,
         end = nTip,
-        strokeWidth = (arcR * 0.036f).coerceIn(4f, 8f),
+        strokeWidth = (arcR * 0.038f).coerceIn(4.2f, 8.5f),
         cap = StrokeCap.Round
     )
     drawLine(
         color = Color(0xFFA8F7FF),
         start = nStart,
         end = nTip,
-        strokeWidth = (arcR * 0.018f).coerceIn(2f, 4f),
+        strokeWidth = (arcR * 0.022f).coerceIn(2.6f, 4.8f),
         cap = StrokeCap.Round
     )
 
@@ -409,13 +495,8 @@ private fun DrawScope.drawSingleVfdVuMeter(
     )
 
     // Channel + exact dB badge on bottom corners
-    val chPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.argb(235, 71, 216, 236)
-        textSize = (min(boxW, boxH) * 0.09f).coerceIn(13f, 22f)
-        textAlign = Paint.Align.LEFT
-        typeface = Typeface.MONOSPACE
-    }
+    val chPaint = AnalogMeterPaints.vfdCh
+    chPaint.textSize = (min(boxW, boxH) * 0.09f).coerceIn(13f, 22f)
     drawContext.canvas.nativeCanvas.drawText(
         "$channelTag  ${formatDbReadout(channelDb)}",
         bounds.left + boxW * 0.045f,
@@ -436,9 +517,11 @@ internal fun DrawScope.drawGoldWattsStereoVu(
     glow: Float,
     gravityX: Float = 0f,
     gravityY: Float = 0f,
-    stereo3dEnabled: Boolean = true
+    stereo3dEnabled: Boolean = true,
+    dtSec: Float = 1f / 60f,
+    ballistics: StereoMeterBallistics? = null
 ) {
-    val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass)
+    val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
     drawGoldWattsBackgroundAndHeader(stereo.isTrueStereo, isGlowPass)
 
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
@@ -447,6 +530,7 @@ internal fun DrawScope.drawGoldWattsStereoVu(
             bounds = slot.bounds,
             channelTag = slot.channelTag,
             needleLevel = slot.needleLevel,
+            trailNeedleLevel = slot.trailNeedleLevel,
             channelDb = slot.channelDb,
             isGlowPass = isGlowPass,
             glow = glow,
@@ -463,18 +547,13 @@ internal fun DrawScope.drawGoldWattsBackgroundAndHeader(
 ) {
     if (isGlowPass) return
     drawRect(color = Color(0xFF140D04))
-    val modePaint = Paint().apply {
-        isAntiAlias = true
-        color = if (isTrueStereo) {
-            android.graphics.Color.argb(235, 255, 214, 92)
-        } else {
-            android.graphics.Color.argb(215, 240, 198, 120)
-        }
-        textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-        letterSpacing = 0.06f
+    val modePaint = AnalogMeterPaints.goldMode
+    modePaint.color = if (isTrueStereo) {
+        android.graphics.Color.argb(235, 255, 214, 92)
+    } else {
+        android.graphics.Color.argb(215, 240, 198, 120)
     }
+    modePaint.textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
     drawContext.canvas.nativeCanvas.drawText(
         if (isTrueStereo) "TRUE STEREO L/R • WATTS / dB (RMS)" else "Stereo • WATTS / dB (RMS)",
         size.width * 0.5f,
@@ -500,9 +579,9 @@ internal fun DrawScope.drawGoldWattsDialFaceOnly(bounds: Rect) {
         cornerRadius = corner
     )
 
-    // Subtle vintage diffuser dot pattern inside the golden panel
-    val dotStep = (min(boxW, boxH) / 26f).coerceIn(7f, 16f)
-    val dotR = (dotStep * 0.14f).coerceIn(0.9f, 2f)
+    // Subtle vintage diffuser dot pattern inside the golden panel (optimized step for 60fps Canvas)
+    val dotStep = (min(boxW, boxH) / 14f).coerceIn(12f, 24f)
+    val dotR = (dotStep * 0.09f).coerceIn(0.9f, 1.8f)
     var dy = bounds.top + dotStep * 0.6f
     while (dy < bounds.bottom - dotStep * 0.4f) {
         var dx = bounds.left + dotStep * 0.6f
@@ -576,13 +655,8 @@ internal fun DrawScope.drawGoldWattsDialFaceOnly(bounds: Rect) {
         0.02f to "0.01", 0.16f to "0.1", 0.29f to "0.5", 0.40f to "1",
         0.50f to "2", 0.66f to "5", 0.74f to "10", 0.90f to "50", 0.98f to "100"
     )
-    val wattLabelPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(26, 17, 4)
-        textSize = (arcR * 0.095f).coerceIn(11f, 22f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.SERIF
-    }
+    val wattLabelPaint = AnalogMeterPaints.goldWattLabel
+    wattLabelPaint.textSize = (arcR * 0.095f).coerceIn(11f, 22f)
     wattTicks.forEach { (frac, label) ->
         val deg = startDeg + frac * sweepDeg
         val rad = Math.toRadians(deg.toDouble()).toFloat()
@@ -615,13 +689,8 @@ internal fun DrawScope.drawGoldWattsDialFaceOnly(bounds: Rect) {
         0.09f to "-30", 0.24f to "-20", 0.38f to "-15", 0.50f to "-10",
         0.61f to "-5", 0.70f to "0", 0.83f to "+5", 0.93f to "+10dB"
     )
-    val dbLabelPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(34, 22, 6)
-        textSize = (arcR * 0.072f).coerceIn(9f, 16f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.MONOSPACE
-    }
+    val dbLabelPaint = AnalogMeterPaints.goldDbLabel
+    dbLabelPaint.textSize = (arcR * 0.072f).coerceIn(9f, 16f)
     dbTicks.forEach { (frac, label) ->
         val rad = Math.toRadians((startDeg + frac * sweepDeg).toDouble()).toFloat()
         drawCircle(
@@ -637,23 +706,12 @@ internal fun DrawScope.drawGoldWattsDialFaceOnly(bounds: Rect) {
         )
     }
 
-    val wattsPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(26, 17, 4)
-        textSize = (arcR * 0.165f).coerceIn(17f, 36f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        letterSpacing = 0.08f
-    }
+    val wattsPaint = AnalogMeterPaints.goldWattsTitle
+    wattsPaint.textSize = (arcR * 0.165f).coerceIn(17f, 36f)
     drawContext.canvas.nativeCanvas.drawText("WATTS", pivot.x, pivot.y - arcR * 0.48f, wattsPaint)
 
-    val stampPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(214, 62, 14)
-        textSize = (min(boxW, boxH) * 0.072f).coerceIn(9f, 16f)
-        textAlign = Paint.Align.RIGHT
-        typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
-    }
+    val stampPaint = AnalogMeterPaints.goldStamp
+    stampPaint.textSize = (min(boxW, boxH) * 0.072f).coerceIn(9f, 16f)
     drawContext.canvas.nativeCanvas.drawText(
         "Lm-0019 sa",
         bounds.right - boxW * 0.05f,
@@ -666,6 +724,7 @@ private fun DrawScope.drawSingleGoldWattsMeter(
     bounds: Rect,
     channelTag: String,
     needleLevel: Float,
+    trailNeedleLevel: Float,
     channelDb: Float,
     isGlowPass: Boolean,
     glow: Float,
@@ -703,13 +762,8 @@ private fun DrawScope.drawSingleGoldWattsMeter(
     val sweepDeg = endDeg - startDeg
 
     // Channel + dB readout on bottom-left
-    val chPaint = Paint().apply {
-        isAntiAlias = true
-        color = android.graphics.Color.rgb(34, 22, 6)
-        textSize = (min(boxW, boxH) * 0.085f).coerceIn(11f, 20f)
-        textAlign = Paint.Align.LEFT
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    }
+    val chPaint = AnalogMeterPaints.goldCh
+    chPaint.textSize = (min(boxW, boxH) * 0.085f).coerceIn(11f, 20f)
     drawContext.canvas.nativeCanvas.drawText(
         "$channelTag ${formatDbReadout(channelDb)}",
         bounds.left + boxW * 0.045f,
@@ -717,7 +771,7 @@ private fun DrawScope.drawSingleGoldWattsMeter(
         chPaint
     )
 
-    // Crisp orange-red needle with subtle shadow clipped to panel bounds
+    // Crisp orange-red needle with subtle shadow and smooth motion trail clipped to panel bounds
     val needleDeg = startDeg + needleLevel.coerceIn(0f, 1f) * sweepDeg
     val needleRad = Math.toRadians(needleDeg.toDouble()).toFloat()
     val clipRect = Path().apply {
@@ -739,18 +793,36 @@ private fun DrawScope.drawSingleGoldWattsMeter(
     )
     drawContext.canvas.save()
     drawContext.canvas.clipPath(clipRect)
+    val trailDelta = kotlin.math.abs(needleLevel - trailNeedleLevel)
+    if (trailDelta > 0.004f) {
+        val steps = 3
+        for (s in 1..steps) {
+            val t = s / (steps + 1f)
+            val ghostLvl = trailNeedleLevel + (needleLevel - trailNeedleLevel) * t
+            val ghostDeg = startDeg + ghostLvl.coerceIn(0f, 1f) * sweepDeg
+            val ghostRad = Math.toRadians(ghostDeg.toDouble()).toFloat()
+            val ghostAlpha = (0.08f + t * 0.13f) * (trailDelta * 12f).coerceIn(0.25f, 1f)
+            drawLine(
+                color = Color(0xFFFF3D00).copy(alpha = ghostAlpha),
+                start = Offset(pivot.x + cos(ghostRad) * (arcR * 0.14f), pivot.y + sin(ghostRad) * (arcR * 0.14f)),
+                end = Offset(pivot.x + cos(ghostRad) * (arcR * 1.06f), pivot.y + sin(ghostRad) * (arcR * 1.06f)),
+                strokeWidth = (arcR * 0.022f).coerceIn(2.2f, 4.4f),
+                cap = StrokeCap.Round
+            )
+        }
+    }
     drawLine(
         color = Color.Black.copy(alpha = 0.28f),
         start = nStart + shadowOffset,
         end = nTip + shadowOffset,
-        strokeWidth = (arcR * 0.025f).coerceIn(2.4f, 5.2f),
+        strokeWidth = (arcR * 0.026f).coerceIn(2.6f, 5.4f),
         cap = StrokeCap.Round
     )
     drawLine(
         color = Color(0xFFFF3D00),
         start = nStart,
         end = nTip,
-        strokeWidth = (arcR * 0.020f).coerceIn(2f, 4f),
+        strokeWidth = (arcR * 0.024f).coerceIn(2.4f, 4.8f),
         cap = StrokeCap.Round
     )
 

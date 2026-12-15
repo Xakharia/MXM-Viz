@@ -78,6 +78,7 @@ import com.example.model.LyricEngineStyle
 import com.example.model.LyricsUiState
 import com.example.model.OutputDeviceType
 import com.example.model.PlaybackMetadata
+import com.example.model.RenderEngineMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.ui.lyrics.BigVisualizerLyricsOverlay
@@ -85,6 +86,7 @@ import com.example.ui.lyrics.CinemaKineticLyricsOverlay
 import com.example.ui.lyrics.ModernKineticLyricsOverlay
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.DepthTiltController
+import com.example.ui.visualizer.GlEngineRouting
 import com.example.ui.visualizer.StagePreviewArbitrator
 import com.example.ui.visualizer.VisualizerStageHost
 import com.example.ui.visualizer.depthLyricOverlayTilt
@@ -191,13 +193,14 @@ fun CarDashboardScreen(
     LaunchedEffect(config.animationSpeed, config.targetFps, config.styleIndex) {
         val fps = config.targetFps.coerceIn(30, 90)
         val intervalNs = (1_000_000_000L / fps).coerceAtLeast(10_000_000L)
+        val minIntervalNs = (intervalNs - 2_500_000L).coerceAtLeast(8_000_000L)
         var lastTickNs = 0L
         while (isActive) {
             withFrameNanos { frameTimeNanos ->
                 if (lastTickNs == 0L) {
                     lastTickNs = frameTimeNanos
                     renderedFrameState.value = latestFrame
-                } else if (frameTimeNanos - lastTickNs >= intervalNs) {
+                } else if (frameTimeNanos - lastTickNs >= minIntervalNs) {
                     val dtSec = ((frameTimeNanos - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
                     lastTickNs = frameTimeNanos
                     phaseState.floatValue += dtSec * config.animationSpeed
@@ -371,7 +374,13 @@ fun CarDashboardScreen(
                                 }
                         ) {
                             VisualizerStageHost(
-                                frameProvider = { renderedFrameState.value },
+                                frameProvider = {
+                                    if (GlEngineRouting.resolveEffectiveEngine(config) == RenderEngineMode.OPENGL) {
+                                        latestFrame
+                                    } else {
+                                        renderedFrameState.value
+                                    }
+                                },
                                 config = config,
                                 phaseProvider = { phaseState.floatValue },
                                 peaks = peaks,

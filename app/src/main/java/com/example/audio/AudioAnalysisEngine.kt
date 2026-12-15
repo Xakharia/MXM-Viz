@@ -240,7 +240,7 @@ class AudioAnalysisEngine(private val context: Context) {
                 val buf = ShortArray(1024 * channelCount)
                 while (isActive) {
                     val read = record.read(buf, 0, buf.size)
-                    if (read > 0) {
+                    if (read >= 64 * channelCount) {
                         _analysisFrame.value = fftProcessor.processInterleavedPcm16(
                             pcm = buf,
                             length = read,
@@ -314,7 +314,7 @@ class AudioAnalysisEngine(private val context: Context) {
                 val buf = ShortArray(1024 * channelCount)
                 while (isActive) {
                     val read = record.read(buf, 0, buf.size)
-                    if (read > 0) {
+                    if (read >= 64 * channelCount) {
                         _analysisFrame.value = fftProcessor.processInterleavedPcm16(
                             pcm = buf,
                             length = read,

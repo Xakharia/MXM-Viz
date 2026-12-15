@@ -115,6 +115,7 @@ import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricsUiState
 import com.example.model.PlaybackMetadata
+import com.example.model.RenderEngineMode
 import com.example.model.VisualizerCategory
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
@@ -225,13 +226,14 @@ fun VisualizerScreen(
     LaunchedEffect(config.animationSpeed, config.targetFps, config.styleIndex) {
         val fps = config.targetFps.coerceIn(30, 90)
         val intervalNs = (1_000_000_000L / fps).coerceAtLeast(10_000_000L)
+        val minIntervalNs = (intervalNs - 2_500_000L).coerceAtLeast(8_000_000L)
         var lastTickNs = 0L
         while (isActive) {
             withFrameNanos { frameTimeNanos ->
                 if (lastTickNs == 0L) {
                     lastTickNs = frameTimeNanos
                     renderedFrameState.value = latestFrame
-                } else if (frameTimeNanos - lastTickNs >= intervalNs) {
+                } else if (frameTimeNanos - lastTickNs >= minIntervalNs) {
                     val dtSec = ((frameTimeNanos - lastTickNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
                     lastTickNs = frameTimeNanos
                     phaseState.floatValue += dtSec * config.animationSpeed
@@ -249,13 +251,21 @@ fun VisualizerScreen(
         }
     }
 
+    val stageFrameProvider: () -> AudioAnalysisFrame = {
+        if (GlEngineRouting.resolveEffectiveEngine(config) == RenderEngineMode.OPENGL) {
+            latestFrame
+        } else {
+            renderedFrameState.value
+        }
+    }
+
     val activeIdx = lyricsState.activeLineIndex
     val stageLyric = lyricsState.lyrics?.lines?.getOrNull(activeIdx)?.text
 
     if (isFullscreen) {
         BackHandler { onToggleFullscreen() }
         FullscreenVisualizerStage(
-            frameProvider = { renderedFrameState.value },
+            frameProvider = stageFrameProvider,
             config = config,
             playback = playback,
             lyricsState = lyricsState,
@@ -295,7 +305,7 @@ fun VisualizerScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 VisualizerStageCard(
-                    frameProvider = { renderedFrameState.value },
+                    frameProvider = stageFrameProvider,
                     peakDb = frame.peakDb,
                     bass = frame.bass,
                     mid = frame.mid,
@@ -365,7 +375,7 @@ fun VisualizerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 VisualizerStageCard(
-                    frameProvider = { renderedFrameState.value },
+                    frameProvider = stageFrameProvider,
                     peakDb = frame.peakDb,
                     bass = frame.bass,
                     mid = frame.mid,
@@ -1088,8 +1098,8 @@ private fun VisualizerCustomizationSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text("Visualizer Customization", style = MaterialTheme.typography.titleLarge)
 
@@ -1180,8 +1190,8 @@ private fun VisualizerCustomizationSheet(
                         .testTag("sheet_drum_detection_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1251,7 +1261,7 @@ private fun SliderParam(
     sliderModifier: Modifier = Modifier,
     onChange: (Float) -> Unit
 ) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             Text(
@@ -1260,7 +1270,19 @@ private fun SliderParam(
                 color = MaterialTheme.colorScheme.primary
             )
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = sliderModifier)
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Slider(
+                value = value,
+                onValueChange = onChange,
+                valueRange = range,
+                modifier = Modifier
+                    .fillMaxWidth(0.62f)
+                    .then(sliderModifier)
+            )
+        }
     }
 }
 

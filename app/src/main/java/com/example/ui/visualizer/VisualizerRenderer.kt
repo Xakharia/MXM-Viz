@@ -87,6 +87,8 @@ fun VisualizerCanvas(
     }
     val glow = config.glowBlur.coerceIn(0f, 1f)
     val albumImageBitmap = remember(albumBitmap) { albumBitmap?.asImageBitmap() }
+    val stereoBallistics = remember { StereoMeterBallistics() }
+    val frameDtHolder = remember { FloatArray(1) { 1f / 60f } }
     Box(modifier = modifier) {
         if (glow > 0.02f) {
             val blurRadius = (10f + glow * 22f).dp
@@ -106,7 +108,9 @@ fun VisualizerCanvas(
                     albumImageBitmap = albumImageBitmap,
                     isGlowPass = true,
                     gravityX = gravityX,
-                    gravityY = gravityY
+                    gravityY = gravityY,
+                    dtSec = frameDtHolder[0],
+                    stereoBallistics = stereoBallistics
                 )
             }
         }
@@ -122,6 +126,10 @@ fun VisualizerCanvas(
         Canvas(
             modifier = mainCanvasModifier
         ) {
+            val dt = stereoBallistics.resolveCanvasDtSec(System.nanoTime())
+            if (dt != null) {
+                frameDtHolder[0] = dt
+            }
             renderVisualizerFrame(
                 frame = frameProvider(),
                 config = config,
@@ -132,7 +140,9 @@ fun VisualizerCanvas(
                 albumImageBitmap = albumImageBitmap,
                 isGlowPass = false,
                 gravityX = gravityX,
-                gravityY = gravityY
+                gravityY = gravityY,
+                dtSec = frameDtHolder[0],
+                stereoBallistics = stereoBallistics
             )
         }
     }
@@ -380,7 +390,7 @@ private operator fun Color.times(factor: Float): Color =
         alpha = alpha
     )
 
-fun DrawScope.renderVisualizerFrame(
+internal fun DrawScope.renderVisualizerFrame(
     frame: AudioAnalysisFrame,
     config: VisualizerConfig,
     phase: Float,
@@ -390,7 +400,9 @@ fun DrawScope.renderVisualizerFrame(
     albumImageBitmap: ImageBitmap? = null,
     isGlowPass: Boolean = false,
     gravityX: Float = 0f,
-    gravityY: Float = 0f
+    gravityY: Float = 0f,
+    dtSec: Float = 1f / 60f,
+    stereoBallistics: StereoMeterBallistics? = null
 ) {
     val rawPalette = resolveVisualizerPalette(config, albumPrimary, albumSecondary)
     val glow = config.glowBlur.coerceIn(0f, 1f)
@@ -470,7 +482,9 @@ fun DrawScope.renderVisualizerFrame(
             glow = glow,
             gravityX = gravityX,
             gravityY = gravityY,
-            stereo3dEnabled = config.stereo3dDepthEnabled
+            stereo3dEnabled = config.stereo3dDepthEnabled,
+            dtSec = dtSec,
+            ballistics = stereoBallistics
         )
         VisualizerStyle.STEREO_LED_HORIZONTAL -> drawStereoLedHorizontal(
             frame = frame,
@@ -480,7 +494,9 @@ fun DrawScope.renderVisualizerFrame(
             glow = glow,
             gravityX = gravityX,
             gravityY = gravityY,
-            stereo3dEnabled = config.stereo3dDepthEnabled
+            stereo3dEnabled = config.stereo3dDepthEnabled,
+            dtSec = dtSec,
+            ballistics = stereoBallistics
         )
         VisualizerStyle.VFD_STEREO_VU -> drawVfdStereoVu(
             frame = frame,
@@ -490,7 +506,9 @@ fun DrawScope.renderVisualizerFrame(
             glow = glow,
             gravityX = gravityX,
             gravityY = gravityY,
-            stereo3dEnabled = config.stereo3dDepthEnabled
+            stereo3dEnabled = config.stereo3dDepthEnabled,
+            dtSec = dtSec,
+            ballistics = stereoBallistics
         )
         VisualizerStyle.GOLD_WATTS_VU -> drawGoldWattsStereoVu(
             frame = frame,
@@ -500,7 +518,9 @@ fun DrawScope.renderVisualizerFrame(
             glow = glow,
             gravityX = gravityX,
             gravityY = gravityY,
-            stereo3dEnabled = config.stereo3dDepthEnabled
+            stereo3dEnabled = config.stereo3dDepthEnabled,
+            dtSec = dtSec,
+            ballistics = stereoBallistics
         )
         VisualizerStyle.VIDEO_BACKGROUND -> Unit
         VisualizerStyle.DEPTH_STAGE -> Unit

@@ -80,8 +80,9 @@ internal object UnifiedGlShaders {
     """.trimIndent()
 
     /**
-     * Renders both VFD Cyan and Gold Watts analog needles, dynamic tilting cast shadows
-     * beneath the volume hands, and Gaussian backlit needle glow directly in 3D space.
+     * Renders both VFD Cyan and Gold Watts analog needles, subtle fast-swing motion trails,
+     * dynamic tilting cast shadows beneath the volume hands, and Gaussian backlit needle glow
+     * directly in 3D space with a guaranteed minimum pixel thickness so hands never fragment.
      */
     val STEREO_NEEDLE_FRAGMENT_SHADER_ES3 = """#version 300 es
         precision highp float;
@@ -90,6 +91,8 @@ internal object UnifiedGlShaders {
         uniform float uIsGold;
         uniform float uLeftNeedle;
         uniform float uRightNeedle;
+        uniform float uLeftTrailNeedle;
+        uniform float uRightTrailNeedle;
         uniform vec2 uShadowOffset;
         uniform float uIsPortrait;
         uniform float uGlow;
@@ -103,7 +106,7 @@ internal object UnifiedGlShaders {
             return length(pa - ba * h);
         }
 
-        vec4 evalMeterOverlay(vec2 uv, vec4 bnd, float needleNorm, float aspect) {
+        vec4 evalMeterOverlay(vec2 uv, vec4 bnd, float needleNorm, float trailNorm, float aspect) {
             float boxW = max(0.05, bnd.z - bnd.x);
             float boxH = max(0.05, bnd.w - bnd.y);
             if (uv.x < bnd.x || uv.x > bnd.z || uv.y < bnd.y || uv.y > bnd.w) {
@@ -119,27 +122,51 @@ internal object UnifiedGlShaders {
 
             float startDeg = uIsGold > 0.5 ? 223.0 : 224.0;
             float sweepDeg = uIsGold > 0.5 ? 94.0 : 92.0;
-            float rad = radians(startDeg + clamp(needleNorm, 0.0, 1.0) * sweepDeg);
+            float nNorm = clamp(needleNorm, 0.0, 1.0);
+            float tNorm = clamp(trailNorm, 0.0, 1.0);
+            float rad = radians(startDeg + nNorm * sweepDeg);
             vec2 dir = vec2(cos(rad), sin(rad));
 
             vec2 nStart = pivotPx + dir * (arcR * 0.14);
-            vec2 nTip = pivotPx + dir * (arcR * 1.07);
+            vec2 nTip = pivotPx + dir * (arcR * 1.06);
             vec2 shOff = vec2(uShadowOffset.x * aspect, -uShadowOffset.y);
 
             float dShadow = sdSegment(p, nStart + shOff, nTip + shOff);
             float dNeedle = sdSegment(p, nStart, nTip);
 
-            float pxScale = max(0.0022, arcR * 0.022);
-            float shAlpha = (1.0 - smoothstep(pxScale * 0.7, pxScale * 2.4, dShadow)) * (uIsGold > 0.5 ? 0.34 : 0.52);
+            // Guarantee >= ~1.65 px half-width so thin/diagonal needles stay solid on any screen size
+            float minPxR = 1.65 / max(120.0, uResolution.y);
+            float pxScale = max(minPxR, arcR * 0.025);
+            float shAlpha = (1.0 - smoothstep(pxScale * 0.75, pxScale * 2.5, dShadow)) * (uIsGold > 0.5 ? 0.34 : 0.52);
 
             vec4 outCol = vec4(0.0, 0.0, 0.0, shAlpha);
 
+            // Subtle swept motion trail behind fast-moving volume hands
+            float trailSpan = abs(nNorm - tNorm);
+            if (trailSpan > 0.004) {
+                float trailAcc = 0.0;
+                for (int i = 0; i < 4; i++) {
+                    float f = (float(i) + 0.5) / 4.0;
+                    float trRad = radians(startDeg + mix(tNorm, nNorm, f) * sweepDeg);
+                    vec2 trDir = vec2(cos(trRad), sin(trRad));
+                    vec2 trA = pivotPx + trDir * (arcR * 0.16);
+                    vec2 trB = pivotPx + trDir * (arcR * 1.04);
+                    float dTr = sdSegment(p, trA, trB);
+                    float mTr = 1.0 - smoothstep(pxScale * 0.55, pxScale * 1.35, dTr);
+                    trailAcc = max(trailAcc, mTr * f * f);
+                }
+                float trailStrength = clamp(trailSpan * 10.0, 0.0, 1.0) * 0.24 * trailAcc;
+                vec3 trailCol = uIsGold > 0.5 ? vec3(1.0, 0.36, 0.08) : vec3(0.14, 0.90, 1.0);
+                outCol.rgb = mix(outCol.rgb, trailCol, trailStrength);
+                outCol.a = max(outCol.a, trailStrength);
+            }
+
             if (uIsGold > 0.5) {
-                float needleMask = 1.0 - smoothstep(pxScale * 0.52, pxScale * 1.08, dNeedle);
-                float haloMask = exp(-dNeedle * dNeedle / max(1e-5, pxScale * pxScale * 7.0)) * (0.20 + uGlow * 0.28);
+                float needleMask = 1.0 - smoothstep(pxScale * 0.58, pxScale * 1.18, dNeedle);
+                float haloMask = exp(-dNeedle * dNeedle / max(1e-5, pxScale * pxScale * 7.5)) * (0.20 + uGlow * 0.28);
                 vec3 nCol = vec3(1.0, 0.24, 0.0);
                 outCol.rgb = mix(outCol.rgb, nCol, clamp(needleMask + haloMask, 0.0, 1.0));
-                outCol.a = max(outCol.a, clamp(needleMask + haloMask * 0.6, 0.0, 1.0));
+                outCol.a = max(outCol.a, clamp(needleMask + haloMask * 0.62, 0.0, 1.0));
 
                 // Amber semi-circle pivot cap
                 float capR = clamp(arcR * 0.21, 0.015, 0.14);
@@ -150,8 +177,8 @@ internal object UnifiedGlShaders {
                 outCol.rgb = mix(outCol.rgb, capCol, capMask);
                 outCol.a = max(outCol.a, capMask);
             } else {
-                float coreMask = 1.0 - smoothstep(pxScale * 0.45, pxScale * 0.92, dNeedle);
-                float gaussianGlow = exp(-dNeedle * dNeedle / max(1e-5, pxScale * pxScale * 9.0)) * (0.45 + uGlow * 0.48);
+                float coreMask = 1.0 - smoothstep(pxScale * 0.52, pxScale * 1.08, dNeedle);
+                float gaussianGlow = exp(-dNeedle * dNeedle / max(1e-5, pxScale * pxScale * 9.5)) * (0.45 + uGlow * 0.48);
                 vec3 cyan = vec3(0.12, 0.89, 1.0);
                 vec3 core = vec3(0.68, 0.97, 1.0);
                 vec3 needleRgb = mix(cyan, core, coreMask);
@@ -176,8 +203,8 @@ internal object UnifiedGlShaders {
 
         void main() {
             float aspect = max(0.3, uResolution.x / max(1.0, uResolution.y));
-            vec4 c1 = evalMeterOverlay(vUv, uPrimaryBounds, uLeftNeedle, aspect);
-            vec4 c2 = evalMeterOverlay(vUv, uSecondaryBounds, uRightNeedle, aspect);
+            vec4 c1 = evalMeterOverlay(vUv, uPrimaryBounds, uLeftNeedle, uLeftTrailNeedle, aspect);
+            vec4 c2 = evalMeterOverlay(vUv, uSecondaryBounds, uRightNeedle, uRightTrailNeedle, aspect);
             vec4 res = c1.a >= c2.a ? c1 : c2;
             if (res.a < 0.01) discard;
             fragColor = res;
@@ -189,6 +216,61 @@ internal object UnifiedGlShaders {
         .replace("in vec2 vUv;", "varying vec2 vUv;")
         .replace("out vec4 fragColor;\n", "")
         .replace("fragColor =", "gl_FragColor =")
+
+    val STEREO_READOUT_VERTEX_SHADER_ES3 = """#version 300 es
+        uniform mat4 uMvp;
+        uniform float uZOffset;
+        uniform vec4 uQuadNdc; // leftNdc, bottomNdc, rightNdc, topNdc
+        uniform vec4 uUvRect;  // u0, vTop, u1, vBottom
+        layout(location = 0) in vec2 aPos;
+        out vec2 vUv;
+        void main() {
+            vec2 unitPos = aPos * 0.5 + 0.5;
+            float px = mix(uQuadNdc.x, uQuadNdc.z, unitPos.x);
+            float py = mix(uQuadNdc.y, uQuadNdc.w, unitPos.y);
+            vUv = vec2(mix(uUvRect.x, uUvRect.z, unitPos.x), mix(uUvRect.w, uUvRect.y, unitPos.y));
+            gl_Position = uMvp * vec4(px, py, uZOffset, 1.0);
+        }
+    """.trimIndent()
+
+    val STEREO_READOUT_VERTEX_SHADER_ES2 = """
+        uniform mat4 uMvp;
+        uniform float uZOffset;
+        uniform vec4 uQuadNdc;
+        uniform vec4 uUvRect;
+        attribute vec2 aPos;
+        varying vec2 vUv;
+        void main() {
+            vec2 unitPos = aPos * 0.5 + 0.5;
+            float px = mix(uQuadNdc.x, uQuadNdc.z, unitPos.x);
+            float py = mix(uQuadNdc.y, uQuadNdc.w, unitPos.y);
+            vUv = vec2(mix(uUvRect.x, uUvRect.z, unitPos.x), mix(uUvRect.w, uUvRect.y, unitPos.y));
+            gl_Position = uMvp * vec4(px, py, uZOffset, 1.0);
+        }
+    """.trimIndent()
+
+    val STEREO_READOUT_FRAGMENT_SHADER_ES3 = """#version 300 es
+        precision mediump float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        uniform sampler2D uTexture;
+        void main() {
+            vec4 tex = texture(uTexture, vUv);
+            if (tex.a < 0.01) discard;
+            fragColor = tex;
+        }
+    """.trimIndent()
+
+    val STEREO_READOUT_FRAGMENT_SHADER_ES2 = """
+        precision mediump float;
+        varying vec2 vUv;
+        uniform sampler2D uTexture;
+        void main() {
+            vec4 tex = texture2D(uTexture, vUv);
+            if (tex.a < 0.01) discard;
+            gl_FragColor = tex;
+        }
+    """.trimIndent()
 
     private fun buildUnifiedFragmentShader(isEs3: Boolean): String {
         val header = if (isEs3) {
@@ -501,14 +583,27 @@ internal object UnifiedGlShaders {
                                 if (ly < 0.34) {
                                     float lvl = ch == 0 ? uLeftLevel : uRightLevel;
                                     float pk = ch == 0 ? uLeftPeak : uRightPeak;
-                                    float litCount = floor(clamp(lvl * uIntensity, 0.0, 1.0) * segs + 0.45);
+                                    float exactLit = clamp(lvl, 0.0, 1.0) * segs;
+                                    float fullLit = floor(exactLit);
+                                    float leadFrac = smoothstep(0.0, 1.0, clamp(exactLit - fullLit, 0.0, 1.0));
                                     float pkSeg = floor(clamp(pk, 0.0, 1.0) * (segs - 1.0));
-                                    bool isLit = sid < litCount || (pk > 0.02 && sid == pkSeg);
+                                    bool isPeakHold = pk > 0.02 && sid == pkSeg;
+                                    float pkFade = smoothstep(0.02, 0.08, pk);
+                                    float litWeight = 0.0;
+                                    if (sid < fullLit) {
+                                        litWeight = 1.0;
+                                    } else if (sid < fullLit + 0.5 && leadFrac > 0.01) {
+                                        litWeight = leadFrac;
+                                    }
+                                    if (isPeakHold) {
+                                        litWeight = max(litWeight, pkFade);
+                                    }
                                     bool isRed = sid >= 14.0;
                                     vec3 ac = isRed ? redBright : mix(blueDeep, blueBright, sid / 14.0);
-                                    col = isLit ? ac : (isRed ? vec3(0.28, 0.05, 0.09) : vec3(0.05, 0.14, 0.27)) * 0.55;
-                                    if (isLit) {
-                                        col += ac * (0.25 + uGlow * 0.35) * uStereo3d;
+                                    vec3 dimCol = (isRed ? vec3(0.28, 0.05, 0.09) : vec3(0.05, 0.14, 0.27)) * 0.55;
+                                    col = mix(dimCol, ac, litWeight);
+                                    if (litWeight > 0.04) {
+                                        col += ac * (0.25 + uGlow * 0.35) * uStereo3d * litWeight;
                                     }
                                     alpha = 0.98;
                                 }
@@ -548,14 +643,27 @@ internal object UnifiedGlShaders {
                                 if (lx < 0.36) {
                                     float lvl = ch == 0 ? uLeftLevel : uRightLevel;
                                     float pk = ch == 0 ? uLeftPeak : uRightPeak;
-                                    float litCount = floor(clamp(lvl * uIntensity, 0.0, 1.0) * segs + 0.45);
+                                    float exactLit = clamp(lvl, 0.0, 1.0) * segs;
+                                    float fullLit = floor(exactLit);
+                                    float leadFrac = smoothstep(0.0, 1.0, clamp(exactLit - fullLit, 0.0, 1.0));
                                     float pkSeg = floor(clamp(pk, 0.0, 1.0) * (segs - 1.0));
-                                    bool isLit = sid < litCount || (pk > 0.02 && sid == pkSeg);
+                                    bool isPeakHold = pk > 0.02 && sid == pkSeg;
+                                    float pkFade = smoothstep(0.02, 0.08, pk);
+                                    float litWeight = 0.0;
+                                    if (sid < fullLit) {
+                                        litWeight = 1.0;
+                                    } else if (sid < fullLit + 0.5 && leadFrac > 0.01) {
+                                        litWeight = leadFrac;
+                                    }
+                                    if (isPeakHold) {
+                                        litWeight = max(litWeight, pkFade);
+                                    }
                                     bool isRed = sid >= 16.0;
                                     vec3 ac = isRed ? redBright : mix(blueDeep, blueBright, sid / 16.0);
-                                    col = isLit ? ac : (isRed ? vec3(0.28, 0.05, 0.09) : vec3(0.05, 0.14, 0.27)) * 0.55;
-                                    if (isLit) {
-                                        col += ac * (0.25 + uGlow * 0.35) * uStereo3d;
+                                    vec3 dimCol = (isRed ? vec3(0.28, 0.05, 0.09) : vec3(0.05, 0.14, 0.27)) * 0.55;
+                                    col = mix(dimCol, ac, litWeight);
+                                    if (litWeight > 0.04) {
+                                        col += ac * (0.25 + uGlow * 0.35) * uStereo3d * litWeight;
                                     }
                                     alpha = 0.98;
                                 }

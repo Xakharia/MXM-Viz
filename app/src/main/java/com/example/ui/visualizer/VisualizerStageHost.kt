@@ -283,12 +283,13 @@ fun StageLivePreviewBox(
     LaunchedEffect(config.animationSpeed, config.targetFps, config.styleIndex) {
         val fps = config.targetFps.coerceIn(30, 90)
         val intervalNs = (1_000_000_000L / fps).coerceAtLeast(10_000_000L)
+        val minIntervalNs = (intervalNs - 2_500_000L).coerceAtLeast(8_000_000L)
         var lastNs = 0L
         while (isActive) {
             withFrameNanos { nowNs ->
                 if (lastNs == 0L) {
                     lastNs = nowNs
-                } else if (nowNs - lastNs >= intervalNs) {
+                } else if (nowNs - lastNs >= minIntervalNs) {
                     val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
                     lastNs = nowNs
                     phaseState.floatValue += dt * config.animationSpeed
