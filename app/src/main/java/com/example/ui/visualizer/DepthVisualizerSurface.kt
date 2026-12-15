@@ -33,6 +33,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.AudioAnalysisFrame
 import com.example.model.DepthMaterial
+import com.example.model.FireOrigin
 import com.example.model.MaterialPhysicsConfig
 import com.example.model.RefillAudioDriver
 import com.example.model.VisualizerConfig
@@ -61,22 +62,25 @@ internal data class DepthRenderState(
     val secondaryBlue: Float = 1.0f,
     val intensity: Float = 1.0f,
     val animationSpeed: Float = 1.0f,
-    val depthStrength: Float = 1.0f,
+    val depthStrength: Float = 0.20f,
     val depthTiltSensitivity: Float = 1.0f,
     val depthMovementAmount: Float = 1.0f,
     val depthMovementSpeed: Float = 1.0f,
     val depthMaterial: DepthMaterial = DepthMaterial.SAND,
     val depthMaterialOpacity: Float = 0.78f,
+    val sandOpacity: Float = 0.78f,
+    val sandMatchArtworkColor: Boolean = true,
+    val fireOrigin: FireOrigin = FireOrigin.SIDES_AND_TOP,
     val isGaussianSplat: Boolean = false,
     val gaussianSplatDensity: Float = 1.0f,
-    val smokeDensity: Float = 0.72f,
+    val smokeDensity: Float = 0.55f,
     val sandAmount: Float = 1.0f,
     val sandWeight: Float = 1.0f,
     val sandThickness: Float = 1.0f,
     val sandRefillSpeed: Float = 1.0f,
     val sandRefillAudioDriver: RefillAudioDriver = RefillAudioDriver.NONE,
-    val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
-    val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
+    val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
+    val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
     val brightness: Float = 1.0f,
     val transparency: Float = 0.95f,
     val bass: Float = 0f,
@@ -143,8 +147,11 @@ fun DepthVisualizerSurface(
             depthMovementSpeed = config.depthMovementSpeed.coerceIn(0.2f, 2.5f),
             depthMaterial = effectiveDepthMaterial,
             depthMaterialOpacity = config.depthMaterialOpacity.coerceIn(0.0f, 1.0f),
+            sandOpacity = sandCfg.opacity.coerceIn(0.0f, 1.0f),
+            sandMatchArtworkColor = config.sandMatchArtworkColor,
+            fireOrigin = config.fireOrigin,
             isGaussianSplat = config.activeStyle.isGaussianSplat,
-            gaussianSplatDensity = config.gaussianSplatDensity.coerceIn(0.25f, 1.0f),
+            gaussianSplatDensity = config.gaussianSplatDensity.coerceIn(0.60f, 1.40f),
             smokeDensity = config.smokePhysics.amount.coerceIn(0.1f, 1.5f),
             sandAmount = sandCfg.amount.coerceIn(0.1f, 1.5f),
             sandWeight = sandCfg.weight.coerceIn(0.2f, 2.5f),
@@ -214,7 +221,7 @@ fun DepthVisualizerSurface(
                 albumBitmap = albumBitmap,
                 primaryRgb = primaryArr,
                 secondaryRgb = secondaryArr,
-                splatCount = GaussianSplatGenerator.DEFAULT_SPLAT_COUNT
+                splatCount = GaussianSplatGenerator.MAX_SPLAT_COUNT
             )
         }
         controller.updateGaussianCloud(cloud)
@@ -596,6 +603,8 @@ private class DepthGlRenderThread(
     private var sndIntensityLoc = -1
     private var sndPrimaryLoc = -1
     private var sndSideOutflowLoc = -1
+    private var sndTexLoc = -1
+    private var sndMatchArtLoc = -1
     private var sndAttrPosRadius = -1
     private var sndAttrVelGlow = -1
     private var sndAttrMeta = -1
@@ -603,6 +612,7 @@ private class DepthGlRenderThread(
     private var frMvpLoc = -1
     private var frLayerZLoc = -1
     private var frQuadExtentLoc = -1
+    private var frQuadOffsetLoc = -1
     private var frFluidTexLoc = -1
     private var frOpacityLoc = -1
     private var frRedBoostLoc = -1
@@ -620,6 +630,7 @@ private class DepthGlRenderThread(
     private var smMvpLoc = -1
     private var smLayerZLoc = -1
     private var smQuadExtentLoc = -1
+    private var smQuadOffsetLoc = -1
     private var smFluidTexLoc = -1
     private var smTexelSizeLoc = -1
     private var smOpacityLoc = -1
@@ -939,6 +950,8 @@ private class DepthGlRenderThread(
             sndIntensityLoc = GLES20.glGetUniformLocation(sandProgramId, "uIntensity")
             sndPrimaryLoc = GLES20.glGetUniformLocation(sandProgramId, "uPrimary")
             sndSideOutflowLoc = GLES20.glGetUniformLocation(sandProgramId, "uSideOutflow")
+            sndTexLoc = GLES20.glGetUniformLocation(sandProgramId, "uTexture")
+            sndMatchArtLoc = GLES20.glGetUniformLocation(sandProgramId, "uMatchArtwork")
             sndAttrPosRadius = GLES20.glGetAttribLocation(sandProgramId, "aPosRadius")
             sndAttrVelGlow = GLES20.glGetAttribLocation(sandProgramId, "aVelGlow")
             sndAttrMeta = GLES20.glGetAttribLocation(sandProgramId, "aMeta")
@@ -952,6 +965,7 @@ private class DepthGlRenderThread(
             frMvpLoc = GLES20.glGetUniformLocation(fireProgramId, "uMvp")
             frLayerZLoc = GLES20.glGetUniformLocation(fireProgramId, "uLayerZ")
             frQuadExtentLoc = GLES20.glGetUniformLocation(fireProgramId, "uQuadExtent")
+            frQuadOffsetLoc = GLES20.glGetUniformLocation(fireProgramId, "uQuadOffset")
             frFluidTexLoc = GLES20.glGetUniformLocation(fireProgramId, "uFluidTex")
             frOpacityLoc = GLES20.glGetUniformLocation(fireProgramId, "uOpacity")
             frRedBoostLoc = GLES20.glGetUniformLocation(fireProgramId, "uFireRedBoost")
@@ -981,6 +995,7 @@ private class DepthGlRenderThread(
             smMvpLoc = GLES20.glGetUniformLocation(smokeProgramId, "uMvp")
             smLayerZLoc = GLES20.glGetUniformLocation(smokeProgramId, "uLayerZ")
             smQuadExtentLoc = GLES20.glGetUniformLocation(smokeProgramId, "uQuadExtent")
+            smQuadOffsetLoc = GLES20.glGetUniformLocation(smokeProgramId, "uQuadOffset")
             smFluidTexLoc = GLES20.glGetUniformLocation(smokeProgramId, "uFluidTex")
             smTexelSizeLoc = GLES20.glGetUniformLocation(smokeProgramId, "uTexelSize")
             smOpacityLoc = GLES20.glGetUniformLocation(smokeProgramId, "uOpacity")
@@ -1097,37 +1112,24 @@ private class DepthGlRenderThread(
             pendingKickForSand = maxOf(pendingKickForSand, 0.95f)
             kickRingRadius = 0f
             kickRingEnv = 1f
-            fireRedShift = 1f
-            smokeBillow = 1f
-            if (state.depthMaterial == DepthMaterial.FIRE || state.depthMaterial == DepthMaterial.SMOKE) {
-                fireSmokeWorker?.enqueueKick(0.95f)
-            }
         }
         if (snareHit) {
             pendingSnareForSand = maxOf(pendingSnareForSand, 0.95f)
             snareRingRadius = 0f
             snareRingEnv = 1f
-            fireBlueShift = 1f
-            smokeSwirl = 1f
-            if (state.depthMaterial == DepthMaterial.FIRE || state.depthMaterial == DepthMaterial.SMOKE) {
-                fireSmokeWorker?.enqueueSnare(0.95f)
-            }
         }
         if (hatHit) {
             hatFlashEnv = 1f
-            smokeHatWisp = 1f
-            if (state.depthMaterial == DepthMaterial.FIRE) {
-                sparkSystem.spawnBurst(
-                    count = 20,
-                    depthStrength = state.depthStrength,
-                    intensity = state.intensity,
-                    tiltLeanX = fireTiltLeanX
-                )
-            } else if (state.depthMaterial == DepthMaterial.SMOKE) {
-                fireSmokeWorker?.enqueueHat(0.90f)
-            }
         }
-        if (state.depthMaterial != DepthMaterial.FIRE) {
+        if (state.depthMaterial == DepthMaterial.FIRE) {
+            sparkSystem.spawnSlowBurnEmbers(
+                dtSec = dtSec,
+                fireOrigin = state.fireOrigin,
+                amount = state.firePhysics.amount,
+                depthStrength = state.depthStrength,
+                tiltLeanX = fireTiltLeanX
+            )
+        } else {
             sparkSystem.clear()
         }
 
@@ -1334,13 +1336,6 @@ private class DepthGlRenderThread(
             val mode = if (activeMat == DepthMaterial.FIRE) FluidSolverMode.FIRE else FluidSolverMode.SMOKE
             lastFluidMode = mode
             val cfg = if (mode == FluidSolverMode.FIRE) state.firePhysics else state.smokePhysics
-            val modulatedRefill = computeAudioModulatedRefillSpeed(
-                baseRefillSpeed = cfg.refillSpeed,
-                driver = cfg.refillAudioDriver,
-                bass = state.bass,
-                snare = state.snare,
-                hat = state.hat
-            )
             val fluidParams = FireSmokeParams(
                 mode = mode,
                 gravityX = gNormX,
@@ -1350,9 +1345,10 @@ private class DepthGlRenderThread(
                 amount = cfg.amount,
                 weight = cfg.weight,
                 thickness = cfg.thickness,
-                refillSpeed = modulatedRefill,
+                refillSpeed = cfg.refillSpeed,
                 intensity = state.intensity,
-                sideOutflowOnly = (state.isGaussianSplat && mode == FluidSolverMode.SMOKE)
+                sideOutflowOnly = (state.isGaussianSplat && mode == FluidSolverMode.SMOKE),
+                fireOrigin = state.fireOrigin
             )
             fireSmokeWorker?.let { worker ->
                 worker.setPaused(paused)
@@ -1444,15 +1440,19 @@ private class DepthGlRenderThread(
         }
 
         // =====================================================================
-        // LAYER 2 (TOP): INDEPENDENT AUDIO & TILT REACTIVE MATERIAL LAYER
+        // LAYER 2 (TOP): INDEPENDENT MATERIAL LAYER
         // =====================================================================
-        val materialOpacity = (state.depthMaterialOpacity * state.transparency).coerceIn(0f, 1f)
+        val rawMaterialOpacity = when (activeMat) {
+            DepthMaterial.SAND -> state.sandOpacity
+            DepthMaterial.FIRE -> state.firePhysics.opacity
+            DepthMaterial.SMOKE -> state.smokePhysics.opacity
+            DepthMaterial.NONE -> 0f
+        }
+        val materialOpacity = (rawMaterialOpacity * state.transparency).coerceIn(0f, 1f)
         if (activeMat == DepthMaterial.NONE || materialOpacity <= 0.01f) {
             return
         }
 
-        val effKick = maxOf(state.kick, kickRingEnv).coerceIn(0f, 1f)
-        val effSnare = maxOf(state.snare, snareRingEnv).coerceIn(0f, 1f)
         val effHat = maxOf(state.hat, hatFlashEnv).coerceIn(0f, 1f)
         val sideOutflowFlag = if (state.isGaussianSplat) 1f else 0f
 
@@ -1516,6 +1516,14 @@ private class DepthGlRenderThread(
                         if (sndSideOutflowLoc >= 0) {
                             GLES20.glUniform1f(sndSideOutflowLoc, sideOutflowFlag)
                         }
+                        if (sndMatchArtLoc >= 0) {
+                            GLES20.glUniform1f(sndMatchArtLoc, if (state.sandMatchArtworkColor) 1f else 0f)
+                        }
+                        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, imageTextureId)
+                        if (sndTexLoc >= 0) {
+                            GLES20.glUniform1i(sndTexLoc, 0)
+                        }
 
                         GLES20.glEnableVertexAttribArray(sndAttrPosRadius)
                         GLES20.glVertexAttribPointer(sndAttrPosRadius, 4, GLES20.GL_FLOAT, false, stride, 0)
@@ -1529,6 +1537,7 @@ private class DepthGlRenderThread(
                         GLES20.glDisableVertexAttribArray(sndAttrPosRadius)
                         GLES20.glDisableVertexAttribArray(sndAttrVelGlow)
                         GLES20.glDisableVertexAttribArray(sndAttrMeta)
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
                     }
 
                     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
@@ -1537,14 +1546,17 @@ private class DepthGlRenderThread(
 
             DepthMaterial.FIRE -> {
                 if (fireProgramId != 0 && quadVboId != 0 && fluidTexId != 0) {
-                    val layerDepthSpan = effDepth.coerceAtLeast(0.32f)
+                    val layerDepthSpan = effDepth.coerceAtLeast(0.18f)
                     GLES20.glUseProgram(fireProgramId)
                     GLES20.glUniformMatrix4fv(frMvpLoc, 1, false, mvpMatrix, 0)
-                    GLES20.glUniform2f(frQuadExtentLoc, stageScaleX, stageScaleY)
-                    GLES20.glUniform1f(frLayerZLoc, 0.24f + 0.34f * layerDepthSpan)
+                    GLES20.glUniform2f(frQuadExtentLoc, stageScaleX * 1.18f, stageScaleY * 1.28f)
+                    if (frQuadOffsetLoc >= 0) {
+                        GLES20.glUniform2f(frQuadOffsetLoc, 0f, stageScaleY * 0.28f)
+                    }
+                    GLES20.glUniform1f(frLayerZLoc, 0.06f + 0.14f * layerDepthSpan)
                     GLES20.glUniform1f(frOpacityLoc, materialOpacity)
-                    GLES20.glUniform1f(frRedBoostLoc, maxOf(fireRedShift, effKick * 0.75f).coerceIn(0f, 1f))
-                    GLES20.glUniform1f(frBlueBoostLoc, maxOf(fireBlueShift, effSnare * 0.85f).coerceIn(0f, 1f))
+                    if (frRedBoostLoc >= 0) GLES20.glUniform1f(frRedBoostLoc, 0f)
+                    if (frBlueBoostLoc >= 0) GLES20.glUniform1f(frBlueBoostLoc, 0f)
 
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fluidTexId)
@@ -1605,12 +1617,15 @@ private class DepthGlRenderThread(
 
             DepthMaterial.SMOKE -> {
                 if (smokeProgramId != 0 && quadVboId != 0 && fluidTexId != 0) {
-                    val layerDepthSpan = effDepth.coerceAtLeast(0.32f)
+                    val layerDepthSpan = effDepth.coerceAtLeast(0.22f)
                     val quadW = if (state.isGaussianSplat) stageScaleX * 1.62f else stageScaleX
                     val quadH = if (state.isGaussianSplat) stageScaleY * 1.12f else stageScaleY
                     GLES20.glUseProgram(smokeProgramId)
                     GLES20.glUniformMatrix4fv(smMvpLoc, 1, false, mvpMatrix, 0)
                     GLES20.glUniform2f(smQuadExtentLoc, quadW, quadH)
+                    if (smQuadOffsetLoc >= 0) {
+                        GLES20.glUniform2f(smQuadOffsetLoc, 0f, 0f)
+                    }
                     GLES20.glUniform1f(smLayerZLoc, 0.22f + 0.32f * layerDepthSpan)
                     GLES20.glUniform2f(
                         smTexelSizeLoc,
@@ -1620,7 +1635,7 @@ private class DepthGlRenderThread(
                     GLES20.glUniform1f(smOpacityLoc, materialOpacity)
                     GLES20.glUniform3f(smPrimaryLoc, state.primaryRed, state.primaryGreen, state.primaryBlue)
                     GLES20.glUniform3f(smSecondaryLoc, state.secondaryRed, state.secondaryGreen, state.secondaryBlue)
-                    GLES20.glUniform1f(smHatLoc, maxOf(smokeHatWisp, effHat).coerceIn(0f, 1f))
+                    if (smHatLoc >= 0) GLES20.glUniform1f(smHatLoc, 0f)
                     if (smSideOutflowLoc >= 0) {
                         GLES20.glUniform1f(smSideOutflowLoc, sideOutflowFlag)
                     }

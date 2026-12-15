@@ -1166,10 +1166,7 @@ private fun VisualizerCustomizationSheet(
             SliderParam("Sensitivity", config.sensitivity, 0.3f..2.5f) { v ->
                 onUpdateConfig { it.copy(sensitivity = v) }
             }
-            if (!style.isGaussianSplat ||
-                config.depthMaterial == com.example.model.DepthMaterial.SAND ||
-                config.depthMaterial == com.example.model.DepthMaterial.SMOKE
-            ) {
+            if (!style.isDepthFamily || config.depthMaterial == com.example.model.DepthMaterial.SAND) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),

@@ -297,6 +297,12 @@ enum class DepthMaterial(val label: String) {
     fun next(): DepthMaterial = entries[(ordinal + 1) % entries.size]
 }
 
+enum class FireOrigin(val label: String) {
+    SIDES("Sides"),
+    TOP("Top"),
+    SIDES_AND_TOP("Sides & Top")
+}
+
 enum class RefillAudioDriver(val label: String) {
     NONE("Steady"),
     BASS("Bass"),
@@ -312,7 +318,8 @@ data class MaterialPhysicsConfig(
     val weight: Float = 1.0f,
     val thickness: Float = 1.0f,
     val refillSpeed: Float = 1.0f,
-    val refillAudioDriver: RefillAudioDriver = RefillAudioDriver.NONE
+    val refillAudioDriver: RefillAudioDriver = RefillAudioDriver.NONE,
+    val opacity: Float = 0.78f
 )
 
 enum class RenderEngineMode(val label: String, val subtitle: String) {
@@ -339,19 +346,21 @@ data class VisualizerConfig(
     val glowBlur: Float = 0.72f,
     val brightness: Float = 1.0f,
     val transparency: Float = 0.9f,
-    val depthStrength: Float = 1.0f,
+    val depthStrength: Float = 0.20f,
     val depthTiltSensitivity: Float = 1.0f,
     val depthMovementAmount: Float = 1.0f,
     val depthMovementSpeed: Float = 1.0f,
     val depthMaterial: DepthMaterial = DepthMaterial.SAND,
     val depthMaterialOpacity: Float = 0.78f,
-    val smokeDensity: Float = 0.72f,
+    val sandMatchArtworkColor: Boolean = true,
+    val fireOrigin: FireOrigin = FireOrigin.SIDES_AND_TOP,
+    val smokeDensity: Float = 0.55f,
     val gaussianSplatDensity: Float = 1.0f,
     val stereo3dDepthEnabled: Boolean = true,
     val playerMenuGlassEnabled: Boolean = true,
-    val sandPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
-    val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
-    val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(),
+    val sandPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 1.0f, opacity = 0.78f),
+    val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
+    val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
     val showTrackOverlay: Boolean = true,
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,

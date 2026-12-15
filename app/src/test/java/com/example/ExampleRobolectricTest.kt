@@ -145,6 +145,20 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("fps_option_15").assertDoesNotExist()
         composeRule.onNodeWithTag("fps_option_25").assertDoesNotExist()
         composeRule.onNodeWithTag("fps_option_120").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_info_fps").scrollToWithClock(composeRule).performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("settings_info_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_info_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("OK").performClick()
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("settings_info_dialog").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("fps_option_30").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_60").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("fps_option_90").scrollToWithClock(composeRule).assertIsDisplayed()

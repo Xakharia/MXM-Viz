@@ -1,5 +1,6 @@
 package com.example.ui.visualizer
 
+import com.example.model.FireOrigin
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -148,7 +149,7 @@ internal object DepthMaterialShaders {
     /**
      * TOP LAYER 1 — SAND IRREGULAR LIT GRAIN PASS
      * Renders PBD-simulated grains with varied mineral sizes, irregular angular shapes,
-     * directional lighting, snare shock highlights, and hi-hat specular glints.
+     * optional sampled artwork color matching with distinct grain shading, and hi-hat glints.
      */
     val SAND_VERTEX_SHADER = """
         uniform mat4 uMvp;
@@ -165,6 +166,7 @@ internal object DepthMaterialShaders {
         varying float vSeed2;
         varying float vRippleGlow;
         varying float vFade;
+        varying vec2 vArtUv;
 
         void main() {
             if (aMeta.z < 0.5) {
@@ -174,11 +176,16 @@ internal object DepthMaterialShaders {
                 vSeed2 = 0.0;
                 vRippleGlow = 0.0;
                 vFade = 0.0;
+                vArtUv = vec2(0.5);
                 return;
             }
             vSeed1 = aMeta.x;
             vSeed2 = aMeta.y;
             vRippleGlow = aVelGlow.w;
+            vArtUv = vec2(
+                clamp(aPosRadius.x * 0.5 + 0.5, 0.002, 0.998),
+                clamp(0.5 - aPosRadius.y * 0.5, 0.002, 0.998)
+            );
             float ax = abs(aPosRadius.x);
             vFade = (uSideOutflow > 0.5)
                 ? smoothstep(0.80, 0.94, ax) * (1.0 - smoothstep(1.14, 1.60, ax))
@@ -193,6 +200,8 @@ internal object DepthMaterialShaders {
 
     val SAND_FRAGMENT_SHADER = """
         precision mediump float;
+        uniform sampler2D uTexture;
+        uniform float uMatchArtwork;
         uniform float uOpacity;
         uniform float uPhase;
         uniform float uIntensity;
@@ -203,6 +212,7 @@ internal object DepthMaterialShaders {
         varying float vSeed2;
         varying float vRippleGlow;
         varying float vFade;
+        varying vec2 vArtUv;
 
         void main() {
             if (vFade <= 0.02) discard;
@@ -223,7 +233,9 @@ internal object DepthMaterialShaders {
             float rr = r / max(shapeRadius, 0.18);
             if (rr > 1.0) discard;
 
-            float edge = 1.0 - smoothstep(0.74, 1.0, rr);
+            float edge = 1.0 - smoothstep(0.70, 1.0, rr);
+            // Subtle dark rim around each grain contour so grains remain visually distinct even over uniform colors
+            float rimShade = 1.0 - smoothstep(0.56, 0.96, rr) * 0.32;
 
             // Faceted micro-normal for crisp directional grain lighting
             float facetX = p.x * 2.5 + cos(ang * 3.0 + vSeed1 * 9.0) * 0.28;
@@ -234,19 +246,25 @@ internal object DepthMaterialShaders {
             vec3 V = vec3(0.0, 0.0, 1.0);
             vec3 H = normalize(L + V);
 
-            float diffuse = clamp(dot(N, L), 0.16, 1.0);
-            float rim = pow(clamp(1.0 - N.z, 0.001, 1.0), 2.2) * 0.28;
-            float microSpec = pow(clamp(dot(N, H), 0.001, 1.0), 14.0) * 0.34;
+            float diffuse = clamp(dot(N, L), 0.18, 1.0);
+            float rim = pow(clamp(1.0 - N.z, 0.001, 1.0), 2.2) * 0.26;
+            float microSpec = pow(clamp(dot(N, H), 0.001, 1.0), 14.0) * 0.32;
 
-            // Varied natural mineral sand palette (quartz, golden ochre, umber) + subtle album warmth
+            // Classic natural mineral sand palette (quartz, golden ochre, umber) + subtle album warmth
             vec3 umber = vec3(0.58, 0.43, 0.26);
             vec3 warmGold = vec3(0.89, 0.74, 0.48);
             vec3 quartz = vec3(0.96, 0.90, 0.76);
             vec3 mineral = mix(mix(umber, warmGold, vSeed1), quartz, smoothstep(0.65, 1.0, vSeed2));
-            vec3 baseColor = mix(mineral, mix(mineral, uPrimary, 0.35), 0.16);
+            vec3 mineralBase = mix(mineral, mix(mineral, uPrimary, 0.35), 0.16);
 
-            vec3 lit = baseColor * (0.42 + diffuse * 0.76) + vec3(1.0, 0.96, 0.86) * (microSpec + rim);
-            lit += vec3(0.28, 0.24, 0.15) * vRippleGlow;
+            // Sample touched artwork color and apply subtle per-grain luminance & warm/cool variation
+            vec3 artCol = texture2D(uTexture, vArtUv).rgb;
+            float grainLumaJitter = mix(0.84, 1.18, vSeed1);
+            vec3 artGrain = clamp(artCol * grainLumaJitter + vec3(vSeed2 - 0.5) * 0.075, 0.0, 1.0);
+            vec3 baseColor = (uMatchArtwork > 0.5) ? artGrain : mineralBase;
+
+            vec3 lit = baseColor * (0.42 + diffuse * 0.78) * rimShade + mix(vec3(1.0, 0.96, 0.86), max(baseColor, vec3(0.35)), uMatchArtwork * 0.55) * (microSpec + rim);
+            lit += vec3(0.26, 0.22, 0.14) * vRippleGlow;
 
             // Hi-hat faceted mineral glints
             float facetAlign = pow(clamp(dot(N, H), 0.001, 1.0), 6.0);
@@ -254,7 +272,7 @@ internal object DepthMaterialShaders {
             float glint = pow(sparkleWave, 8.0) * facetAlign * (0.18 + uHat * 3.1) * uIntensity;
             lit += vec3(1.0, 0.98, 0.88) * glint;
 
-            float alpha = clamp(edge * vFade * uOpacity * (0.78 + vSeed2 * 0.20 + glint * 0.30), 0.0, 0.98);
+            float alpha = clamp(edge * vFade * uOpacity * (0.80 + vSeed2 * 0.18 + glint * 0.28), 0.0, 0.98);
             if (alpha < 0.02) discard;
             gl_FragColor = vec4(clamp(lit, 0.0, 1.0), alpha);
         }
@@ -267,16 +285,22 @@ internal object DepthMaterialShaders {
         uniform mat4 uMvp;
         uniform float uLayerZ;
         uniform vec2 uQuadExtent;
+        uniform vec2 uQuadOffset;
         attribute vec2 aQuadPos;
         varying vec2 vUv;
         void main() {
             vUv = aQuadPos * 0.5 + 0.5;
-            gl_Position = uMvp * vec4(aQuadPos.x * uQuadExtent.x, aQuadPos.y * uQuadExtent.y, uLayerZ, 1.0);
+            gl_Position = uMvp * vec4(
+                aQuadPos.x * uQuadExtent.x + uQuadOffset.x,
+                aQuadPos.y * uQuadExtent.y + uQuadOffset.y,
+                uLayerZ,
+                1.0
+            );
         }
     """.trimIndent()
 
     /**
-     * TOP LAYER 3 — STABLE FLUIDS FIRE SHADER (COLOR BY TEMPERATURE + KICK RED BURST + SNARE BLUE FLAMES)
+     * TOP LAYER 3 — STABLE FLUIDS SLOW-BURN FIRE SHADER (NATURAL BLACKBODY RAMP, ZERO AUDIO REACTIVITY)
      */
     val FLUID_FIRE_FRAGMENT_SHADER = """
         precision mediump float;
@@ -288,38 +312,28 @@ internal object DepthMaterialShaders {
 
         void main() {
             vec4 data = texture2D(uFluidTex, vUv);
-            float temp = clamp(data.r * 1.45, 0.0, 1.35);
-            float fuel = clamp(data.g * 1.35, 0.0, 1.25);
-            float redShift = clamp(data.b * 1.35 + uFireRedBoost * 0.38, 0.0, 1.0);
-            float blueShift = clamp(data.a * 1.45 + uFireBlueBoost * 0.45, 0.0, 1.0);
+            float temp = clamp(data.r * 1.35, 0.0, 1.25);
+            float fuel = clamp(data.g * 1.25, 0.0, 1.15);
 
             float heat = max(temp, fuel * 0.72);
             if (heat <= 0.03) discard;
 
-            // Physical blackbody ramp: dark cherry -> amber-orange -> yellow-white incandescent core
-            vec3 colCrimson = vec3(0.42, 0.02, 0.01);
-            vec3 colOrange  = vec3(1.00, 0.42, 0.04);
-            vec3 colCore    = vec3(1.00, 0.94, 0.68);
-            vec3 baseFire = mix(colCrimson, colOrange, smoothstep(0.05, 0.45, heat));
-            baseFire = mix(baseFire, colCore, smoothstep(0.48, 1.05, heat));
+            // Slow-burning blackbody ramp: dark ember crimson -> warm amber-orange -> bright golden flame core
+            vec3 colCrimson = vec3(0.45, 0.03, 0.01);
+            vec3 colOrange  = vec3(0.98, 0.40, 0.04);
+            vec3 colCore    = vec3(1.00, 0.90, 0.58);
+            vec3 finalCol = mix(colCrimson, colOrange, smoothstep(0.05, 0.45, heat));
+            finalCol = mix(finalCol, colCore, smoothstep(0.48, 1.05, heat));
 
-            // Kick: burst of deep red fuel
-            vec3 deepRedFire = mix(vec3(0.32, 0.0, 0.0), vec3(0.98, 0.12, 0.03), clamp(heat * 1.1, 0.0, 1.0));
-            // Snare: turn flames vivid cobalt / cyan blue
-            vec3 blueFire = mix(vec3(0.06, 0.24, 0.96), vec3(0.58, 0.94, 1.0), clamp(heat * 1.05, 0.0, 1.0));
-
-            vec3 finalCol = mix(baseFire, deepRedFire, redShift * 0.85);
-            finalCol = mix(finalCol, blueFire, blueShift * 0.92);
-
-            float edgeSoft = smoothstep(0.03, 0.24, heat);
-            float alpha = clamp(edgeSoft * (0.48 + heat * 0.46) * uOpacity, 0.0, 0.94);
+            float edgeSoft = smoothstep(0.03, 0.28, heat);
+            float alpha = clamp(edgeSoft * (0.42 + heat * 0.45) * uOpacity, 0.0, 0.90);
             if (alpha < 0.01) discard;
             gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), alpha);
         }
     """.trimIndent()
 
     /**
-     * TOP LAYER 4 — STABLE FLUIDS SMOKE SHADER (DENSITY + DIRECTIONAL LIGHT SHADING + HI-HAT WISPS)
+     * TOP LAYER 4 — STABLE FLUIDS HEAVY GAS SMOKE SHADER (VOLUMETRIC DIRECTIONAL SHADING, TILT ONLY)
      */
     val FLUID_SMOKE_FRAGMENT_SHADER = """
         precision mediump float;
@@ -349,17 +363,17 @@ internal object DepthMaterialShaders {
             float dU = texture2D(uFluidTex, vUv + vec2(0.0, uTexelSize.y)).r;
 
             // Compute volumetric self-shadowing & upper-right directional key light on the density gradient
-            vec3 N = normalize(vec3((dL - dR) * 3.8, (dD - dU) * 3.8, 0.55));
+            vec3 N = normalize(vec3((dL - dR) * 4.2, (dD - dU) * 4.2, 0.58));
             vec3 L = normalize(vec3(0.52, 0.68, 0.52));
-            float diff = clamp(dot(N, L) * 0.5 + 0.5, 0.18, 1.0);
-            float rimScatter = pow(clamp(1.0 - density, 0.0, 1.0), 1.6) * 0.35;
+            float diff = clamp(dot(N, L) * 0.5 + 0.5, 0.16, 1.0);
+            float rimScatter = pow(clamp(1.0 - density, 0.0, 1.0), 1.6) * 0.30;
 
-            float wisp = clamp(data.g + uHat * 0.28 * clamp(data.b * 1.6, 0.0, 1.0), 0.0, 1.0);
-            vec3 shadowCol = mix(vec3(0.11, 0.13, 0.18), uSecondary * 0.35, 0.38);
-            vec3 litCol = mix(vec3(0.68, 0.74, 0.82), mix(uPrimary, vec3(0.95, 0.97, 1.0), 0.58), 0.45);
-            vec3 col = mix(shadowCol, litCol, diff) + vec3(0.92, 0.96, 1.0) * (wisp * 0.38 + rimScatter * 0.24);
+            float wisp = clamp(data.g, 0.0, 1.0);
+            vec3 shadowCol = mix(vec3(0.10, 0.12, 0.17), uSecondary * 0.34, 0.36);
+            vec3 litCol = mix(vec3(0.66, 0.72, 0.80), mix(uPrimary, vec3(0.94, 0.96, 1.0), 0.58), 0.42);
+            vec3 col = mix(shadowCol, litCol, diff) + vec3(0.90, 0.94, 0.99) * (wisp * 0.24 + rimScatter * 0.22);
 
-            float alpha = clamp(smoothstep(0.025, 0.72, density) * 0.82 * uOpacity, 0.0, 0.88);
+            float alpha = clamp(smoothstep(0.025, 0.74, density) * 0.80 * uOpacity, 0.0, 0.86);
             if (alpha < 0.01) discard;
             gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
         }
@@ -417,6 +431,45 @@ internal class FireSparkSystem(private val maxSparks: Int = 180) {
         .asFloatBuffer()
 
     private val rng = Random(42)
+    private var slowSpawnAccum = 0f
+
+    fun spawnSlowBurnEmbers(
+        dtSec: Float,
+        fireOrigin: FireOrigin,
+        amount: Float,
+        depthStrength: Float,
+        tiltLeanX: Float = 0f
+    ) {
+        slowSpawnAccum += dtSec * (3.5f + amount * 6.0f)
+        val emitCount = slowSpawnAccum.toInt().coerceAtMost(3)
+        if (emitCount <= 0) return
+        slowSpawnAccum -= emitCount
+        repeat(emitCount) {
+            val idx = cursor
+            cursor = (cursor + 1) % maxSparks
+            val spawnTop = when (fireOrigin) {
+                FireOrigin.TOP -> true
+                FireOrigin.SIDES -> false
+                FireOrigin.SIDES_AND_TOP -> rng.nextFloat() < 0.52f
+            }
+            if (spawnTop) {
+                posX[idx] = rng.nextFloat() * 1.76f - 0.88f
+                posY[idx] = 0.88f + rng.nextFloat() * 0.14f
+                velX[idx] = (rng.nextFloat() - 0.5f) * 0.16f + tiltLeanX * 0.35f
+            } else {
+                val left = rng.nextBoolean()
+                posX[idx] = if (left) (-0.98f - rng.nextFloat() * 0.08f) else (0.98f + rng.nextFloat() * 0.08f)
+                posY[idx] = -0.82f + rng.nextFloat() * 1.68f
+                velX[idx] = (if (left) -1f else 1f) * (0.04f + rng.nextFloat() * 0.12f) + tiltLeanX * 0.35f
+            }
+            posZ[idx] = (0.08f + rng.nextFloat() * 0.22f) * depthStrength.coerceAtLeast(0.18f) + 0.04f
+            velY[idx] = 0.28f + rng.nextFloat() * 0.38f
+            velZ[idx] = (rng.nextFloat() - 0.5f) * 0.08f
+            life[idx] = 0.72f + rng.nextFloat() * 0.22f
+            decay[idx] = 0.42f + rng.nextFloat() * 0.35f
+            sizes[idx] = 2.8f + rng.nextFloat() * 4.0f
+        }
+    }
 
     fun spawnBurst(count: Int, depthStrength: Float, intensity: Float, tiltLeanX: Float = 0f) {
         val safeCount = count.coerceIn(1, maxSparks)
@@ -424,7 +477,7 @@ internal class FireSparkSystem(private val maxSparks: Int = 180) {
             val idx = cursor
             cursor = (cursor + 1) % maxSparks
             posX[idx] = (rng.nextFloat() * 1.8f - 0.9f)
-            posY[idx] = -0.95f + rng.nextFloat() * 0.38f // emit from glowing embers near bottom
+            posY[idx] = -0.95f + rng.nextFloat() * 0.38f
             posZ[idx] = (0.18f + rng.nextFloat() * 0.58f) * depthStrength.coerceAtLeast(0.28f) + 0.08f
             velX[idx] = (rng.nextFloat() - 0.5f) * 0.55f * intensity + tiltLeanX * 0.85f
             velY[idx] = (0.75f + rng.nextFloat() * 1.25f) * intensity.coerceIn(0.6f, 1.6f)
@@ -446,8 +499,8 @@ internal class FireSparkSystem(private val maxSparks: Int = 180) {
         var active = 0
         var ptr = 0
         val drag = (1f - (0.75f * thickness.coerceIn(0.2f, 2.0f)) * dtSec).coerceIn(0.45f, 0.995f)
-        val gravFactor = 0.55f * weight.coerceIn(0.2f, 2.5f)
-        val buoyancyY = 1.15f * weight.coerceIn(0.2f, 2.5f)
+        val gravFactor = 0.45f * weight.coerceIn(0.2f, 2.5f)
+        val buoyancyY = 0.72f * weight.coerceIn(0.2f, 2.5f)
 
         for (i in 0 until maxSparks) {
             val l = life[i]
@@ -458,14 +511,14 @@ internal class FireSparkSystem(private val maxSparks: Int = 180) {
                 continue
             }
             life[i] = nextL
-            val swirl = sin(phase * 4.2f + i * 0.7f) * 0.36f
+            val swirl = sin(phase * 2.6f + i * 0.7f) * 0.22f
             // Sparks experience calibrated gravity + thermal upward buoyancy + air drag
-            velX[i] = (velX[i] + (gravityX * gravFactor + swirl * 0.35f) * dtSec) * drag
+            velX[i] = (velX[i] + (gravityX * gravFactor + swirl * 0.30f) * dtSec) * drag
             velY[i] = (velY[i] + (buoyancyY + gravityY * gravFactor) * dtSec) * drag
             velZ[i] *= drag
 
-            posX[i] = (posX[i] + velX[i] * dtSec).coerceIn(-0.99f, 0.99f)
-            posY[i] = (posY[i] + velY[i] * dtSec).coerceIn(-1.02f, 1.05f)
+            posX[i] = (posX[i] + velX[i] * dtSec).coerceIn(-1.18f, 1.18f)
+            posY[i] = (posY[i] + velY[i] * dtSec).coerceIn(-1.02f, 1.48f)
             posZ[i] += velZ[i] * dtSec
 
             cpuData[ptr++] = posX[i]

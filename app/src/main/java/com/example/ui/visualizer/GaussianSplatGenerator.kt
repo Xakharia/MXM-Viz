@@ -33,6 +33,7 @@ internal data class GaussianSplatCloudData(
 internal object GaussianSplatGenerator {
 
     const val DEFAULT_SPLAT_COUNT = 50_000
+    const val MAX_SPLAT_COUNT = 70_000 // 140% of 50,000
     const val FLOATS_PER_SPLAT = 12 // nx, ny, depth01, rotRad | scaleX, scaleY, opacity, edgeWeight | r, g, b, seed01
     const val BYTES_PER_SPLAT = FLOATS_PER_SPLAT * 4
 
@@ -110,18 +111,62 @@ internal object GaussianSplatGenerator {
         }
         val safeRgb = if (rgb.size >= totalPixels * 3) rgb else FloatArray(totalPixels * 3) { 0.5f }
 
-        val depth = DepthFieldProcessor.estimateDepthFromLumaWithCenterBias(
+        // Smooth macro 3D relief + local plateau so surfaces glide smoothly without distortion
+        val macroDepth = DepthFieldProcessor.estimateDepthFromLumaWithCenterBias(
             luma = safeLuma,
             side = side,
-            blurRadius = 2
+            blurRadius = 6
         )
+        val plateauDepth = DepthFieldProcessor.separableBoxBlur2Pass(macroDepth, side, radius = 8)
+        val localLumaAvg = DepthFieldProcessor.separableBoxBlur2Pass(safeLuma, side, radius = 4)
+
+        // Identify sharp high-contrast glyph/text strokes vs smooth image body
+        val strokeRaw = FloatArray(totalPixels)
+        for (y in 0 until side) {
+            val row = y * side
+            val yPrev = max(y - 1, 0)
+            val yNext = min(y + 1, side - 1)
+            for (x in 0 until side) {
+                val xPrev = max(x - 1, 0)
+                val xNext = min(x + 1, side - 1)
+                val idx = row + x
+                val gx = safeLuma[row + xNext] - safeLuma[row + xPrev]
+                val gy = safeLuma[yPrev * side + x] - safeLuma[yNext * side + x]
+                val grad = sqrt(gx * gx + gy * gy)
+                val contrast = abs(safeLuma[idx] - localLumaAvg[idx])
+                strokeRaw[idx] = ((contrast * 2.9f + grad * 1.35f - 0.14f) * 3.1f).coerceIn(0f, 1f)
+            }
+        }
+        val strokeCenter = DepthFieldProcessor.separableBoxBlur2Pass(strokeRaw, side, radius = 1)
+        val bevelSkirt = DepthFieldProcessor.separableBoxBlur2Pass(strokeCenter, side, radius = 3)
+
+        // Compose final depth: smooth 3D volume + flat-topped beveled relief for sharp text + edge falloff
+        val depth = FloatArray(totalPixels)
+        for (y in 0 until side) {
+            val v = y / (side - 1).coerceAtLeast(1).toFloat()
+            val edgeY = smoothstep01(0.0f, 0.18f, min(v, 1f - v))
+            val row = y * side
+            for (x in 0 until side) {
+                val u = x / (side - 1).coerceAtLeast(1).toFloat()
+                val edgeX = smoothstep01(0.0f, 0.18f, min(u, 1f - u))
+                // Near artwork borders, attenuate 3D extrusion smoothly to prevent edge warping
+                val edge3dMask = edgeX * edgeY
+                val idx = row + x
+                val stroke = strokeCenter[idx]
+                val skirt = bevelSkirt[idx]
+                val bevelPresence = max(stroke, skirt).coerceIn(0f, 1f)
+                val baseSurface = macroDepth[idx] * (1f - bevelPresence * 0.85f) + plateauDepth[idx] * (bevelPresence * 0.85f)
+                val bevelRelief = stroke * 0.11f + skirt * 0.055f
+                depth[idx] = ((baseSurface + bevelRelief) * edge3dMask).coerceIn(0f, 1f)
+            }
+        }
 
         val rawFloats = FloatArray(count * FLOATS_PER_SPLAT)
         val depthBuckets = 128
         val bucketCounts = IntArray(depthBuckets)
         val splatBuckets = IntArray(count)
 
-        val baseSize = (2.15f / sqrt(count.toFloat())) * 1.45f
+        val baseSize = (2.22f / sqrt(DEFAULT_SPLAT_COUNT.toFloat())) * 1.48f
         val maxIdx = side - 1
 
         var ptr = 0
@@ -158,27 +203,32 @@ internal object GaussianSplatGenerator {
             val g = bilerpChannel(safeRgb, idx00, idx10, idx01, idx11, 1, tx, ty)
             val b = bilerpChannel(safeRgb, idx00, idx10, idx01, idx11, 2, tx, ty)
 
-            // Local Sobel gradient to orient anisotropic Gaussian splats along visual edges & strokes
+            val centerIdx = iy * side + ix
+            val strokeWeight = strokeCenter[centerIdx].coerceIn(0f, 1f)
+            val bevelWeight = max(strokeWeight, bevelSkirt[centerIdx] * 0.65f).coerceIn(0f, 1f)
+
+            // Gentle smooth contour orientation only; keep crisp text/strokes un-sheared and circular
             val ixPrev = max(ix - 1, 0)
             val iyPrev = max(iy - 1, 0)
-            val gx = safeLuma[iy * side + ix1] - safeLuma[iy * side + ixPrev]
-            val gy = safeLuma[iyPrev * side + ix] - safeLuma[iy1 * side + ix]
+            val gx = localLumaAvg[iy * side + ix1] - localLumaAvg[iy * side + ixPrev]
+            val gy = localLumaAvg[iyPrev * side + ix] - localLumaAvg[iy1 * side + ix]
             val gradMag = sqrt(gx * gx + gy * gy).coerceIn(0f, 1f)
-            val edgeWeight = (gradMag * 3.8f).coerceIn(0f, 1f)
-
-            // Orient major axis tangent to gradient contour when edge is crisp, else jittered organic orientation
-            val rotRad = if (gradMag > 0.03f) {
+            val rotRad = if (strokeWeight < 0.25f && gradMag > 0.02f) {
                 atan2(gy.toDouble(), gx.toDouble()).toFloat() + (PI.toFloat() * 0.5f)
             } else {
-                (seedSub * 2f - 1f) * PI.toFloat()
+                0f
             }
 
-            // Sharper, elongated splats on crisp edges; fuller soft splats in smooth areas for zero holes
-            val anisotropy = 1.0f + edgeWeight * 1.15f
-            val scaleFactor = (1.18f - edgeWeight * 0.34f) * (0.88f + seedSub * 0.28f)
-            val scaleX = (baseSize * scaleFactor * anisotropy).coerceIn(0.005f, 0.055f)
-            val scaleY = (baseSize * scaleFactor / (0.85f + edgeWeight * 0.45f)).coerceIn(0.004f, 0.048f)
-            val opacity = (0.76f + edgeWeight * 0.16f + d01 * 0.08f).coerceIn(0.65f, 0.96f)
+            // Smooth near-isotropic Gaussians in body (zero streaking distortion); crisp tight circular splats on text
+            val anisotropy = if (strokeWeight > 0.25f) 1.0f else (1.0f + (gradMag * 0.45f).coerceIn(0f, 0.16f))
+            val scaleFactor = if (strokeWeight > 0.25f) {
+                0.80f + seedSub * 0.10f
+            } else {
+                1.08f + seedSub * 0.12f
+            }
+            val scaleX = (baseSize * scaleFactor * anisotropy).coerceIn(0.0045f, 0.042f)
+            val scaleY = (baseSize * scaleFactor / anisotropy).coerceIn(0.0045f, 0.040f)
+            val opacity = (0.86f + strokeWeight * 0.11f + d01 * 0.03f).coerceIn(0.82f, 0.98f)
 
             rawFloats[ptr++] = nx
             rawFloats[ptr++] = ny
@@ -187,7 +237,7 @@ internal object GaussianSplatGenerator {
             rawFloats[ptr++] = scaleX
             rawFloats[ptr++] = scaleY
             rawFloats[ptr++] = opacity
-            rawFloats[ptr++] = edgeWeight
+            rawFloats[ptr++] = bevelWeight
             rawFloats[ptr++] = r
             rawFloats[ptr++] = g
             rawFloats[ptr++] = b
@@ -231,6 +281,12 @@ internal object GaussianSplatGenerator {
                 put(data.floats)
                 position(0)
             }
+    }
+
+    private fun smoothstep01(edge0: Float, edge1: Float, x: Float): Float {
+        val span = (edge1 - edge0).coerceAtLeast(1e-4f)
+        val t = ((x - edge0) / span).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     private fun bilerpChannel(

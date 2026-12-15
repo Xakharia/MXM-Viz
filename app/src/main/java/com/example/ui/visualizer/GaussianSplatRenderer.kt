@@ -181,9 +181,12 @@ internal class GaussianSplatRenderer {
         minViewportDimPx: Float
     ) {
         if (uploadedSplatCount <= 0 || alpha <= 0.01f) return
-        val safeDensity = densityFraction.coerceIn(0.25f, 1.0f)
-        // Compensate Gaussian footprint slightly at lower density so volumetric artwork stays solid
-        val densityScaleBoost = (1f / sqrt(safeDensity)).coerceIn(1.0f, 1.85f)
+        val safeDensity = densityFraction.coerceIn(0.60f, 1.40f)
+        val cloudMaxDensity = (uploadedSplatCount.toFloat() / GaussianSplatGenerator.DEFAULT_SPLAT_COUNT.toFloat())
+            .coerceAtLeast(1.0f)
+        val densityCutoff = (safeDensity / cloudMaxDensity).coerceIn(0.40f, 1.0f)
+        // Compensate Gaussian footprint gently across 60%..140% density so coverage remains seamless without smearing
+        val densityScaleBoost = (1f / sqrt(safeDensity)).coerceIn(0.84f, 1.32f)
 
         GLES20.glDepthMask(false)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
@@ -195,13 +198,13 @@ internal class GaussianSplatRenderer {
             GLES20.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
             GLES20.glUniform2f(uPlaneScaleLoc, planeScaleX, planeScaleY)
             GLES20.glUniform1f(uDepthStrengthLoc, depthStrength)
-            GLES20.glUniform1f(uDensityCutoffLoc, safeDensity)
+            GLES20.glUniform1f(uDensityCutoffLoc, densityCutoff)
             GLES20.glUniform1f(uDensityScaleBoostLoc, densityScaleBoost)
             GLES20.glUniform1f(uBrightnessLoc, brightness)
             GLES20.glUniform1f(uAlphaLoc, alpha)
             GLES20.glUniform1f(uBassLoc, bass.coerceIn(0f, 1.2f))
             GLES20.glUniform1f(uBeatLoc, beat.coerceIn(0f, 1.2f))
-            GLES20.glUniform1f(uHatLoc, hat.coerceIn(0f, 1.2f))
+            GLES20.glUniform1f(uHatLoc, 0f)
             GLES20.glUniform1f(uPhaseLoc, phase)
             GLES20.glUniform2f(uTiltDirLoc, tiltYaw, tiltPitch)
 
@@ -213,7 +216,7 @@ internal class GaussianSplatRenderer {
             GLES20.glUniformMatrix4fv(legMvpLoc, 1, false, mvpMatrix, 0)
             GLES20.glUniform2f(legPlaneScaleLoc, planeScaleX, planeScaleY)
             GLES20.glUniform1f(legDepthStrengthLoc, depthStrength)
-            GLES20.glUniform1f(legDensityCutoffLoc, safeDensity)
+            GLES20.glUniform1f(legDensityCutoffLoc, densityCutoff)
             GLES20.glUniform1f(legPointScaleLoc, minViewportDimPx * max(planeScaleX, planeScaleY) * densityScaleBoost)
             GLES20.glUniform1f(legBrightnessLoc, brightness)
             GLES20.glUniform1f(legAlphaLoc, alpha)
@@ -266,7 +269,7 @@ internal class GaussianSplatRenderer {
         const val SPLAT_INSTANCED_VS_ES3 = """#version 300 es
             layout(location = 0) in vec2 aQuadCorner;
             layout(location = 1) in vec4 aPosDepthRot;      // nx, ny, depth01, rotRad
-            layout(location = 2) in vec4 aSizeOpacityEdge;  // scaleX, scaleY, opacity, edgeWeight
+            layout(location = 2) in vec4 aSizeOpacityEdge;  // scaleX, scaleY, opacity, bevelWeight
             layout(location = 3) in vec4 aColorSeed;        // r, g, b, seed01
 
             uniform mat4 uMvp;
@@ -283,7 +286,8 @@ internal class GaussianSplatRenderer {
             out vec2 vQuad;
             out vec3 vColor;
             out float vOpacity;
-            out float vSpecHighlight;
+            out float vBevelHighlight;
+            out float vEdgeWeight;
 
             void main() {
                 if (aColorSeed.w > uDensityCutoff) {
@@ -291,15 +295,16 @@ internal class GaussianSplatRenderer {
                     vQuad = vec2(0.0);
                     vColor = vec3(0.0);
                     vOpacity = 0.0;
-                    vSpecHighlight = 0.0;
+                    vBevelHighlight = 0.0;
+                    vEdgeWeight = 0.0;
                     return;
                 }
 
                 float depth01 = aPosDepthRot.z;
-                float edge = aSizeOpacityEdge.w;
-                float worldZ = depth01 * uDepthStrength * 0.62;
+                float bevelWeight = aSizeOpacityEdge.w;
+                float worldZ = depth01 * uDepthStrength * 0.56;
 
-                // Rotate local 2D ellipsoid footprint in XY artwork plane without jitter or distortion
+                // Rotate local 2D Gaussian footprint smoothly in XY artwork plane with zero jitter
                 float cs = cos(aPosDepthRot.w);
                 float sn = sin(aPosDepthRot.w);
                 vec2 scaledCorner = aQuadCorner * aSizeOpacityEdge.xy * uDensityScaleBoost;
@@ -308,7 +313,6 @@ internal class GaussianSplatRenderer {
                     scaledCorner.x * sn + scaledCorner.y * cs
                 );
 
-                // Subtle volumetric tilt offset proportional to splat depth + edge prominence
                 vec3 centerWorld = vec3(
                     aPosDepthRot.x * uPlaneScale.x + rotOffset.x * max(uPlaneScale.x, uPlaneScale.y),
                     aPosDepthRot.y * uPlaneScale.y + rotOffset.y * max(uPlaneScale.x, uPlaneScale.y),
@@ -316,13 +320,14 @@ internal class GaussianSplatRenderer {
                 );
 
                 gl_Position = uMvp * vec4(centerWorld, 1.0);
-                vQuad = aQuadCorner * 1.38;
+                vQuad = aQuadCorner * 1.28;
                 vColor = aColorSeed.rgb;
                 vOpacity = aSizeOpacityEdge.z;
+                vEdgeWeight = bevelWeight;
 
-                // Subtle iridescent sheen reacting to tilt + hi-hat highlights on foreground splats
-                float tiltCatch = abs(dot(normalize(vec2(cs, sn)), uTiltDir + vec2(0.001))) * 0.25;
-                vSpecHighlight = clamp((tiltCatch + uHat * 0.28 * edge) * (0.4 + depth01 * 0.6), 0.0, 0.35);
+                // Soft tilt-responsive bevel rim highlight strictly on beveled strokes (no audio flash/distortion)
+                float tiltCatch = clamp((uTiltDir.x * 0.35 + uTiltDir.y * 0.25) + 0.30, 0.0, 0.65);
+                vBevelHighlight = clamp(bevelWeight * tiltCatch * 0.16 * clamp(uDepthStrength, 0.0, 1.5), 0.0, 0.18);
             }
         """
 
@@ -332,7 +337,8 @@ internal class GaussianSplatRenderer {
             in vec2 vQuad;
             in vec3 vColor;
             in float vOpacity;
-            in float vSpecHighlight;
+            in float vBevelHighlight;
+            in float vEdgeWeight;
 
             uniform float uBrightness;
             uniform float uAlpha;
@@ -342,14 +348,15 @@ internal class GaussianSplatRenderer {
             void main() {
                 if (vOpacity <= 0.01) discard;
                 float r2 = dot(vQuad, vQuad);
-                if (r2 > 2.2) discard;
+                if (r2 > 2.15) discard;
 
-                // True 2D Gaussian density kernel G(x) = exp(-3.1 * ||x||^2)
-                float gaussian = exp(-r2 * 2.85) * smoothstep(2.2, 0.65, r2);
+                // Smooth velvety Gaussian kernel on image body; tight sharp falloff on crisp beveled text strokes
+                float falloffK = mix(2.45, 4.10, vEdgeWeight);
+                float gaussian = exp(-r2 * falloffK) * smoothstep(2.15, 0.55, r2);
                 float alpha = clamp(gaussian * vOpacity * uAlpha, 0.0, 1.0);
                 if (alpha < 0.008) discard;
 
-                vec3 col = (vColor + vec3(vSpecHighlight * gaussian)) * uBrightness;
+                vec3 col = (vColor + vec3(vBevelHighlight * gaussian)) * uBrightness;
                 fragColor = vec4(clamp(col, 0.0, 1.0), alpha);
             }
         """
@@ -369,6 +376,7 @@ internal class GaussianSplatRenderer {
 
             varying vec3 vColor;
             varying float vOpacity;
+            varying float vEdgeWeight;
 
             void main() {
                 if (aColorSeed.w > uDensityCutoff) {
@@ -376,15 +384,17 @@ internal class GaussianSplatRenderer {
                     gl_PointSize = 0.0;
                     vColor = vec3(0.0);
                     vOpacity = 0.0;
+                    vEdgeWeight = 0.0;
                     return;
                 }
-                float z = aPosDepthRot.z * uDepthStrength * 0.62;
+                float z = aPosDepthRot.z * uDepthStrength * 0.56;
                 vec3 worldPos = vec3(aPosDepthRot.x * uPlaneScale.x, aPosDepthRot.y * uPlaneScale.y, z);
                 gl_Position = uMvp * vec4(worldPos, 1.0);
                 float avgSize = (aSizeOpacityEdge.x + aSizeOpacityEdge.y) * 0.5;
                 gl_PointSize = clamp((avgSize * uPointScale) / max(0.35, gl_Position.w), 1.5, 22.0);
                 vColor = aColorSeed.rgb;
                 vOpacity = aSizeOpacityEdge.z;
+                vEdgeWeight = aSizeOpacityEdge.w;
             }
         """
 
@@ -392,15 +402,17 @@ internal class GaussianSplatRenderer {
             precision mediump float;
             varying vec3 vColor;
             varying float vOpacity;
+            varying float vEdgeWeight;
             uniform float uBrightness;
             uniform float uAlpha;
 
             void main() {
                 if (vOpacity <= 0.01) discard;
-                vec2 p = (gl_PointCoord - vec2(0.5)) * 2.2;
+                vec2 p = (gl_PointCoord - vec2(0.5)) * 2.15;
                 float r2 = dot(p, p);
-                if (r2 > 2.2) discard;
-                float g = exp(-r2 * 2.85);
+                if (r2 > 2.15) discard;
+                float k = mix(2.45, 4.10, vEdgeWeight);
+                float g = exp(-r2 * k);
                 float a = clamp(g * vOpacity * uAlpha, 0.0, 1.0);
                 if (a < 0.01) discard;
                 gl_FragColor = vec4(clamp(vColor * uBrightness, 0.0, 1.0), a);

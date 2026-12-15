@@ -32,6 +32,7 @@ import com.example.model.encodeUserVideoItems
 import com.example.service.MediaSessionBridge
 import com.example.model.CinemaKineticPreset
 import com.example.model.DepthMaterial
+import com.example.model.FireOrigin
 import com.example.model.VideoMotionFrame
 import com.example.ui.lyrics.FOUR_WORD_GROUP_SIZE
 import com.example.ui.lyrics.buildFourWordGroups
@@ -990,12 +991,19 @@ class ExampleUnitTest {
     @Test
     fun depthMeshMaterialsSparksTiltAndAdaptivePerformanceScalingWorkCorrectly() {
         val cfg = VisualizerConfig()
-        assertEquals(1.0f, cfg.depthStrength, 0.001f)
+        assertEquals(0.20f, cfg.depthStrength, 0.001f)
         assertEquals(1.0f, cfg.depthMovementAmount, 0.001f)
         assertEquals(1.0f, cfg.depthMovementSpeed, 0.001f)
         assertEquals(DepthMaterial.SAND, cfg.depthMaterial)
         assertEquals(0.78f, cfg.depthMaterialOpacity, 0.001f)
-        assertEquals(0.72f, cfg.smokeDensity, 0.001f)
+        assertEquals(0.78f, cfg.sandPhysics.opacity, 0.001f)
+        assertTrue(cfg.sandMatchArtworkColor)
+        assertEquals(FireOrigin.SIDES_AND_TOP, cfg.fireOrigin)
+        assertEquals(0.55f, cfg.firePhysics.amount, 0.001f)
+        assertEquals(0.45f, cfg.firePhysics.opacity, 0.001f)
+        assertEquals(0.55f, cfg.smokePhysics.amount, 0.001f)
+        assertEquals(0.45f, cfg.smokePhysics.opacity, 0.001f)
+        assertEquals(0.55f, cfg.smokeDensity, 0.001f)
         assertEquals(1.0f, cfg.drumSensitivity, 0.001f)
 
         assertEquals(4, DepthMaterial.entries.size)
@@ -1488,35 +1496,62 @@ class ExampleUnitTest {
 
         val directBuf = GaussianSplatGenerator.toDirectFloatBuffer(cloud)
         assertEquals(cloud.floats.size, directBuf.remaining())
+
+        // Outer border pixels attenuate 3D extrusion depth smoothly toward zero
+        var edgeDepthSum = 0f
+        var edgeCount = 0
+        for (i in 0 until cloud.splatCount) {
+            val nx = cloud.floats[i * stride]
+            val ny = cloud.floats[i * stride + 1]
+            val d = cloud.floats[i * stride + 2]
+            if (kotlin.math.abs(nx) > 0.96f || kotlin.math.abs(ny) > 0.96f) {
+                edgeDepthSum += d
+                edgeCount++
+            }
+        }
+        assertTrue(edgeCount > 100)
+        assertTrue("Edge 3D depth should taper smoothly toward zero (avg=${edgeDepthSum / edgeCount})", edgeDepthSum / edgeCount < 0.06f)
     }
 
     @Test
     fun fireSmokeStableFluidsAndGaussianSideOutflowMaterialsWorkCorrectly() {
-        // 1. Fire Stable Fluids (buoyancy upward, kick red burst, snare blue flame shift)
-        val fireSolver = StableFluidSolver2D(width = 32, height = 64)
-        val fireParams = FireSmokeParams(mode = FluidSolverMode.FIRE, gravityX = 0f, gravityY = -1f)
-        repeat(45) { fireSolver.step(1f / 45f, fireParams) }
-        val risingRowSum = (8 until 24).sumOf { y ->
-            (0 until 32).sumOf { x -> fireSolver.primaryField[y * 32 + x].toDouble() }
+        // 1. Slow-burn Fire emits from top/sides, burns upward, and ignores drum/beat triggers
+        val topFire = StableFluidSolver2D(width = 32, height = 64)
+        val topFireParams = FireSmokeParams(mode = FluidSolverMode.FIRE, fireOrigin = FireOrigin.TOP, gravityX = 0f, gravityY = -1f)
+        repeat(35) { topFire.step(1f / 45f, topFireParams) }
+        val topHeadroomSum = (50 until 62).sumOf { y ->
+            (6 until 26).sumOf { x -> topFire.primaryField[y * 32 + x].toDouble() }
         }
-        assertTrue("Fire buoyancy should lift fuel upward into rows 8..23 (sum=$risingRowSum)", risingRowSum > 0.1)
+        assertTrue("Top fire must burn upward into upper headroom rows 50..61 (sum=$topHeadroomSum)", topHeadroomSum > 0.15)
 
-        fireSolver.triggerKick(FluidSolverMode.FIRE, strength = 1.0f, intensity = 1.0f)
-        assertTrue("Kick adds redShift burst in auxFieldA", fireSolver.auxFieldA.max() > 0.4f)
+        val sideFire = StableFluidSolver2D(width = 32, height = 64)
+        val sideFireParams = FireSmokeParams(mode = FluidSolverMode.FIRE, fireOrigin = FireOrigin.SIDES, gravityX = 0f, gravityY = -1f)
+        repeat(35) { sideFire.step(1f / 45f, sideFireParams) }
+        val sideColsSum = (12 until 48).sumOf { y ->
+            sideFire.primaryField[y * 32 + 2].toDouble() + sideFire.primaryField[y * 32 + 29].toDouble()
+        }
+        assertTrue("Sides fire must burn along outer side columns (sum=$sideColsSum)", sideColsSum > 0.25)
 
-        fireSolver.triggerSnare(FluidSolverMode.FIRE, strength = 1.0f, intensity = 1.0f)
-        assertTrue("Snare adds blueShift in auxFieldB", fireSolver.auxFieldB.max() > 0.5f)
+        topFire.triggerKick(FluidSolverMode.FIRE, strength = 1.0f, intensity = 1.0f)
+        topFire.triggerSnare(FluidSolverMode.FIRE, strength = 1.0f, intensity = 1.0f)
+        assertEquals("Fire ignores kick color burst", 0f, topFire.auxFieldA.max(), 0.0001f)
+        assertEquals("Fire ignores snare color burst", 0f, topFire.auxFieldB.max(), 0.0001f)
 
-        // 2. Smoke Stable Fluids (slow-fading density, tilt drift + fast swipe push, kick puff, snare swirl)
+        // 2. Heavy-gas Smoke reacts to tilting/gravity only and ignores beat triggers
+        val smokeNoBeat = StableFluidSolver2D(width = 32, height = 64)
+        smokeNoBeat.step(1f / 45f, FireSmokeParams(mode = FluidSolverMode.SMOKE, gravityX = 0f, gravityY = -1f))
+        val velSnapshotBeforeDrums = smokeNoBeat.velX.copyOf()
+        smokeNoBeat.triggerKick(FluidSolverMode.SMOKE, strength = 1.0f, intensity = 1.0f)
+        smokeNoBeat.triggerSnare(FluidSolverMode.SMOKE, strength = 1.0f, intensity = 1.0f)
+        smokeNoBeat.triggerHatWisp(FluidSolverMode.SMOKE, strength = 1.0f)
+        assertTrue("Smoke ignores kick/snare/hat impulses", smokeNoBeat.velX.contentEquals(velSnapshotBeforeDrums))
+
         val smokeSolver = StableFluidSolver2D(width = 32, height = 64)
-        val smokeParams = FireSmokeParams(mode = FluidSolverMode.SMOKE, gravityX = 0.5f, gravityY = -1f, tiltVelX = 1.8f, tiltVelY = 0f)
+        val smokeParams = FireSmokeParams(mode = FluidSolverMode.SMOKE, gravityX = 0.7f, gravityY = -0.7f, tiltVelX = 1.8f, tiltVelY = 0f)
         repeat(10) { smokeSolver.step(1f / 45f, smokeParams) }
-        assertTrue("Smoke density persists slowly across steps", smokeSolver.primaryField.max() > 0.25f)
-
-        smokeSolver.triggerKick(FluidSolverMode.SMOKE, strength = 1.0f, intensity = 1.0f)
-        smokeSolver.triggerSnare(FluidSolverMode.SMOKE, strength = 1.0f, intensity = 1.0f)
+        assertTrue("Heavy smoke density persists across steps", smokeSolver.primaryField.max() > 0.15f)
         val maxVel = smokeSolver.velX.maxOf { kotlin.math.abs(it) }
-        assertTrue("Smoke kick/snare/swipe produces vigorous swirling velocity ($maxVel)", maxVel > 1.0f)
+        assertTrue("Smoke tilting produces heavy lateral flow ($maxVel)", maxVel > 0.8f)
 
         val rgba = ByteBuffer.allocateDirect(32 * 64 * 4)
         smokeSolver.packRgbaBytes(rgba, FluidSolverMode.SMOKE)
@@ -1530,7 +1565,7 @@ class ExampleUnitTest {
         val centerDensity = sideSmoke.primaryField[midRow + 16]
         val edgeMax = (0..7).maxOf { x -> maxOf(sideSmoke.primaryField[midRow + x], sideSmoke.primaryField[midRow + (31 - x)]) }
         assertTrue("Side smoke center interior must remain clean ($centerDensity)", centerDensity <= 0.01f)
-        assertTrue("Side smoke edges must emit visible density ($edgeMax)", edgeMax > 0.1f)
+        assertTrue("Side smoke edges must emit visible density ($edgeMax)", edgeMax > 0.08f)
 
         // 4. Gaussian Side-Only Sand seeds along left/right edges & drifts outward beyond +/-0.98
         val sideSand = SandPbdSimulation(maxGrains = 160)

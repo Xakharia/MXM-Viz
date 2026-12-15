@@ -844,7 +844,7 @@ internal object DepthFieldProcessor {
         return values
     }
 
-    private fun separableBoxBlur2Pass(src: FloatArray, side: Int, radius: Int): FloatArray {
+    internal fun separableBoxBlur2Pass(src: FloatArray, side: Int, radius: Int): FloatArray {
         val temp = FloatArray(src.size)
         val dst = src.copyOf()
         val r = radius.coerceIn(1, 12)

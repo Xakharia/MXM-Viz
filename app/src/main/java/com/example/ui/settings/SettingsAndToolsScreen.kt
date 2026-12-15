@@ -31,13 +31,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +67,7 @@ import com.example.ui.theme.AccentPaletteOptions
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.visualizer.DepthStageSettingsSection
 import com.example.ui.visualizer.DrumIndicatorStrip
+import com.example.ui.visualizer.EngineInfoButton
 import com.example.ui.visualizer.StageLivePreviewBox
 import com.example.ui.visualizer.VisualizerColorPaletteSelector
 import java.util.Locale
@@ -84,6 +91,21 @@ fun SettingsAndToolsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var infoDialogContent by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    infoDialogContent?.let { (infoTitle, infoDescription) ->
+        AlertDialog(
+            onDismissRequest = { infoDialogContent = null },
+            title = { Text(infoTitle) },
+            text = { Text(infoDescription) },
+            confirmButton = {
+                TextButton(onClick = { infoDialogContent = null }) {
+                    Text("OK")
+                }
+            },
+            modifier = Modifier.testTag("settings_info_dialog")
+        )
+    }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -146,18 +168,23 @@ fun SettingsAndToolsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Display Frame Rate", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text("Display Frame Rate", style = MaterialTheme.typography.titleMedium)
+                        EngineInfoButton(
+                            title = "Display Frame Rate",
+                            description = "Lower frame rates reduce battery and GPU usage while higher rates provide smoother motion.",
+                            testTag = "settings_info_fps"
+                        ) { t, d -> infoDialogContent = t to d }
+                    }
                     Text(
                         text = "${config.targetFps} FPS",
                         fontFamily = JetBrainsMonoFontFamily,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                Text(
-                    "Lower frame rates reduce battery and GPU usage while higher rates provide smoother motion.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -175,11 +202,9 @@ fun SettingsAndToolsScreen(
             }
         }
 
-        // Drum Onset Detection (hidden for video background or Gaussian 3D without Sand/Smoke)
+        // Drum Onset Detection (hidden for video background and Depth/Gaussian non-Sand materials)
         if (!style.isVideoBackground &&
-            (!style.isGaussianSplat ||
-                config.depthMaterial == DepthMaterial.SAND ||
-                config.depthMaterial == DepthMaterial.SMOKE)
+            (!style.isDepthFamily || config.depthMaterial == DepthMaterial.SAND)
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -193,34 +218,57 @@ fun SettingsAndToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Drum Onset Detection", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Drum Onset Detection", style = MaterialTheme.typography.titleMedium)
+                            EngineInfoButton(
+                                title = "Drum Onset Detection",
+                                description = "Live spectral flux onset indicators for Kick (35–130 Hz), Snare (180–400 & 1200–4000 Hz), and Hi-Hat (8–15 kHz).",
+                                testTag = "settings_info_drum_detection"
+                            ) { t, d -> infoDialogContent = t to d }
+                        }
                         DrumIndicatorStrip(frame = frame, compact = false)
                     }
-                    Text(
-                        "Live spectral flux onset indicators for Kick (35–130 Hz), Snare (180–400 & 1200–4000 Hz), and Hi-Hat (8–15 kHz).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Drum Sensitivity", style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Drum Sensitivity", style = MaterialTheme.typography.bodyMedium)
+                            EngineInfoButton(
+                                title = "Drum Sensitivity",
+                                description = "Adjusts onset detection gain for kick, snare, and hi-hat triggers.",
+                                testTag = "settings_info_drum_sensitivity"
+                            ) { t, d -> infoDialogContent = t to d }
+                        }
                         Text(
                             text = "%.2fx".format(Locale.US, config.drumSensitivity),
                             fontFamily = JetBrainsMonoFontFamily,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
-                        value = config.drumSensitivity,
-                        onValueChange = { v ->
-                            onUpdateConfig { it.copy(drumSensitivity = v.coerceIn(0.3f, 2.5f)) }
-                        },
-                        valueRange = 0.3f..2.5f,
-                        modifier = Modifier.testTag("settings_drum_sensitivity_slider")
-                    )
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Slider(
+                            value = config.drumSensitivity,
+                            onValueChange = { v ->
+                                onUpdateConfig { it.copy(drumSensitivity = v.coerceIn(0.3f, 2.5f)) }
+                            },
+                            valueRange = 0.3f..2.5f,
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .testTag("settings_drum_sensitivity_slider")
+                        )
+                    }
                 }
             }
         }
@@ -238,13 +286,21 @@ fun SettingsAndToolsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("3D Depth & Tilting Needle Shadows", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            "Adds 3D housing bevel parallax and soft shadows beneath meter hands that shift with phone tilt.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "3D Depth & Tilting Needle Shadows",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        EngineInfoButton(
+                            title = "3D Depth & Tilting Needle Shadows",
+                            description = "Adds 3D housing bevel parallax and soft shadows beneath meter hands that shift with phone tilt.",
+                            testTag = "settings_info_stereo_3d"
+                        ) { t, d -> infoDialogContent = t to d }
                     }
                     Switch(
                         checked = config.stereo3dDepthEnabled,
@@ -274,7 +330,9 @@ fun SettingsAndToolsScreen(
                         config = config,
                         onUpdateConfig = onUpdateConfig,
                         sliderTagPrefix = "settings_",
-                        materialTagPrefix = "settings_"
+                        materialTagPrefix = "settings_",
+                        compactEngineStyle = true,
+                        onShowInfo = { t, d -> infoDialogContent = t to d }
                     )
                 }
             }
@@ -295,13 +353,21 @@ fun SettingsAndToolsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("Match Colors to Song Artwork", style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            "Automatically adapts visualizer palettes from the active external player cover image.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Match Colors to Song Artwork",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        EngineInfoButton(
+                            title = "Match Colors to Song Artwork",
+                            description = "Automatically adapts visualizer palettes from the active external player cover image.",
+                            testTag = "settings_info_match_artwork"
+                        ) { t, d -> infoDialogContent = t to d }
                     }
                     Switch(
                         checked = matchSongArt,
@@ -349,13 +415,21 @@ fun SettingsAndToolsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("Apple Glass Player Menu", style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            "Translucent liquid-glass player controls that fade to 20% opacity after 5 seconds idle.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Apple Glass Player Menu",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        EngineInfoButton(
+                            title = "Apple Glass Player Menu",
+                            description = "Translucent liquid-glass player controls that fade to 20% opacity after 5 seconds idle.",
+                            testTag = "settings_info_player_glass"
+                        ) { t, d -> infoDialogContent = t to d }
                     }
                     Switch(
                         checked = config.playerMenuGlassEnabled,
@@ -448,13 +522,23 @@ fun SettingsAndToolsScreen(
                             }
                             .testTag("input_source_${src.name}")
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(src.label, style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                src.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = src.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
                             )
+                            EngineInfoButton(
+                                title = src.label,
+                                description = src.description,
+                                testTag = "settings_info_input_${src.name}"
+                            ) { t, d -> infoDialogContent = t to d }
                         }
                     }
                 }
