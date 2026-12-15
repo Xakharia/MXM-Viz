@@ -1,5 +1,6 @@
 package com.example.ui.lyrics
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -35,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -53,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.remote.LrcParser
 import com.example.model.AudioAnalysisFrame
 import com.example.model.CinemaKineticPreset
+import com.example.model.KineticLyricColorMode
 import com.example.model.LyricLine
 import com.example.model.LyricWord
 import com.example.model.LyricsUiState
@@ -63,7 +68,10 @@ import com.example.ui.visualizer.VideoMotionBus
 import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -72,6 +80,179 @@ import kotlin.math.sin
 private val CinemaBackdropDark = Color(0xFF06070B)
 private val CinemaWhite = Color(0xFFFFFFFF)
 private val CinemaInkShadow = Color(0xFF000000).copy(alpha = 0.34f)
+private val DefaultNeonCyan = Color(0xFF4CF4FF)
+private val DefaultNeonMagenta = Color(0xFFFF5EC4)
+
+private fun rgbToHsvOut(r: Float, g: Float, b: Float, out: FloatArray) {
+    val cMax = max(r, max(g, b))
+    val cMin = min(r, min(g, b))
+    val delta = cMax - cMin
+    val h = when {
+        delta <= 1e-5f -> 0f
+        cMax == r -> 60f * (((g - b) / delta) % 6f)
+        cMax == g -> 60f * (((b - r) / delta) + 2f)
+        else -> 60f * (((r - g) / delta) + 4f)
+    }
+    out[0] = ((h % 360f) + 360f) % 360f
+    out[1] = if (cMax <= 1e-5f) 0f else (delta / cMax).coerceIn(0f, 1f)
+    out[2] = cMax.coerceIn(0f, 1f)
+}
+
+private fun colorToHsvOut(color: Color, out: FloatArray) {
+    rgbToHsvOut(color.red, color.green, color.blue, out)
+}
+
+private fun hsvToComposeColor(hDeg: Float, s: Float, v: Float): Color {
+    val hue = ((hDeg % 360f) + 360f) % 360f
+    val sat = s.coerceIn(0f, 1f)
+    val value = v.coerceIn(0f, 1f)
+    val c = value * sat
+    val x = c * (1f - abs(((hue / 60f) % 2f) - 1f))
+    val m = value - c
+    val (r1, g1, b1) = when {
+        hue < 60f -> Triple(c, x, 0f)
+        hue < 120f -> Triple(x, c, 0f)
+        hue < 180f -> Triple(0f, c, x)
+        hue < 240f -> Triple(0f, x, c)
+        hue < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(
+        red = (r1 + m).coerceIn(0f, 1f),
+        green = (g1 + m).coerceIn(0f, 1f),
+        blue = (b1 + m).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+}
+
+private fun boostToNeonColor(color: Color, fallbackHueDeg: Float = 192f): Color {
+    val hsv = FloatArray(3)
+    colorToHsvOut(color, hsv)
+    if (hsv[1] < 0.12f) {
+        hsv[0] = ((fallbackHueDeg % 360f) + 360f) % 360f
+        hsv[1] = 0.90f
+        hsv[2] = 1.0f
+    } else {
+        hsv[1] = max(hsv[1], 0.86f).coerceIn(0.84f, 1.0f)
+        hsv[2] = max(hsv[2], 0.98f).coerceIn(0.95f, 1.0f)
+    }
+    val vivid = hsvToComposeColor(hsv[0], hsv[1], hsv[2])
+    return lerp(vivid, Color.White, 0.14f)
+}
+
+private fun shiftHueNeon(color: Color, deltaDeg: Float): Color {
+    val hsv = FloatArray(3)
+    colorToHsvOut(color, hsv)
+    hsv[0] = (((hsv[0] + deltaDeg) % 360f) + 360f) % 360f
+    hsv[1] = max(hsv[1], 0.86f).coerceIn(0.84f, 1.0f)
+    hsv[2] = max(hsv[2], 0.98f).coerceIn(0.95f, 1.0f)
+    return lerp(hsvToComposeColor(hsv[0], hsv[1], hsv[2]), Color.White, 0.14f)
+}
+
+private fun sampleVibrantArtworkNeon(bmp: Bitmap?): Pair<Color, Color>? {
+    if (bmp == null || bmp.width <= 0 || bmp.height <= 0) return null
+    val cols = 7
+    val rows = 7
+    var bestPrimary: Color? = null
+    var bestScore = -1f
+    var secondBest: Color? = null
+    var secondScore = -1f
+    val hsv = FloatArray(3)
+    for (ry in 0 until rows) {
+        val y = ((ry + 0.5f) / rows * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+        for (rx in 0 until cols) {
+            val x = ((rx + 0.5f) / cols * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+            val px = bmp.getPixel(x, y)
+            val c = Color(px)
+            colorToHsvOut(c, hsv)
+            val score = hsv[1] * 0.72f + hsv[2] * 0.28f
+            if (score > bestScore && hsv[1] >= 0.14f) {
+                secondBest = bestPrimary
+                secondScore = bestScore
+                bestPrimary = c
+                bestScore = score
+            } else if (score > secondScore && hsv[1] >= 0.14f) {
+                secondBest = c
+                secondScore = score
+            }
+        }
+    }
+    val p = bestPrimary ?: return null
+    val neonP = boostToNeonColor(p)
+    val neonS = if (secondBest != null) {
+        boostToNeonColor(secondBest)
+    } else {
+        shiftHueNeon(neonP, 44f)
+    }
+    return neonP to neonS
+}
+
+/**
+ * Derives vivid, luminous neon primary & accent colors from the current song's artwork colors or bitmap.
+ */
+fun resolveKineticArtworkNeonColors(
+    albumPrimary: Color?,
+    albumSecondary: Color?,
+    albumBitmap: Bitmap? = null
+): Pair<Color, Color> {
+    val bmpColors = sampleVibrantArtworkNeon(albumBitmap)
+    val basePrimary = when {
+        albumPrimary != null -> {
+            val hsv = FloatArray(3)
+            colorToHsvOut(albumPrimary, hsv)
+            if (hsv[1] >= 0.12f) boostToNeonColor(albumPrimary) else (bmpColors?.first ?: DefaultNeonCyan)
+        }
+        bmpColors != null -> bmpColors.first
+        else -> DefaultNeonCyan
+    }
+    val baseSecondary = when {
+        albumSecondary != null -> {
+            val hsv = FloatArray(3)
+            colorToHsvOut(albumSecondary, hsv)
+            val candidate = if (hsv[1] >= 0.12f) boostToNeonColor(albumSecondary) else shiftHueNeon(basePrimary, 42f)
+            val pHsv = FloatArray(3)
+            val cHsv = FloatArray(3)
+            colorToHsvOut(basePrimary, pHsv)
+            colorToHsvOut(candidate, cHsv)
+            val hueDiff = min(abs(pHsv[0] - cHsv[0]), 360f - abs(pHsv[0] - cHsv[0]))
+            if (hueDiff < 24f) shiftHueNeon(basePrimary, 42f) else candidate
+        }
+        bmpColors != null -> bmpColors.second
+        albumPrimary == null -> DefaultNeonMagenta
+        else -> shiftHueNeon(basePrimary, 42f)
+    }
+    return basePrimary to baseSecondary
+}
+
+private fun pseudoRandomVividColor(stepIndex: Int, seedOffset: Int): Color {
+    var h = (stepIndex * 0x45d9f3b) xor (seedOffset * 0x27d4eb2d)
+    h = (h xor (h ushr 16)) * 0x45d9f3b
+    h = h xor (h ushr 16)
+    val r = ((h ushr 16) and 0xFF) / 255f
+    val g = ((h ushr 8) and 0xFF) / 255f
+    val b = (h and 0xFF) / 255f
+    val hsv = FloatArray(3)
+    rgbToHsvOut(r, g, b, hsv)
+    hsv[1] = 0.80f + hsv[1] * 0.20f
+    hsv[2] = 0.94f + hsv[2] * 0.06f
+    return lerp(hsvToComposeColor(hsv[0], hsv[1], hsv[2]), Color.White, 0.10f)
+}
+
+/**
+ * Generates slowly drifting random RGB primary & secondary colors from continuous [elapsedSec].
+ */
+fun computeSlowRandomRgbColors(elapsedSec: Float): Pair<Color, Color> {
+    val periodSec = 4.2f
+    val safeT = elapsedSec.coerceAtLeast(0f) / periodSec
+    val step = floor(safeT).toInt()
+    val frac = (safeT - step).coerceIn(0f, 1f)
+    val smooth = 0.5f - 0.5f * cos(frac * PI.toFloat())
+    val c0 = pseudoRandomVividColor(step, seedOffset = 1)
+    val c1 = pseudoRandomVividColor(step + 1, seedOffset = 1)
+    val a0 = pseudoRandomVividColor(step + 5, seedOffset = 3)
+    val a1 = pseudoRandomVividColor(step + 6, seedOffset = 3)
+    return lerp(c0, c1, smooth) to lerp(a0, a1, smooth)
+}
 
 /**
  * Pure preset selector separated from lyric data.
@@ -230,6 +411,10 @@ fun CinemaKineticLyricsStage(
     spacing: Float,
     opacity: Float,
     isFullscreen: Boolean,
+    colorMode: KineticLyricColorMode = KineticLyricColorMode.ARTWORK_NEON,
+    albumPrimary: Color? = null,
+    albumSecondary: Color? = null,
+    albumBitmap: Bitmap? = null,
     onSeekToLine: ((Long) -> Unit)? = null,
     onDoubleTapLyric: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -302,6 +487,10 @@ fun CinemaKineticLyricsStage(
                     scale = scale,
                     spacing = spacing,
                     opacity = opacity,
+                    colorMode = colorMode,
+                    albumPrimary = albumPrimary,
+                    albumSecondary = albumSecondary,
+                    albumBitmap = albumBitmap,
                     matchVideoMotion = false,
                     isVideoBackground = false,
                     compact = false,
@@ -331,6 +520,10 @@ fun CinemaKineticLyricsOverlay(
     matchVideoMotion: Boolean,
     isVideoBackground: Boolean,
     compact: Boolean,
+    colorMode: KineticLyricColorMode = KineticLyricColorMode.ARTWORK_NEON,
+    albumPrimary: Color? = null,
+    albumSecondary: Color? = null,
+    albumBitmap: Bitmap? = null,
     onDoubleTapLyric: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -359,6 +552,10 @@ fun CinemaKineticLyricsOverlay(
             scale = scale,
             spacing = spacing,
             opacity = opacity,
+            colorMode = colorMode,
+            albumPrimary = albumPrimary,
+            albumSecondary = albumSecondary,
+            albumBitmap = albumBitmap,
             matchVideoMotion = matchVideoMotion,
             isVideoBackground = isVideoBackground,
             compact = compact,
@@ -381,6 +578,10 @@ private fun CinemaKineticComposition(
     scale: Float,
     spacing: Float,
     opacity: Float,
+    colorMode: KineticLyricColorMode,
+    albumPrimary: Color?,
+    albumSecondary: Color?,
+    albumBitmap: Bitmap?,
     matchVideoMotion: Boolean,
     isVideoBackground: Boolean,
     compact: Boolean,
@@ -398,15 +599,41 @@ private fun CinemaKineticComposition(
         null
     }
 
-    // Tick clock smoothly on every vsync when active
+    // Tick clock smoothly on every vsync when active (plus slow RGB timer when SLOW_RGB mode is selected)
     var nowMs by remember(lines, resolvedIdx) { mutableLongStateOf(clockProvider()) }
-    LaunchedEffect(lines, resolvedIdx, isSynced) {
+    var rgbElapsedSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(lines, resolvedIdx, isSynced, colorMode) {
+        var lastNanos = 0L
         while (isActive) {
-            withFrameNanos {
+            withFrameNanos { nanos ->
+                if (lastNanos != 0L && colorMode == KineticLyricColorMode.SLOW_RGB) {
+                    val dtSec = ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    rgbElapsedSec += dtSec
+                }
+                lastNanos = nanos
                 val sample = clockProvider()
                 if (sample != nowMs) nowMs = sample
             }
         }
+    }
+
+    val neonPair = remember(albumPrimary, albumSecondary, albumBitmap) {
+        resolveKineticArtworkNeonColors(albumPrimary, albumSecondary, albumBitmap)
+    }
+    val (primaryTextColor, accentTextColor) = when (colorMode) {
+        KineticLyricColorMode.ARTWORK_NEON -> neonPair
+        KineticLyricColorMode.WHITE -> CinemaWhite to CinemaWhite
+        KineticLyricColorMode.SLOW_RGB -> computeSlowRandomRgbColors(rgbElapsedSec)
+    }
+    val secondaryLayerColor = if (colorMode == KineticLyricColorMode.WHITE) {
+        CinemaWhite
+    } else {
+        lerp(CinemaWhite, primaryTextColor, 0.50f)
+    }
+    val primaryShadow = if (colorMode == KineticLyricColorMode.WHITE) {
+        Shadow(color = CinemaInkShadow, offset = Offset(0f, 3f), blurRadius = 6f)
+    } else {
+        Shadow(color = primaryTextColor.copy(alpha = 0.62f), offset = Offset.Zero, blurRadius = 14f)
     }
 
     val safeIntensity = intensity.coerceIn(0.2f, 1.5f)
@@ -503,7 +730,7 @@ private fun CinemaKineticComposition(
                     fontSize = echoBgBaseSp.sp,
                     lineHeight = (echoBgBaseSp * 0.88f * safeSpacing).sp,
                     letterSpacing = (-1.2).sp,
-                    color = CinemaWhite,
+                    color = secondaryLayerColor,
                     textAlign = TextAlign.Center,
                     softWrap = true,
                     overflow = TextOverflow.Clip
@@ -557,7 +784,7 @@ private fun CinemaKineticComposition(
                             fontSize = secondaryBaseSp.sp,
                             lineHeight = (secondaryBaseSp * 0.98f * safeSpacing).sp,
                             letterSpacing = 0.6.sp,
-                            color = CinemaWhite,
+                            color = secondaryLayerColor,
                             textAlign = if (secCounterDir > 0) TextAlign.End else TextAlign.Start,
                             textDirection = if (secIsRtl) TextDirection.Rtl else TextDirection.Content,
                             shadow = Shadow(color = CinemaInkShadow, offset = Offset(0f, 2f), blurRadius = 4f)
@@ -570,7 +797,7 @@ private fun CinemaKineticComposition(
             }
         }
 
-        // 3. Primary Layer: large bright white condensed uppercase lyrics with preset choreography & word emphasis
+        // 3. Primary Layer: large condensed uppercase lyrics with preset choreography, word emphasis & color mode
         if (primaryLine.text.isNotBlank()) {
             val oversizedMultiplier = when (primaryPreset) {
                 CinemaKineticPreset.OVERSIZED_CROP_ZOOM -> 1.38f
@@ -630,6 +857,9 @@ private fun CinemaKineticComposition(
                             isRtl = primaryIsRtl,
                             beatIntensity = frame.beatIntensity,
                             allowOversizedEmphasis = primaryPreset == CinemaKineticPreset.WORD_EMPHASIS_IMPACT,
+                            primaryColor = primaryTextColor,
+                            accentColor = accentTextColor,
+                            isColoredGlow = colorMode != KineticLyricColorMode.WHITE,
                             onDoubleTapText = onDoubleTapLyric
                         )
                     } else {
@@ -647,14 +877,10 @@ private fun CinemaKineticComposition(
                                 fontSize = effectiveFontSp.sp,
                                 lineHeight = (effectiveFontSp * 0.90f * safeSpacing).sp,
                                 letterSpacing = (-0.8).sp,
-                                color = CinemaWhite,
+                                color = primaryTextColor,
                                 textAlign = alignBias,
                                 textDirection = if (primaryIsRtl) TextDirection.Rtl else TextDirection.Content,
-                                shadow = Shadow(
-                                    color = CinemaInkShadow,
-                                    offset = Offset(0f, 3f),
-                                    blurRadius = 6f
-                                )
+                                shadow = primaryShadow
                             ),
                             softWrap = true,
                             overflow = TextOverflow.Clip,
@@ -682,6 +908,9 @@ private fun CinemaStaggeredWordBlock(
     isRtl: Boolean,
     beatIntensity: Float,
     allowOversizedEmphasis: Boolean,
+    primaryColor: Color = CinemaWhite,
+    accentColor: Color = CinemaWhite,
+    isColoredGlow: Boolean = false,
     onDoubleTapText: (() -> Unit)? = null
 ) {
     val currentDoubleTap by rememberUpdatedState(onDoubleTapText)
@@ -690,11 +919,6 @@ private fun CinemaStaggeredWordBlock(
             detectTapGestures(onDoubleTap = { currentDoubleTap?.invoke() })
         }
     } else Modifier
-    val arrangementH = when (textAlign) {
-        TextAlign.Start -> Arrangement.Start
-        TextAlign.End -> Arrangement.End
-        else -> Arrangement.Center
-    }
     val wordGapDp = (fontSp * 0.16f * spacing).coerceIn(4f, 18f).dp
     val lineGapDp = (fontSp * 0.08f * spacing).coerceIn(1f, 12f).dp
 
@@ -726,7 +950,7 @@ private fun CinemaStaggeredWordBlock(
                 1f
             }
 
-            // Crisp staggered entrance without karaoke coloring: pre-cue subtle ghost -> sharp editorial arrival
+            // Crisp staggered entrance: pre-cue subtle ghost -> sharp editorial arrival
             val wordAlpha = if (!isTriggered) {
                 0.24f
             } else {
@@ -750,6 +974,20 @@ private fun CinemaStaggeredWordBlock(
                 else -> FontWeight.Bold
             }
             val wordSp = if (isImportant) fontSp * 1.12f else fontSp
+            val wordColor = if (isImportant) accentColor else primaryColor
+            val wordShadow = if (isColoredGlow) {
+                Shadow(
+                    color = wordColor.copy(alpha = 0.60f),
+                    offset = Offset.Zero,
+                    blurRadius = if (isImportant) 14f else 10f
+                )
+            } else {
+                Shadow(
+                    color = CinemaInkShadow,
+                    offset = Offset(0f, 2f),
+                    blurRadius = 5f
+                )
+            }
 
             Text(
                 text = wordUpper,
@@ -759,13 +997,9 @@ private fun CinemaStaggeredWordBlock(
                     fontSize = wordSp.sp,
                     lineHeight = (wordSp * 0.90f * spacing).sp,
                     letterSpacing = if (isImportant) (-0.6).sp else (-0.4).sp,
-                    color = CinemaWhite,
+                    color = wordColor,
                     textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-                    shadow = Shadow(
-                        color = CinemaInkShadow,
-                        offset = Offset(0f, 2f),
-                        blurRadius = 5f
-                    )
+                    shadow = wordShadow
                 ),
                 maxLines = 1,
                 softWrap = false,

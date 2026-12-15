@@ -295,18 +295,18 @@ fun BigVisualizerLyricsOverlay(
             stageClearedTick++
         } else {
             val durationMs = when (config.bigLyricAnimation) {
-                BigLyricAnimation.SCROLL_UP -> 460
-                BigLyricAnimation.TOP_ZOOM_SCROLL -> 540
-                BigLyricAnimation.FLY_IN_OUT -> 460
-                BigLyricAnimation.ROTATE -> 500
-                BigLyricAnimation.DISTORTION -> 500
-                BigLyricAnimation.BOUNCE -> 560
+                BigLyricAnimation.SCROLL_UP -> 360
+                BigLyricAnimation.TOP_ZOOM_SCROLL -> 380
+                BigLyricAnimation.FLY_IN_OUT -> 380
+                BigLyricAnimation.ROTATE -> 400
+                BigLyricAnimation.DISTORTION -> 400
+                BigLyricAnimation.BOUNCE -> 440
             }
             launch {
                 if (visibilityAlpha.value < 0.99f) {
                     visibilityAlpha.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
                     )
                 }
             }
@@ -316,7 +316,7 @@ fun BigVisualizerLyricsOverlay(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
             )
-            // Once outgoing animation finishes, drop outgoingLine so only active line remains.
+            // Once fast fade-out finishes, drop outgoingLine so only active line remains.
             state.outgoingLine = null
             stageClearedTick++
         }
@@ -435,12 +435,9 @@ fun BigVisualizerLyricsOverlay(
                     }
                 }
 
-                val hasOutgoing = !outgoingText.isNullOrBlank() && progressProvider() < 0.99f
-                // Active line only (no persistent previous or next context lines)
+                val hasOutgoing = !outgoingText.isNullOrBlank() && progressProvider() < 0.32f
+                // Active line only; previous sentence fast-fades out in place with no upward slot or color change
                 if (hasOutgoing) {
-                    val outgoingTag = if (config.bigLyricAnimation == BigLyricAnimation.TOP_ZOOM_SCROLL) {
-                        "big_lyric_zoomed_out_previous"
-                    } else null
                     AnimatedBigLyricTextInstance(
                         text = outgoingText,
                         isIncoming = false,
@@ -460,7 +457,7 @@ fun BigVisualizerLyricsOverlay(
                         slotOffsetPx = slotOffsetPx,
                         topAnchorY = topAnchorY,
                         isPrimaryTag = false,
-                        customTag = outgoingTag
+                        customTag = null
                     )
                 }
 
@@ -543,7 +540,7 @@ private fun AnimatedBigLyricTextInstance(
 
     val applyLayerTransform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
         val rawP = progressProvider().coerceIn(0f, 1f)
-        val exitCutoff = 0.46f
+        val exitCutoff = 0.32f
         val localP = when {
             !hasOutgoing -> rawP
             !isIncoming -> (rawP / exitCutoff).coerceIn(0f, 1f)
@@ -562,110 +559,61 @@ private fun AnimatedBigLyricTextInstance(
 
         if (hasOutgoing && isIncoming && rawP < exitCutoff) {
             alphaVal = 0f
-            transY = slotOffsetPx * 0.35f
-        } else if (hasOutgoing && !isIncoming && rawP >= exitCutoff) {
-            alphaVal = 0f
-            transY = -slotOffsetPx * 1.25f
+            transY = if (animation == BigLyricAnimation.TOP_ZOOM_SCROLL) topAnchorY else 0f
+        } else if (!isIncoming) {
+            // Fast in-place fade out with zero movement, zoom, or color change
+            transY = if (animation == BigLyricAnimation.TOP_ZOOM_SCROLL) topAnchorY else 0f
+            alphaVal = if (rawP >= exitCutoff) 0f else (1f - ease).coerceIn(0f, 1f)
         } else {
             when (animation) {
                 BigLyricAnimation.SCROLL_UP -> {
-                    if (isIncoming) {
-                        transY = slotOffsetPx * 0.36f * (1f - ease)
-                        val s = 0.92f + 0.08f * ease
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (localP * 1.45f).coerceIn(0f, 1f)
-                    } else {
-                        transY = -slotOffsetPx * 1.25f * ease
-                        val s = 1f - 0.32f * ease
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (1f - ease).coerceIn(0f, 1f)
-                    }
+                    transY = slotOffsetPx * 0.28f * (1f - ease)
+                    val s = 0.94f + 0.06f * ease
+                    scaleXVal = s
+                    scaleYVal = s
+                    alphaVal = (localP * 1.45f).coerceIn(0f, 1f)
                 }
                 BigLyricAnimation.TOP_ZOOM_SCROLL -> {
-                    if (isIncoming) {
-                        transY = topAnchorY
-                        val s = 0.94f + 0.06f * ease
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (ease * 1.45f).coerceIn(0f, 1f)
-                    } else {
-                        val zoomOut = (1f - 0.56f * ease).coerceAtLeast(0.42f)
-                        transY = topAnchorY - slotOffsetPx * 1.05f * ease
-                        scaleXVal = zoomOut
-                        scaleYVal = zoomOut
-                        alphaVal = (1f - ease).coerceIn(0f, 1f).pow(1.1f)
-                    }
+                    transY = topAnchorY
+                    val s = 0.94f + 0.06f * ease
+                    scaleXVal = s
+                    scaleYVal = s
+                    alphaVal = (ease * 1.45f).coerceIn(0f, 1f)
                 }
                 BigLyricAnimation.FLY_IN_OUT -> {
                     val dir = if (isRtl) -1f else 1f
-                    if (isIncoming) {
-                        val inv = 1f - easeOut
-                        transX = dir * widthPx * 0.28f * inv
-                        transY = heightPx * 0.12f * inv
-                        rotZ = dir * 7f * inv
-                        alphaVal = (localP * 1.6f).coerceIn(0f, 1f)
-                    } else {
-                        val eIn = localP.pow(2)
-                        transX = -dir * widthPx * 0.42f * eIn
-                        transY = -slotOffsetPx * 1.05f * ease
-                        rotZ = -dir * 7f * eIn
-                        alphaVal = (1f - ease).coerceIn(0f, 1f)
-                    }
+                    val inv = 1f - easeOut
+                    transX = dir * widthPx * 0.28f * inv
+                    transY = heightPx * 0.12f * inv
+                    rotZ = dir * 7f * inv
+                    alphaVal = (localP * 1.6f).coerceIn(0f, 1f)
                 }
                 BigLyricAnimation.ROTATE -> {
-                    if (isIncoming) {
-                        val inv = 1f - easeOut
-                        rotZ = -26f * inv
-                        rotX = -38f * inv
-                        val s = 0.72f + 0.28f * easeOut
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (localP * 1.6f).coerceIn(0f, 1f)
-                    } else {
-                        rotZ = 24f * localP
-                        rotX = 38f * localP
-                        transY = -slotOffsetPx * 0.95f * ease
-                        val s = 1f - 0.28f * localP
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (1f - ease).coerceIn(0f, 1f)
-                    }
+                    val inv = 1f - easeOut
+                    rotZ = -26f * inv
+                    rotX = -38f * inv
+                    val s = 0.72f + 0.28f * easeOut
+                    scaleXVal = s
+                    scaleYVal = s
+                    alphaVal = (localP * 1.6f).coerceIn(0f, 1f)
                 }
                 BigLyricAnimation.DISTORTION -> {
                     val decay = (1f - localP).coerceIn(0f, 1f)
                     val wave = sin(localP * 5f * PI.toFloat()) * decay
-                    if (isIncoming) {
-                        scaleXVal = 1f + 0.22f * wave
-                        scaleYVal = 1f - 0.12f * wave
-                        transX = 18f * sin(localP * 16f) * decay
-                        rotZ = 4.5f * sin(localP * 12f) * decay
-                        alphaVal = (localP * 1.5f).coerceIn(0f, 1f)
-                    } else {
-                        scaleXVal = 1f + 0.28f * localP
-                        scaleYVal = (1f - 0.35f * localP).coerceAtLeast(0.4f)
-                        transX = -22f * sin(localP * 16f) * decay
-                        transY = -slotOffsetPx * 0.95f * ease
-                        alphaVal = (1f - ease).coerceIn(0f, 1f)
-                    }
+                    scaleXVal = 1f + 0.22f * wave
+                    scaleYVal = 1f - 0.12f * wave
+                    transX = 18f * sin(localP * 16f) * decay
+                    rotZ = 4.5f * sin(localP * 12f) * decay
+                    alphaVal = (localP * 1.5f).coerceIn(0f, 1f)
                 }
                 BigLyricAnimation.BOUNCE -> {
-                    if (isIncoming) {
-                        val damp = exp(-localP * 4.2f)
-                        val bounceOsc = abs(cos(localP * 2.5f * PI.toFloat())) * damp
-                        transY = -heightPx * 0.20f * bounceOsc
-                        val squash = sin(localP * 3.0f * PI.toFloat()) * 0.14f * damp
-                        scaleXVal = 1f + squash
-                        scaleYVal = 1f - squash
-                        alphaVal = (localP * 2.2f).coerceIn(0f, 1f)
-                    } else {
-                        transY = -slotOffsetPx * 1.05f * ease
-                        val s = (1f - 0.25f * localP).coerceAtLeast(0.6f)
-                        scaleXVal = s
-                        scaleYVal = s
-                        alphaVal = (1f - ease).coerceIn(0f, 1f)
-                    }
+                    val damp = exp(-localP * 4.2f)
+                    val bounceOsc = abs(cos(localP * 2.5f * PI.toFloat())) * damp
+                    transY = -heightPx * 0.20f * bounceOsc
+                    val squash = sin(localP * 3.0f * PI.toFloat()) * 0.14f * damp
+                    scaleXVal = 1f + squash
+                    scaleYVal = 1f - squash
+                    alphaVal = (localP * 2.2f).coerceIn(0f, 1f)
                 }
             }
         }

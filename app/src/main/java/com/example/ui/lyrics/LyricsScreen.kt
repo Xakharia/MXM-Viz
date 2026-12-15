@@ -15,7 +15,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -122,6 +121,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import com.example.model.AudioAnalysisFrame
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.KineticLyricColorMode
 import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
@@ -216,12 +216,14 @@ fun LyricsScreen(
     cinemaSpacing: Float = 1.0f,
     cinemaOpacity: Float = 0.95f,
     cinemaMatchVideoMotion: Boolean = true,
+    cinemaColorMode: KineticLyricColorMode = KineticLyricColorMode.ARTWORK_NEON,
     onSetCinemaIntensity: (Float) -> Unit = {},
     onSetCinemaSpeed: (Float) -> Unit = {},
     onSetCinemaScale: (Float) -> Unit = {},
     onSetCinemaSpacing: (Float) -> Unit = {},
     onSetCinemaOpacity: (Float) -> Unit = {},
     onSetCinemaMatchVideoMotion: (Boolean) -> Unit = {},
+    onSetCinemaColorMode: (KineticLyricColorMode) -> Unit = {},
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
     onSelectWordZoomLevel: (WordZoomLevel) -> Unit = {},
@@ -316,6 +318,7 @@ fun LyricsScreen(
     var skipFirstModernWordMode by remember { mutableStateOf(true) }
     var skipFirstClassicWordMode by remember { mutableStateOf(true) }
     var skipFirstWordZoomLevel by remember { mutableStateOf(true) }
+    var skipFirstCinemaColor by remember { mutableStateOf(true) }
 
     LaunchedEffect(lyricFontSize) {
         if (skipFirstFont) skipFirstFont = false
@@ -352,6 +355,10 @@ fun LyricsScreen(
     LaunchedEffect(wordZoomLevel) {
         if (skipFirstWordZoomLevel) skipFirstWordZoomLevel = false
         else feedbackBanner = "Word Zoom: ${wordZoomLevel.label}"
+    }
+    LaunchedEffect(cinemaColorMode) {
+        if (skipFirstCinemaColor) skipFirstCinemaColor = false
+        else feedbackBanner = "Kinetic Color: ${cinemaColorMode.label}"
     }
     LaunchedEffect(feedbackBanner) {
         if (feedbackBanner != null) {
@@ -427,6 +434,10 @@ fun LyricsScreen(
                         scale = cinemaScale,
                         spacing = cinemaSpacing,
                         opacity = cinemaOpacity,
+                        colorMode = cinemaColorMode,
+                        albumPrimary = albumColors.first,
+                        albumSecondary = albumColors.second,
+                        albumBitmap = albumBitmap,
                         isFullscreen = true,
                         onSeekToLine = onSeekTo,
                         onDoubleTapLyric = {
@@ -731,66 +742,83 @@ fun LyricsScreen(
                     }
                 }
                 LyricEngineStyle.KINETIC -> {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        CompactLyricControlTile(
-                            icon = Icons.Default.FormatSize,
-                            label = "Scale ${(cinemaScale * 100).toInt()}%",
-                            selected = cinemaScale != 1.0f,
-                            onClick = {
-                                val next = when {
-                                    cinemaScale < 0.95f -> 1.0f
-                                    cinemaScale < 1.20f -> 1.25f
-                                    cinemaScale < 1.40f -> 1.45f
-                                    else -> 0.85f
-                                }
-                                onSetCinemaScale(next)
-                                feedbackBanner = "Scale: ${(next * 100).toInt()}%"
-                            },
-                            modifier = Modifier.weight(1f).testTag("cinema_scale_quick")
-                        )
-                        CompactLyricControlTile(
-                            icon = Icons.Default.SpaceBar,
-                            label = "Space ${(cinemaSpacing * 100).toInt()}%",
-                            selected = cinemaSpacing != 1.0f,
-                            onClick = {
-                                val next = when {
-                                    cinemaSpacing < 0.95f -> 1.0f
-                                    cinemaSpacing < 1.25f -> 1.30f
-                                    else -> 0.80f
-                                }
-                                onSetCinemaSpacing(next)
-                                feedbackBanner = "Spacing: ${(next * 100).toInt()}%"
-                            },
-                            modifier = Modifier.weight(1f).testTag("cinema_spacing_quick")
-                        )
-                        CompactLyricControlTile(
-                            icon = Icons.Default.MovieFilter,
-                            label = if (cinemaMatchVideoMotion) "Video: Sync" else "Video: Off",
-                            selected = cinemaMatchVideoMotion,
-                            onClick = {
-                                val next = !cinemaMatchVideoMotion
-                                onSetCinemaMatchVideoMotion(next)
-                                feedbackBanner = if (next) "Video motion match on" else "Video motion match off"
-                            },
-                            modifier = Modifier.weight(1f).testTag("cinema_match_video_quick")
-                        )
-                        CompactLyricControlTile(
-                            icon = Icons.AutoMirrored.Filled.List,
-                            label = if (showModernFullList) "Stage View" else "All Lines",
-                            selected = showModernFullList,
-                            onClick = { showModernFullList = !showModernFullList },
-                            modifier = Modifier.weight(1f).testTag("cinema_view_mode_quick")
-                        )
-                        CompactLyricControlTile(
-                            icon = Icons.Default.Tune,
-                            label = "Tune ${(cinemaIntensity * 100).toInt()}%",
-                            selected = false,
-                            onClick = { showCustomizeSheet = true },
-                            modifier = Modifier.weight(1f).testTag("cinema_tune_quick")
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            CompactLyricControlTile(
+                                icon = Icons.Default.Palette,
+                                label = cinemaColorMode.label,
+                                selected = cinemaColorMode != KineticLyricColorMode.WHITE,
+                                onClick = { onSetCinemaColorMode(cinemaColorMode.next()) },
+                                modifier = Modifier.weight(1f).testTag("cinema_color_mode_quick")
+                            )
+                            CompactLyricControlTile(
+                                icon = Icons.Default.FormatSize,
+                                label = "Scale ${(cinemaScale * 100).toInt()}%",
+                                selected = cinemaScale != 1.0f,
+                                onClick = {
+                                    val next = when {
+                                        cinemaScale < 0.95f -> 1.0f
+                                        cinemaScale < 1.20f -> 1.25f
+                                        cinemaScale < 1.40f -> 1.45f
+                                        else -> 0.85f
+                                    }
+                                    onSetCinemaScale(next)
+                                    feedbackBanner = "Scale: ${(next * 100).toInt()}%"
+                                },
+                                modifier = Modifier.weight(1f).testTag("cinema_scale_quick")
+                            )
+                            CompactLyricControlTile(
+                                icon = Icons.Default.SpaceBar,
+                                label = "Space ${(cinemaSpacing * 100).toInt()}%",
+                                selected = cinemaSpacing != 1.0f,
+                                onClick = {
+                                    val next = when {
+                                        cinemaSpacing < 0.95f -> 1.0f
+                                        cinemaSpacing < 1.25f -> 1.30f
+                                        else -> 0.80f
+                                    }
+                                    onSetCinemaSpacing(next)
+                                    feedbackBanner = "Spacing: ${(next * 100).toInt()}%"
+                                },
+                                modifier = Modifier.weight(1f).testTag("cinema_spacing_quick")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            CompactLyricControlTile(
+                                icon = Icons.Default.MovieFilter,
+                                label = if (cinemaMatchVideoMotion) "Video: Sync" else "Video: Off",
+                                selected = cinemaMatchVideoMotion,
+                                onClick = {
+                                    val next = !cinemaMatchVideoMotion
+                                    onSetCinemaMatchVideoMotion(next)
+                                    feedbackBanner = if (next) "Video motion match on" else "Video motion match off"
+                                },
+                                modifier = Modifier.weight(1f).testTag("cinema_match_video_quick")
+                            )
+                            CompactLyricControlTile(
+                                icon = Icons.AutoMirrored.Filled.List,
+                                label = if (showModernFullList) "Stage View" else "All Lines",
+                                selected = showModernFullList,
+                                onClick = { showModernFullList = !showModernFullList },
+                                modifier = Modifier.weight(1f).testTag("cinema_view_mode_quick")
+                            )
+                            CompactLyricControlTile(
+                                icon = Icons.Default.Tune,
+                                label = "Tune ${(cinemaIntensity * 100).toInt()}%",
+                                selected = false,
+                                onClick = { showCustomizeSheet = true },
+                                modifier = Modifier.weight(1f).testTag("cinema_tune_quick")
+                            )
+                        }
                     }
                 }
                 LyricEngineStyle.CLASSIC -> {
@@ -952,6 +980,10 @@ fun LyricsScreen(
                             scale = cinemaScale,
                             spacing = cinemaSpacing,
                             opacity = cinemaOpacity,
+                            colorMode = cinemaColorMode,
+                            albumPrimary = albumColors.first,
+                            albumSecondary = albumColors.second,
+                            albumBitmap = albumBitmap,
                             isFullscreen = false,
                             onSeekToLine = onSeekTo,
                             onDoubleTapLyric = {
@@ -1067,12 +1099,14 @@ fun LyricsScreen(
                 cinemaSpacing = cinemaSpacing,
                 cinemaOpacity = cinemaOpacity,
                 cinemaMatchVideoMotion = cinemaMatchVideoMotion,
+                cinemaColorMode = cinemaColorMode,
                 onSetCinemaIntensity = onSetCinemaIntensity,
                 onSetCinemaSpeed = onSetCinemaSpeed,
                 onSetCinemaScale = onSetCinemaScale,
                 onSetCinemaSpacing = onSetCinemaSpacing,
                 onSetCinemaOpacity = onSetCinemaOpacity,
                 onSetCinemaMatchVideoMotion = onSetCinemaMatchVideoMotion,
+                onSetCinemaColorMode = onSetCinemaColorMode,
                 wordZoomLevel = wordZoomLevel,
                 wordGapScale = wordGapScale,
                 onSelectWordZoomLevel = onSelectWordZoomLevel,
@@ -1339,27 +1373,24 @@ private fun LyricsListContent(
                             targetState = shownLine,
                             contentAlignment = Alignment.Center,
                             transitionSpec = {
-                                val exitMs = 170
-                                val enterDelay = 175
-                                val enterMs = 200
+                                val exitMs = 110
+                                val enterDelay = 115
+                                val enterMs = 180
+                                val fastFadeExit = fadeOut(tween(exitMs, easing = FastOutSlowInEasing))
                                 when (lyricTransitionEffect) {
                                     LyricTransitionEffect.NORMAL -> EnterTransition.None togetherWith ExitTransition.None
                                     LyricTransitionEffect.SCROLL_UP -> {
                                         (slideInVertically(tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)) { h -> h / 2 } +
-                                            fadeIn(tween(enterMs, delayMillis = enterDelay))) togetherWith
-                                            (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } + fadeOut(tween(exitMs)))
+                                            fadeIn(tween(enterMs, delayMillis = enterDelay))) togetherWith fastFadeExit
                                     }
                                     LyricTransitionEffect.SLIDE_RTL -> {
                                         (slideInHorizontally(tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)) { w -> w } +
-                                            fadeIn(tween(enterMs, delayMillis = enterDelay))) togetherWith
-                                            (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } + fadeOut(tween(exitMs)))
+                                            fadeIn(tween(enterMs, delayMillis = enterDelay))) togetherWith fastFadeExit
                                     }
                                     LyricTransitionEffect.FLOW -> {
                                         (slideInVertically(tween(enterMs, delayMillis = enterDelay, easing = FastOutSlowInEasing)) { h -> h / 2 } +
                                             fadeIn(tween(enterMs, delayMillis = enterDelay)) +
-                                            scaleIn(initialScale = 0.94f, animationSpec = tween(enterMs, delayMillis = enterDelay))) togetherWith
-                                            (slideOutVertically(tween(exitMs, easing = FastOutSlowInEasing)) { h -> -h } +
-                                                fadeOut(tween(exitMs)) + scaleOut(targetScale = 1.04f, animationSpec = tween(exitMs)))
+                                            scaleIn(initialScale = 0.94f, animationSpec = tween(enterMs, delayMillis = enterDelay))) togetherWith fastFadeExit
                                     }
                                 }
                             },

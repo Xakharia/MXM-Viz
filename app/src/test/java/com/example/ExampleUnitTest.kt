@@ -9,6 +9,7 @@ import com.example.model.AudioInputSource
 import com.example.model.BUNDLED_VISUALIZER_VIDEOS
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.KineticLyricColorMode
 import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
@@ -45,6 +46,9 @@ import com.example.ui.lyrics.computeFourWordFocusWeightsForGroup
 import com.example.ui.lyrics.computeFourWordGapSpFactor
 import com.example.ui.lyrics.computeFourWordGroupScalesAndGaps
 import com.example.ui.lyrics.computeFourWordPastWeightsForGroup
+import com.example.ui.lyrics.computeSlidingFourWordWindowBounds
+import com.example.ui.lyrics.computeSlowRandomRgbColors
+import com.example.ui.lyrics.findActiveWordIndex
 import com.example.model.MaterialPhysicsConfig
 import com.example.model.RefillAudioDriver
 import com.example.model.RenderEngineMode
@@ -52,6 +56,7 @@ import com.example.ui.lyrics.Lyric3dTiltMath
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.easeInOutCubic
 import com.example.ui.lyrics.resolveBigLyricColors
+import com.example.ui.lyrics.resolveKineticArtworkNeonColors
 import com.example.ui.lyrics.selectCinemaPresetForLine
 import com.example.ui.theme.toComposeFontFamily
 import com.example.ui.visualizer.DepthAdaptiveQuality
@@ -712,6 +717,34 @@ class ExampleUnitTest {
         assertEquals(1.0f, cfg.cinemaSpacing, 0.001f)
         assertEquals(0.95f, cfg.cinemaOpacity, 0.001f)
         assertTrue(cfg.cinemaMatchVideoMotion)
+        assertEquals(KineticLyricColorMode.ARTWORK_NEON, cfg.cinemaColorMode)
+        assertEquals(
+            listOf(KineticLyricColorMode.ARTWORK_NEON, KineticLyricColorMode.WHITE, KineticLyricColorMode.SLOW_RGB),
+            KineticLyricColorMode.entries
+        )
+
+        val darkBlue = Color(0xFF1E3A5F)
+        val (neonPrimary, neonSecondary) = resolveKineticArtworkNeonColors(
+            albumPrimary = darkBlue,
+            albumSecondary = Color(0xFF702840)
+        )
+        assertTrue(
+            "Expected boosted bright neon primary",
+            maxOf(neonPrimary.red, neonPrimary.green, neonPrimary.blue) >= 0.94f &&
+                neonPrimary.luminance() > darkBlue.luminance() * 3f
+        )
+        assertTrue("Expected distinct secondary neon color", neonPrimary != neonSecondary)
+
+        val (rgbT0, _) = computeSlowRandomRgbColors(1.00f)
+        val (rgbT05, _) = computeSlowRandomRgbColors(1.05f)
+        val (rgbLater, _) = computeSlowRandomRgbColors(5.20f)
+        assertTrue(
+            "Slow RGB should drift smoothly frame-to-frame",
+            kotlin.math.abs(rgbT0.red - rgbT05.red) < 0.08f &&
+                kotlin.math.abs(rgbT0.green - rgbT05.green) < 0.08f &&
+                kotlin.math.abs(rgbT0.blue - rgbT05.blue) < 0.08f
+        )
+        assertTrue("Slow RGB should reach a new color after a full period", rgbT0 != rgbLater)
 
         // Variety engine never repeats adjacent presets and covers all 6 presets
         val sequence = (0 until 24).map { selectCinemaPresetForLine(it) }
@@ -1632,5 +1665,34 @@ class ExampleUnitTest {
         val levelBias = Lyric3dTiltMath.computeWeightTextureHighlightBias(0f, 0f)
         val tiltBias = Lyric3dTiltMath.computeWeightTextureHighlightBias(0.2f, 0.2f)
         assertTrue(tiltBias.first < levelBias.first && tiltBias.second > levelBias.second)
+    }
+
+    @Test
+    fun slidingFourWordWindowRevealsFifthOnThirdWordAndKeepsZoomedWordsBright() {
+        // 7 words: indices 0..6
+        assertEquals(0 to 3, computeSlidingFourWordWindowBounds(7, activeWordIdx = 0))
+        assertEquals(0 to 3, computeSlidingFourWordWindowBounds(7, activeWordIdx = 1))
+        // Reaching 3rd word (index 2) scrolls out word 1 (0) and shows word 5 (4)
+        assertEquals(1 to 4, computeSlidingFourWordWindowBounds(7, activeWordIdx = 2))
+        // Reaching 4th word (index 3) scrolls out word 2 (1) and shows word 6 (5)
+        assertEquals(2 to 5, computeSlidingFourWordWindowBounds(7, activeWordIdx = 3))
+        // Reaching 5th word (index 4) scrolls out word 3 (2) and shows word 7 (6)
+        assertEquals(3 to 6, computeSlidingFourWordWindowBounds(7, activeWordIdx = 4))
+        // End of sentence clamps cleanly to last 4 words
+        assertEquals(3 to 6, computeSlidingFourWordWindowBounds(7, activeWordIdx = 5))
+        assertEquals(3 to 6, computeSlidingFourWordWindowBounds(7, activeWordIdx = 6))
+
+        // Short <= 4 word lines keep full range
+        assertEquals(0 to 2, computeSlidingFourWordWindowBounds(3, activeWordIdx = 2))
+
+        val line = LyricLine(
+            timeMs = 1000L,
+            text = "One Two Three Four Five Six Seven",
+            endTimeMs = 8000L
+        )
+        val words = buildTimedWordsForLine(line, isSynced = true)
+        assertEquals(0, findActiveWordIndex(words, 1200L))
+        assertEquals(2, findActiveWordIndex(words, 3200L))
+        assertEquals(4, findActiveWordIndex(words, 5200L))
     }
 }

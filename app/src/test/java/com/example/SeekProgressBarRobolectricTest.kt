@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -14,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -744,13 +747,14 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("big_lyric_previous_text").assertDoesNotExist()
         composeRule.onNodeWithTag("big_lyric_next_text").assertDoesNotExist()
 
-        // Switch to TOP_ZOOM_SCROLL and advance to next lyric: outgoing zooms out & fades smoothly
+        // Switch to TOP_ZOOM_SCROLL and advance to next lyric: previous sentence does NOT appear at all and fast-fades out cleanly
         config = config.copy(bigLyricAnimation = BigLyricAnimation.TOP_ZOOM_SCROLL)
         settle(120)
         lyricsState = lyricsState.copy(activeLineIndex = 2)
-        settle(180)
+        settle(260)
         composeRule.onNodeWithTag("big_visualizer_lyric_text").assertTextContains("Next upcoming line")
-        composeRule.onNodeWithTag("big_lyric_zoomed_out_previous").assertTextContains("Current active line")
+        composeRule.onNodeWithTag("big_lyric_zoomed_out_previous").assertDoesNotExist()
+        composeRule.onNodeWithTag("big_lyric_previous_text").assertDoesNotExist()
 
         // Drag Classic stage lyrics vertically and verify offset persists via callback
         composeRule.onNodeWithTag("big_lyric_draggable_container").performTouchInput {
@@ -1196,6 +1200,7 @@ class SeekProgressBarRobolectricTest {
         var cinemaSpacing by mutableStateOf(1.0f)
         var cinemaOpacity by mutableStateOf(0.95f)
         var matchVideo by mutableStateOf(true)
+        var cinemaColorMode by mutableStateOf(com.example.model.KineticLyricColorMode.ARTWORK_NEON)
 
         fun settle(ms: Long = 140L) {
             composeRule.waitForIdle()
@@ -1235,6 +1240,7 @@ class SeekProgressBarRobolectricTest {
                     cinemaSpacing = cinemaSpacing,
                     cinemaOpacity = cinemaOpacity,
                     cinemaMatchVideoMotion = matchVideo,
+                    cinemaColorMode = cinemaColorMode,
                     onSetAutoLyrics = {},
                     onRefreshLyrics = { _, _, _ -> },
                     onAdjustOffset = {},
@@ -1244,7 +1250,8 @@ class SeekProgressBarRobolectricTest {
                     onSetCinemaScale = { cinemaScale = it },
                     onSetCinemaSpacing = { cinemaSpacing = it },
                     onSetCinemaOpacity = { cinemaOpacity = it },
-                    onSetCinemaMatchVideoMotion = { matchVideo = it }
+                    onSetCinemaMatchVideoMotion = { matchVideo = it },
+                    onSetCinemaColorMode = { cinemaColorMode = it }
                 )
             }
         }
@@ -1253,10 +1260,19 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("lyric_engine_chip_KINETIC").performClick()
         settle(180)
         assertEquals(LyricEngineStyle.KINETIC, engineStyle)
+        assertEquals(com.example.model.KineticLyricColorMode.ARTWORK_NEON, cinemaColorMode)
         composeRule.onNodeWithTag("cinema_kinetic_lyrics_stage").assertIsDisplayed()
         composeRule.onNodeWithTag("cinema_kinetic_active_line").assertIsDisplayed()
         composeRule.onNodeWithTag("modern_kinetic_lyrics_stage").assertDoesNotExist()
         composeRule.onNodeWithTag("lyric_big_stage_chip").assertDoesNotExist()
+
+        // Cycle Kinetic Color Effect quick button: ARTWORK_NEON -> WHITE -> SLOW_RGB
+        composeRule.onNodeWithTag("cinema_color_mode_quick").performClick()
+        settle(100)
+        assertEquals(com.example.model.KineticLyricColorMode.WHITE, cinemaColorMode)
+        composeRule.onNodeWithTag("cinema_color_mode_quick").performClick()
+        settle(100)
+        assertEquals(com.example.model.KineticLyricColorMode.SLOW_RGB, cinemaColorMode)
 
         composeRule.onNodeWithTag("cinema_match_video_quick").performClick()
         settle(100)
@@ -1268,7 +1284,13 @@ class SeekProgressBarRobolectricTest {
             composeRule.onAllNodesWithTag("cinema_intensity_slider").fetchSemanticsNodes().isNotEmpty()
         }
         settle(350)
-        composeRule.onNodeWithTag("cinema_intensity_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("cinema_color_chip_ARTWORK_NEON").performClick()
+        settle(80)
+        assertEquals(com.example.model.KineticLyricColorMode.ARTWORK_NEON, cinemaColorMode)
+        composeRule.onNodeWithTag("cinema_color_chip_WHITE").performClick()
+        settle(80)
+        assertEquals(com.example.model.KineticLyricColorMode.WHITE, cinemaColorMode)
+        composeRule.onNodeWithTag("cinema_intensity_slider").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("cinema_speed_slider").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("cinema_scale_slider").scrollToWithClock(composeRule).assertIsDisplayed()
         composeRule.onNodeWithTag("cinema_spacing_slider").scrollToWithClock(composeRule).assertIsDisplayed()
@@ -1435,5 +1457,97 @@ class SeekProgressBarRobolectricTest {
         composeRule.onNodeWithTag("play_pause_button").performClick()
         settle(200)
         assertEquals(1, playPauseTaps)
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp")
+    fun `modern word by word slides 4-word window on 3rd and 4th word and hides previous sentence`() {
+        composeRule.mainClock.autoAdvance = false
+        var posMs by mutableStateOf(1500L)
+        var activeLineIdx by mutableStateOf(0)
+
+        fun settle(ms: Long = 380L) {
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.waitForIdle()
+        }
+
+        val timedTokens = listOf("Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta")
+        val explicitWords = timedTokens.mapIndexed { idx, w ->
+            com.example.model.LyricWord(
+                timeMs = idx * 1000L,
+                endTimeMs = (idx + 1) * 1000L,
+                text = w,
+                isEmphasized = false
+            )
+        }
+        val lyrics = LyricsUiState(
+            lyrics = SyncedLyrics(
+                trackTitle = "Sliding",
+                artistName = "Artist",
+                durationSec = 180,
+                lines = listOf(
+                    LyricLine(0L, "Alpha Beta Gamma Delta Epsilon Zeta Eta", endTimeMs = 7000L, words = explicitWords),
+                    LyricLine(7000L, "Next Brand New Sentence", endTimeMs = 11000L)
+                ),
+                isSynced = true
+            ),
+            activeLineIndex = activeLineIdx
+        )
+
+        composeRule.setContent {
+            AAVisualizerTheme {
+                Box(modifier = Modifier.size(width = 480.dp, height = 600.dp)) {
+                    com.example.ui.lyrics.ModernKineticLyricsStage(
+                        lyricsState = lyrics.copy(activeLineIndex = activeLineIdx),
+                        playback = PlaybackMetadata(
+                            title = "Sliding",
+                            artist = "Artist",
+                            isPlaying = false,
+                            positionMs = posMs
+                        ),
+                        frame = AudioAnalysisFrame(),
+                        animationStyle = ModernLyricAnimationStyle.CINEMATIC,
+                        wordMode = ModernLyricWordMode.WORD_BY_WORD,
+                        intensity = 1.0f,
+                        speed = 1.0f,
+                        animationsEnabled = true,
+                        albumPrimary = null,
+                        albumSecondary = null,
+                        isFullscreen = false,
+                        wordZoomEnabled = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+        settle(250)
+
+        // Word 2 (index 1, Beta): words 0..3 shown, word 4 (Epsilon) hidden
+        composeRule.onNodeWithTag("kinetic_word_0").assertExists()
+        composeRule.onNodeWithTag("kinetic_word_3").assertExists()
+        composeRule.onNodeWithTag("kinetic_word_4").assertDoesNotExist()
+
+        // Word 3 (index 2, Gamma @ 2500ms): scrolls word 0 out and reveals word 4 (5th word)
+        posMs = 2500L
+        settle(420)
+        composeRule.onNodeWithTag("kinetic_word_1").assertExists()
+        composeRule.onNodeWithTag("kinetic_word_4").assertExists()
+        composeRule.onNodeWithTag("kinetic_word_0").assertDoesNotExist()
+
+        // Word 4 (index 3, Delta @ 3500ms): scrolls word 1 out and reveals word 5 (6th word)
+        posMs = 3500L
+        settle(420)
+        composeRule.onNodeWithTag("kinetic_word_2").assertExists()
+        composeRule.onNodeWithTag("kinetic_word_5").assertExists()
+        composeRule.onNodeWithTag("kinetic_word_1").assertDoesNotExist()
+
+        // Switch to sentence 2: fast fade-out completes cleanly with NO previous sentence displayed
+        activeLineIdx = 1
+        posMs = 7500L
+        settle(450)
+        composeRule.onNodeWithTag("modern_kinetic_active_line").assertExists()
+        composeRule.onAllNodesWithText("Alpha Beta Gamma Delta Epsilon Zeta Eta").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Alpha").assertCountEquals(0)
     }
 }

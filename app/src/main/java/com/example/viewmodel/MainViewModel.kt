@@ -19,6 +19,7 @@ import com.example.model.AudioInputSource
 import com.example.model.BUNDLED_VISUALIZER_VIDEOS
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.KineticLyricColorMode
 import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
@@ -617,6 +618,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setCinemaMatchVideoMotion(enabled: Boolean) {
         viewModelScope.launch {
             repo.updateVisualizerConfig { it.copy(cinemaMatchVideoMotion = enabled) }
+        }
+    }
+
+    fun setCinemaColorMode(mode: KineticLyricColorMode) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(cinemaColorMode = mode) }
         }
     }
 

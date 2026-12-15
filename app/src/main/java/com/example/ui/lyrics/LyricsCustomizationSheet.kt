@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AudioAnalysisFrame
 import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
+import com.example.model.KineticLyricColorMode
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
@@ -103,12 +104,14 @@ fun LyricsCustomizationSheet(
     cinemaSpacing: Float = 1.0f,
     cinemaOpacity: Float = 0.95f,
     cinemaMatchVideoMotion: Boolean = true,
+    cinemaColorMode: KineticLyricColorMode = KineticLyricColorMode.ARTWORK_NEON,
     onSetCinemaIntensity: (Float) -> Unit = {},
     onSetCinemaSpeed: (Float) -> Unit = {},
     onSetCinemaScale: (Float) -> Unit = {},
     onSetCinemaSpacing: (Float) -> Unit = {},
     onSetCinemaOpacity: (Float) -> Unit = {},
     onSetCinemaMatchVideoMotion: (Boolean) -> Unit = {},
+    onSetCinemaColorMode: (KineticLyricColorMode) -> Unit = {},
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
     onSelectWordZoomLevel: (WordZoomLevel) -> Unit = {},
@@ -139,6 +142,7 @@ fun LyricsCustomizationSheet(
         cinemaSpacing = cinemaSpacing,
         cinemaOpacity = cinemaOpacity,
         cinemaMatchVideoMotion = cinemaMatchVideoMotion,
+        cinemaColorMode = cinemaColorMode,
         classicWordMode = classicWordMode,
         lyricFontSize = lyricFontSize,
         lyricFontFamily = lyricFontFamily,
@@ -212,6 +216,60 @@ fun LyricsCustomizationSheet(
         }
 
         if (lyricEngineStyle == LyricEngineStyle.KINETIC) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Kinetic Color Effect",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                val (previewNeonPrimary, previewNeonSecondary) = resolveKineticArtworkNeonColors(
+                    albumPrimary = albumColors.first,
+                    albumSecondary = albumColors.second,
+                    albumBitmap = albumBitmap
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    KineticLyricColorMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = cinemaColorMode == mode,
+                            onClick = { onSetCinemaColorMode(mode) },
+                            leadingIcon = {
+                                val swatchBrush = when (mode) {
+                                    KineticLyricColorMode.ARTWORK_NEON -> Brush.linearGradient(
+                                        listOf(previewNeonPrimary, previewNeonSecondary)
+                                    )
+                                    KineticLyricColorMode.WHITE -> Brush.linearGradient(
+                                        listOf(Color.White, Color(0xFFE0E6F0))
+                                    )
+                                    KineticLyricColorMode.SLOW_RGB -> Brush.linearGradient(
+                                        listOf(Color(0xFFFF3D77), Color(0xFF39FFB4), Color(0xFF4D88FF))
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchBrush)
+                                        .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                                )
+                            },
+                            label = { Text(mode.label) },
+                            modifier = Modifier.testTag("cinema_color_chip_${mode.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = when (cinemaColorMode) {
+                        KineticLyricColorMode.ARTWORK_NEON -> "Glows in vivid neon colors extracted from the current track artwork."
+                        KineticLyricColorMode.WHITE -> "Crisp classic high-contrast editorial white typography."
+                        KineticLyricColorMode.SLOW_RGB -> "Cycles smoothly and slowly through random vivid RGB hues."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val clamped = cinemaIntensity.coerceIn(0.2f, 1.5f)
                 Row(

@@ -242,6 +242,14 @@ enum class CinemaKineticPreset(val label: String) {
     ECHO_DISSOLVE("Echo Dissolve")
 }
 
+enum class KineticLyricColorMode(val label: String) {
+    ARTWORK_NEON("Artwork Neon"),
+    WHITE("White"),
+    SLOW_RGB("Slow RGB");
+
+    fun next(): KineticLyricColorMode = entries[(ordinal + 1) % entries.size]
+}
+
 @Immutable
 data class VideoMotionFrame(
     val dx: Float = 0f,
@@ -384,6 +392,7 @@ data class VisualizerConfig(
     val cinemaSpacing: Float = 1.0f,
     val cinemaOpacity: Float = 0.95f,
     val cinemaMatchVideoMotion: Boolean = true,
+    val cinemaColorMode: KineticLyricColorMode = KineticLyricColorMode.ARTWORK_NEON,
     val classicWordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
     val lyricFontSize: LyricFontSize = LyricFontSize.NORMAL,
     val lyricFontFamily: LyricFontFamily = LyricFontFamily.DEFAULT,

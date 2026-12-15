@@ -18,6 +18,7 @@ import com.example.model.BigLyricAnimation
 import com.example.model.BigLyricColorOption
 import com.example.model.DepthMaterial
 import com.example.model.FireOrigin
+import com.example.model.KineticLyricColorMode
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricFontFamily
 import com.example.model.LyricFontSize
@@ -127,6 +128,7 @@ class UserPreferencesRepository(private val context: Context) {
         val CINEMA_SPACING = floatPreferencesKey("cinema_spacing")
         val CINEMA_OPACITY = floatPreferencesKey("cinema_opacity")
         val CINEMA_MATCH_VIDEO_MOTION = booleanPreferencesKey("cinema_match_video_motion")
+        val CINEMA_COLOR_MODE = stringPreferencesKey("cinema_color_mode")
         val CLASSIC_WORD_MODE = stringPreferencesKey("classic_word_mode")
         val WORD_ZOOM_LEVEL = stringPreferencesKey("word_zoom_level")
         val WORD_GAP_SCALE = floatPreferencesKey("word_gap_scale")
@@ -250,6 +252,9 @@ class UserPreferencesRepository(private val context: Context) {
             cinemaSpacing = (prefs[Keys.CINEMA_SPACING] ?: 1.0f).coerceIn(0.6f, 1.6f),
             cinemaOpacity = (prefs[Keys.CINEMA_OPACITY] ?: 0.95f).coerceIn(0.35f, 1.0f),
             cinemaMatchVideoMotion = prefs[Keys.CINEMA_MATCH_VIDEO_MOTION] ?: true,
+            cinemaColorMode = prefs[Keys.CINEMA_COLOR_MODE]?.let {
+                runCatching { KineticLyricColorMode.valueOf(it) }.getOrNull()
+            } ?: KineticLyricColorMode.ARTWORK_NEON,
             classicWordMode = prefs[Keys.CLASSIC_WORD_MODE]?.let {
                 runCatching { ModernLyricWordMode.valueOf(it) }.getOrNull()
             } ?: ModernLyricWordMode.LINE_BY_LINE,
@@ -365,6 +370,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.CINEMA_SPACING] = updated.cinemaSpacing.coerceIn(0.6f, 1.6f)
             prefs[Keys.CINEMA_OPACITY] = updated.cinemaOpacity.coerceIn(0.35f, 1.0f)
             prefs[Keys.CINEMA_MATCH_VIDEO_MOTION] = updated.cinemaMatchVideoMotion
+            prefs[Keys.CINEMA_COLOR_MODE] = updated.cinemaColorMode.name
             prefs[Keys.CLASSIC_WORD_MODE] = updated.classicWordMode.name
             prefs[Keys.WORD_ZOOM_LEVEL] = updated.wordZoomLevel.name
             prefs[Keys.WORD_GAP_SCALE] = updated.wordGapScale.coerceIn(0.5f, 2.5f)
