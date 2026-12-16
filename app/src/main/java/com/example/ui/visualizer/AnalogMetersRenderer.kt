@@ -23,7 +23,8 @@ private data class StereoMeterSlot(
     val channelTag: String,
     val needleLevel: Float,
     val trailNeedleLevel: Float,
-    val channelDb: Float
+    val channelDb: Float,
+    val maxLed: Float
 )
 
 private object AnalogMeterPaints {
@@ -107,6 +108,12 @@ private object AnalogMeterPaints {
         textAlign = Paint.Align.LEFT
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
+    val maxLabel = Paint().apply {
+        isAntiAlias = true
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        letterSpacing = 0.06f
+    }
 }
 
 private fun computeStereoMeterSlots(
@@ -114,58 +121,32 @@ private fun computeStereoMeterSlots(
     canvasHeight: Float,
     stereo: StereoLevels
 ): List<StereoMeterSlot> {
-    val isPortrait = canvasHeight > canvasWidth
-    val padX = canvasWidth * 0.04f
-    val padY = canvasHeight * 0.045f
-    val headerSpace = (canvasHeight * 0.085f).coerceIn(26f, 44f)
-    val gap = (min(canvasWidth, canvasHeight) * 0.04f).coerceIn(14f, 34f)
-
-    return if (isPortrait) {
-        val availH = (canvasHeight - headerSpace - padY - gap).coerceAtLeast(120f)
-        val boxH = availH / 2f
-        val boxW = (canvasWidth - padX * 2f).coerceAtLeast(120f)
-        listOf(
-            StereoMeterSlot(
-                bounds = Rect(padX, headerSpace, padX + boxW, headerSpace + boxH),
-                channelTag = "L",
-                needleLevel = stereo.leftNeedle,
-                trailNeedleLevel = stereo.leftTrailNeedle,
-                channelDb = stereo.leftDb
-            ),
-            StereoMeterSlot(
-                bounds = Rect(padX, headerSpace + boxH + gap, padX + boxW, headerSpace + boxH * 2f + gap),
-                channelTag = "R",
-                needleLevel = stereo.rightNeedle,
-                trailNeedleLevel = stereo.rightTrailNeedle,
-                channelDb = stereo.rightDb
-            )
+    val slotRects = StereoTiltMath.computeSlotBoundsList(canvasWidth, canvasHeight)
+    val first = slotRects.getOrNull(0)?.first ?: Rect(0f, 0f, canvasWidth, canvasHeight)
+    val second = slotRects.getOrNull(1)?.first ?: first
+    return listOf(
+        StereoMeterSlot(
+            bounds = first,
+            channelTag = "L",
+            needleLevel = stereo.leftNeedle,
+            trailNeedleLevel = stereo.leftTrailNeedle,
+            channelDb = stereo.leftDb,
+            maxLed = stereo.leftMaxLed
+        ),
+        StereoMeterSlot(
+            bounds = second,
+            channelTag = "R",
+            needleLevel = stereo.rightNeedle,
+            trailNeedleLevel = stereo.rightTrailNeedle,
+            channelDb = stereo.rightDb,
+            maxLed = stereo.rightMaxLed
         )
-    } else {
-        val availW = (canvasWidth - padX * 2f - gap).coerceAtLeast(140f)
-        val boxW = availW / 2f
-        val boxH = (canvasHeight - headerSpace - padY).coerceAtLeast(100f)
-        listOf(
-            StereoMeterSlot(
-                bounds = Rect(padX, headerSpace, padX + boxW, headerSpace + boxH),
-                channelTag = "L",
-                needleLevel = stereo.leftNeedle,
-                trailNeedleLevel = stereo.leftTrailNeedle,
-                channelDb = stereo.leftDb
-            ),
-            StereoMeterSlot(
-                bounds = Rect(padX + boxW + gap, headerSpace, padX + boxW * 2f + gap, headerSpace + boxH),
-                channelTag = "R",
-                needleLevel = stereo.rightNeedle,
-                trailNeedleLevel = stereo.rightTrailNeedle,
-                channelDb = stereo.rightDb
-            )
-        )
-    }
+    )
 }
 
 /**
- * Style 27: Dark VFD / Cyan-Red Stereo VU Meter matching the dark backlit cyan VU reference.
- * Portrait: L on top, R on bottom. Landscape: L on left, R on right.
+ * Style 13: Dark VFD / Cyan-Red Stereo VU Meter matching the dark backlit cyan VU reference.
+ * Portrait: L on top, R on bottom. Landscape: L on left, R on right (with identical card proportions).
  */
 internal fun DrawScope.drawVfdStereoVu(
     frame: AudioAnalysisFrame,
@@ -180,9 +161,9 @@ internal fun DrawScope.drawVfdStereoVu(
     ballistics: StereoMeterBallistics? = null
 ) {
     val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
-    drawVfdBackgroundAndHeader(stereo.isTrueStereo, isGlowPass)
-
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
+    drawVfdBackgroundAndHeader(stereo.isTrueStereo, isGlowPass, slots.firstOrNull()?.bounds)
+
     slots.forEach { slot ->
         drawSingleVfdVuMeter(
             bounds = slot.bounds,
@@ -190,6 +171,7 @@ internal fun DrawScope.drawVfdStereoVu(
             needleLevel = slot.needleLevel,
             trailNeedleLevel = slot.trailNeedleLevel,
             channelDb = slot.channelDb,
+            maxLed = slot.maxLed,
             isGlowPass = isGlowPass,
             glow = glow,
             gravityX = gravityX,
@@ -201,19 +183,22 @@ internal fun DrawScope.drawVfdStereoVu(
 
 internal fun DrawScope.drawVfdBackgroundAndHeader(
     isTrueStereo: Boolean,
-    isGlowPass: Boolean
+    isGlowPass: Boolean,
+    firstSlotBounds: Rect? = null
 ) {
     if (isGlowPass) return
     drawRect(color = Color(0xFF0A0D0E))
+    val refH = firstSlotBounds?.height ?: (min(size.width, size.height) * 0.45f)
+    val scanStep = (refH / 88f).coerceIn(4f, 11f)
     var y = 0f
     while (y < size.height) {
         drawLine(
             color = Color.White.copy(alpha = 0.024f),
             start = Offset(0f, y),
             end = Offset(size.width, y),
-            strokeWidth = 1.2f
+            strokeWidth = (scanStep * 0.14f).coerceIn(1f, 2f)
         )
-        y += 9f
+        y += scanStep
     }
     val modePaint = AnalogMeterPaints.vfdMode
     modePaint.color = if (isTrueStereo) {
@@ -221,11 +206,14 @@ internal fun DrawScope.drawVfdBackgroundAndHeader(
     } else {
         android.graphics.Color.argb(210, 180, 224, 232)
     }
-    modePaint.textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
+    modePaint.textSize = (refH * 0.046f).coerceIn(13f, 22f)
+    val headerY = firstSlotBounds?.let {
+        (it.top - modePaint.textSize * 0.65f).coerceIn(modePaint.textSize + 2f, it.top - 4f)
+    } ?: (size.height * 0.055f).coerceIn(20f, 34f)
     drawContext.canvas.nativeCanvas.drawText(
         if (isTrueStereo) "TRUE STEREO L/R • VFD VU (RMS)" else "Stereo • VFD VU (RMS)",
         size.width * 0.5f,
-        (size.height * 0.055f).coerceIn(20f, 34f),
+        headerY,
         modePaint
     )
 }
@@ -366,6 +354,98 @@ internal fun DrawScope.drawVfdDialFaceOnly(bounds: Rect) {
     val vuPaint = AnalogMeterPaints.vfdVu
     vuPaint.textSize = (arcR * 0.24f).coerceIn(22f, 52f)
     drawContext.canvas.nativeCanvas.drawText("VU", pivot.x, pivot.y - arcR * 0.44f, vuPaint)
+
+    // Unlit physical Max-VU red LED bezel on upper-right side (near +3 dB max zone)
+    drawMaxVuLedHousing(bounds = bounds, isGold = false)
+}
+
+private fun DrawScope.drawMaxVuLedHousing(bounds: Rect, isGold: Boolean) {
+    val minDim = min(bounds.width, bounds.height)
+    val center = Offset(bounds.left + bounds.width * 0.895f, bounds.top + bounds.height * 0.165f)
+    val radius = (minDim * 0.034f).coerceIn(5f, 14f)
+
+    // Metallic bezel ring
+    drawCircle(
+        color = if (isGold) Color(0xFF472900) else Color(0xFF284148),
+        radius = radius * 1.24f,
+        center = center
+    )
+    // Recessed dark ruby unlit jewel lens
+    drawCircle(
+        color = if (isGold) Color(0xFF4A1208) else Color(0xFF3A0A0D),
+        radius = radius,
+        center = center
+    )
+    val maxPaint = AnalogMeterPaints.maxLabel
+    maxPaint.color = if (isGold) {
+        android.graphics.Color.rgb(45, 25, 4)
+    } else {
+        android.graphics.Color.argb(210, 255, 115, 102)
+    }
+    maxPaint.textSize = (minDim * 0.052f).coerceIn(8f, 15f)
+    drawContext.canvas.nativeCanvas.drawText(
+        "MAX",
+        center.x,
+        center.y + radius * 1.55f + maxPaint.textSize * 0.75f,
+        maxPaint
+    )
+}
+
+private fun DrawScope.drawMaxVuLedLitOverlay(
+    bounds: Rect,
+    maxLed: Float,
+    isGlowPass: Boolean,
+    glow: Float
+) {
+    if (maxLed <= 0.04f) return
+    val minDim = min(bounds.width, bounds.height)
+    val center = Offset(bounds.left + bounds.width * 0.895f, bounds.top + bounds.height * 0.165f)
+    val radius = (minDim * 0.034f).coerceIn(5f, 14f)
+    val intensity = maxLed.coerceIn(0f, 1f)
+
+    if (isGlowPass) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFF2424).copy(alpha = (0.85f * intensity).coerceIn(0f, 1f)),
+                    Color(0xFFFF1A1A).copy(alpha = ((0.42f + glow * 0.35f) * intensity).coerceIn(0f, 0.9f)),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = radius * 3.8f
+            ),
+            radius = radius * 3.8f,
+            center = center
+        )
+        return
+    }
+
+    // Outer crimson bloom + glowing red jewel + hot white-pink core
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFF2424).copy(alpha = 0.55f * intensity),
+                Color.Transparent
+            ),
+            center = center,
+            radius = radius * 2.8f
+        ),
+        radius = radius * 2.8f,
+        center = center
+    )
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFFE5E2),
+                Color(0xFFFF2820),
+                Color(0xFFAA0A0A)
+            ),
+            center = center,
+            radius = radius
+        ),
+        radius = radius,
+        center = center
+    )
 }
 
 private fun DrawScope.drawSingleVfdVuMeter(
@@ -374,6 +454,7 @@ private fun DrawScope.drawSingleVfdVuMeter(
     needleLevel: Float,
     trailNeedleLevel: Float,
     channelDb: Float,
+    maxLed: Float,
     isGlowPass: Boolean,
     glow: Float,
     gravityX: Float = 0f,
@@ -414,12 +495,12 @@ private fun DrawScope.drawSingleVfdVuMeter(
             strokeWidth = (arcR * 0.04f).coerceIn(4f, 10f),
             cap = StrokeCap.Round
         )
+        drawMaxVuLedLitOverlay(bounds = bounds, maxLed = maxLed, isGlowPass = true, glow = glow)
         return
     }
 
-    if (!isGlowPass) {
-        drawVfdDialFaceOnly(bounds)
-    }
+    drawVfdDialFaceOnly(bounds)
+    drawMaxVuLedLitOverlay(bounds = bounds, maxLed = maxLed, isGlowPass = false, glow = glow)
 
     // Bright glowing cyan needle with phone-tilt dynamic cast shadow beneath it
     val needleDeg = startDeg + needleLevel.coerceIn(0f, 1f) * sweepDeg
@@ -522,9 +603,9 @@ internal fun DrawScope.drawGoldWattsStereoVu(
     ballistics: StereoMeterBallistics? = null
 ) {
     val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
-    drawGoldWattsBackgroundAndHeader(stereo.isTrueStereo, isGlowPass)
-
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
+    drawGoldWattsBackgroundAndHeader(stereo.isTrueStereo, isGlowPass, slots.firstOrNull()?.bounds)
+
     slots.forEach { slot ->
         drawSingleGoldWattsMeter(
             bounds = slot.bounds,
@@ -532,6 +613,7 @@ internal fun DrawScope.drawGoldWattsStereoVu(
             needleLevel = slot.needleLevel,
             trailNeedleLevel = slot.trailNeedleLevel,
             channelDb = slot.channelDb,
+            maxLed = slot.maxLed,
             isGlowPass = isGlowPass,
             glow = glow,
             gravityX = gravityX,
@@ -543,21 +625,26 @@ internal fun DrawScope.drawGoldWattsStereoVu(
 
 internal fun DrawScope.drawGoldWattsBackgroundAndHeader(
     isTrueStereo: Boolean,
-    isGlowPass: Boolean
+    isGlowPass: Boolean,
+    firstSlotBounds: Rect? = null
 ) {
     if (isGlowPass) return
     drawRect(color = Color(0xFF140D04))
+    val refH = firstSlotBounds?.height ?: (min(size.width, size.height) * 0.45f)
     val modePaint = AnalogMeterPaints.goldMode
     modePaint.color = if (isTrueStereo) {
         android.graphics.Color.argb(235, 255, 214, 92)
     } else {
         android.graphics.Color.argb(215, 240, 198, 120)
     }
-    modePaint.textSize = (min(size.width, size.height) * 0.028f).coerceIn(14f, 22f)
+    modePaint.textSize = (refH * 0.046f).coerceIn(13f, 22f)
+    val headerY = firstSlotBounds?.let {
+        (it.top - modePaint.textSize * 0.65f).coerceIn(modePaint.textSize + 2f, it.top - 4f)
+    } ?: (size.height * 0.055f).coerceIn(20f, 34f)
     drawContext.canvas.nativeCanvas.drawText(
         if (isTrueStereo) "TRUE STEREO L/R • WATTS / dB (RMS)" else "Stereo • WATTS / dB (RMS)",
         size.width * 0.5f,
-        (size.height * 0.055f).coerceIn(20f, 34f),
+        headerY,
         modePaint
     )
 }
@@ -718,6 +805,9 @@ internal fun DrawScope.drawGoldWattsDialFaceOnly(bounds: Rect) {
         bounds.bottom - boxH * 0.09f,
         stampPaint
     )
+
+    // Unlit physical Max-VU red LED bezel on upper-right side (near 100W/+10dB max stop)
+    drawMaxVuLedHousing(bounds = bounds, isGold = true)
 }
 
 private fun DrawScope.drawSingleGoldWattsMeter(
@@ -726,6 +816,7 @@ private fun DrawScope.drawSingleGoldWattsMeter(
     needleLevel: Float,
     trailNeedleLevel: Float,
     channelDb: Float,
+    maxLed: Float,
     isGlowPass: Boolean,
     glow: Float,
     gravityX: Float = 0f,
@@ -751,10 +842,12 @@ private fun DrawScope.drawSingleGoldWattsMeter(
             size = Size(boxW, boxH),
             cornerRadius = corner
         )
+        drawMaxVuLedLitOverlay(bounds = bounds, maxLed = maxLed, isGlowPass = true, glow = glow)
         return
     }
 
     drawGoldWattsDialFaceOnly(bounds)
+    drawMaxVuLedLitOverlay(bounds = bounds, maxLed = maxLed, isGlowPass = false, glow = glow)
     val arcR = min(boxW * 0.46f, boxH * 0.78f).coerceAtLeast(36f)
     val pivot = Offset(bounds.center.x, bounds.bottom - boxH * 0.04f)
     val startDeg = 223f

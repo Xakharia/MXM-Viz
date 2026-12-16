@@ -39,13 +39,19 @@ enum class VisualizerStyle(
     GOLD_WATTS_VU(14, "Warm Watts Stereo VU", VisualizerCategory.RETRO, "Vintage golden-amber WATTS/dB stereo meters (stacked in portrait, side-by-side in landscape)"),
     VIDEO_BACKGROUND(15, "Video Background", VisualizerCategory.VIDEO, "Fullscreen seamless looped video background"),
     DEPTH_STAGE(16, "Depth Stage", VisualizerCategory.DEPTH, "OpenGL 3D depth-mapped particle & atmospheric material stage"),
-    GAUSSIAN_3D_SPLAT(17, "Gaussian 3D Splat", VisualizerCategory.DEPTH, "OpenGL 3D volumetric Gaussian splatting from album art depth");
+    GAUSSIAN_3D_SPLAT(17, "Gaussian 3D Splat", VisualizerCategory.DEPTH, "OpenGL 3D volumetric Gaussian splatting from album art depth"),
+    STEREO_NEON_DOTS(18, "Neon Dots Stereo", VisualizerCategory.RETRO, "Vertical tapered neon dot bars (Cyan Left, Amber Right)"),
+    STEREO_VFD_TAPE(19, "Tape Deck VFD", VisualizerCategory.RETRO, "Fluorescent ice-cyan & red -40 to +10 dB twin horizontal peak meter"),
+    STEREO_CONSOLE_GREEN(20, "Studio Console Bars", VisualizerCategory.RETRO, "Angled mixing console twin green micro-slat bars with dB scale");
 
     val isStereoMeter: Boolean
         get() = this == STEREO_LED_VERTICAL ||
             this == STEREO_LED_HORIZONTAL ||
             this == VFD_STEREO_VU ||
-            this == GOLD_WATTS_VU
+            this == GOLD_WATTS_VU ||
+            this == STEREO_NEON_DOTS ||
+            this == STEREO_VFD_TAPE ||
+            this == STEREO_CONSOLE_GREEN
 
     val isVideoBackground: Boolean
         get() = this == VIDEO_BACKGROUND
@@ -71,7 +77,9 @@ enum class VisualizerStyle(
 
     val supportsAlbumArtBackdrop: Boolean
         get() = !isVideoBackground && !isDepthStage && !isGaussianSplat &&
-            this != VFD_STEREO_VU && this != GOLD_WATTS_VU
+            this != VFD_STEREO_VU && this != GOLD_WATTS_VU &&
+            this != STEREO_NEON_DOTS && this != STEREO_VFD_TAPE &&
+            this != STEREO_CONSOLE_GREEN
 }
 
 @Immutable

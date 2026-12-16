@@ -97,10 +97,10 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas18UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas21UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(18, styles.size)
-        assertEquals(18, styles.map { it.index }.distinct().size)
+        assertEquals(21, styles.size)
+        assertEquals(21, styles.map { it.index }.distinct().size)
         assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[11])
         assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[12])
         assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[13])
@@ -108,8 +108,20 @@ class ExampleUnitTest {
         assertEquals(VisualizerStyle.VIDEO_BACKGROUND, styles[15])
         assertEquals(VisualizerStyle.DEPTH_STAGE, styles[16])
         assertEquals(VisualizerStyle.GAUSSIAN_3D_SPLAT, styles[17])
+        assertEquals(VisualizerStyle.STEREO_NEON_DOTS, styles[18])
+        assertEquals(VisualizerStyle.STEREO_VFD_TAPE, styles[19])
+        assertEquals(VisualizerStyle.STEREO_CONSOLE_GREEN, styles[20])
         assertEquals(VisualizerCategory.VIDEO, VisualizerStyle.VIDEO_BACKGROUND.category)
         assertEquals(VisualizerCategory.DEPTH, VisualizerStyle.DEPTH_STAGE.category)
+        assertEquals(VisualizerCategory.RETRO, VisualizerStyle.STEREO_NEON_DOTS.category)
+        assertEquals(VisualizerCategory.RETRO, VisualizerStyle.STEREO_VFD_TAPE.category)
+        assertEquals(VisualizerCategory.RETRO, VisualizerStyle.STEREO_CONSOLE_GREEN.category)
+        assertTrue(VisualizerStyle.STEREO_NEON_DOTS.isStereoMeter)
+        assertTrue(VisualizerStyle.STEREO_VFD_TAPE.isStereoMeter)
+        assertTrue(VisualizerStyle.STEREO_CONSOLE_GREEN.isStereoMeter)
+        assertFalse(VisualizerStyle.STEREO_NEON_DOTS.supportsAlbumArtBackdrop)
+        assertFalse(VisualizerStyle.STEREO_VFD_TAPE.supportsAlbumArtBackdrop)
+        assertFalse(VisualizerStyle.STEREO_CONSOLE_GREEN.supportsAlbumArtBackdrop)
         assertTrue(VisualizerStyle.VIDEO_BACKGROUND.isVideoBackground)
         assertTrue(VisualizerStyle.DEPTH_STAGE.isDepthStage)
         assertTrue(VisualizerStyle.GAUSSIAN_3D_SPLAT.isGaussianSplat)
@@ -135,13 +147,13 @@ class ExampleUnitTest {
         assertTrue(styles.none { it.name in removedNames })
 
         val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 14, 16), favoritesOnlyMode = false)
-        assertEquals(18, cfgAll.displayableStyles().size)
+        assertEquals(21, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
         assertEquals(listOf(2, 5, 14, 16), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(18, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(21, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test
@@ -1495,6 +1507,17 @@ class ExampleUnitTest {
             depthStrength = 1.0f
         )
         assertTrue(tallOnLandscape.first < tallOnLandscape.second)
+
+        // Stereo VU slots stay stacked in portrait and side-by-side in landscape while matching card proportions
+        val portraitSlots = StereoTiltMath.computeSlotBoundsList(1080f, 2340f)
+        val landscapeSlots = StereoTiltMath.computeSlotBoundsList(2340f, 1080f)
+        assertEquals(2, portraitSlots.size)
+        assertEquals(2, landscapeSlots.size)
+        assertTrue("Portrait stacks L above R", portraitSlots[0].first.top < portraitSlots[1].first.top)
+        assertTrue("Landscape places L beside R", landscapeSlots[0].first.left < landscapeSlots[1].first.left)
+        val portraitAspect = portraitSlots[0].first.width / portraitSlots[0].first.height
+        val landscapeAspect = landscapeSlots[0].first.width / landscapeSlots[0].first.height
+        assertEquals(portraitAspect, landscapeAspect, 0.02f)
     }
 
     @Test
@@ -1734,7 +1757,7 @@ class ExampleUnitTest {
         repeat(18) { rms60.stepRms(stepFrame, intensity = 1.0f, dtSec = 1f / 60f) }
         assertTrue("Settled VU needle should reach near target (${rms60.leftNeedle})", rms60.leftNeedle in 0.84f..0.95f)
 
-        // LED ballistics: fast attack, quick smooth fade on silence, and peak hold > 0
+        // LED ballistics: fast attack, very quick turn-off on volume drop, and peak hold > 0
         val led = StereoMeterBallistics()
         val atkRes = led.stepPeak(stepFrame, intensity = 1.0f, dtSec = 1f / 60f)
         assertTrue("LED attacks quickly toward 0.92 (${atkRes.left})", atkRes.left in 0.25f..0.55f)
@@ -1743,9 +1766,22 @@ class ExampleUnitTest {
         repeat(6) { led.stepPeak(stepFrame, intensity = 1.0f, dtSec = 1f / 60f) }
         val silence = AudioAnalysisFrame(leftDb = -60f, rightDb = -60f, isTrueStereo = true)
         val decay1 = led.stepPeak(silence, intensity = 1.0f, dtSec = 1f / 60f)
-        assertTrue("LED fades smoothly instead of instant zero drop (${decay1.left})", decay1.left in 0.55f..0.88f)
+        assertTrue("LED drops very quickly on silence (${decay1.left})", decay1.left in 0.40f..0.58f)
         // Peak hold remains above decaying bar while hold timer is active
         assertTrue("Peak hold stays pinned briefly (${decay1.leftPeak} >= ${decay1.left})", decay1.leftPeak >= decay1.left)
+        repeat(5) { led.stepPeak(silence, intensity = 1.0f, dtSec = 1f / 60f) }
+        assertTrue("LED nearly turns off within ~100ms of silence (${led.leftLed})", led.leftLed < 0.06f)
+
+        // Magnetic downward pull pulls settled VU needle down sharply without bottom bounce, and Red MAX LED tracks max deflection only
+        val maxFrame = AudioAnalysisFrame(leftRmsLevel = 0.99f, rightRmsLevel = 0.65f, isTrueStereo = true)
+        repeat(24) { rms60.stepRms(maxFrame, intensity = 1.0f, dtSec = 1f / 60f) }
+        assertTrue("Left max-VU red LED lights only when hitting max (${rms60.leftMaxLed})", rms60.leftMaxLed > 0.85f)
+        assertTrue("Right channel below max keeps red LED off (${rms60.rightMaxLed})", rms60.rightMaxLed < 0.05f)
+        val settledMax = rms60.leftNeedle
+        repeat(8) { rms60.stepRms(silence, intensity = 1.0f, dtSec = 1f / 60f) }
+        assertTrue("Magnetic downward pull drops needle rapidly (${rms60.leftNeedle} from $settledMax)", rms60.leftNeedle < settledMax * 0.25f)
+        assertTrue("Magnetic pull clamps cleanly at 0 without negative bounce (${rms60.leftNeedle})", rms60.leftNeedle >= 0f)
+        assertTrue("Max-VU red LED turns off very quickly on drop (${rms60.leftMaxLed})", rms60.leftMaxLed < 0.05f)
 
         // Glow pass + foreground pass within 0.5ms deduplicates cleanly
         val dt1 = led.resolveCanvasDtSec(100_000_000L)

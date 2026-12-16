@@ -153,6 +153,9 @@ fun resolveBigLyricColors(
     val styleSurfaceColor = when (config.activeStyle) {
         VisualizerStyle.GOLD_WATTS_VU -> Color(0xFFE0B437)
         VisualizerStyle.VFD_STEREO_VU -> Color(0xFF0A1014)
+        VisualizerStyle.STEREO_NEON_DOTS,
+        VisualizerStyle.STEREO_VFD_TAPE -> Color.Black
+        VisualizerStyle.STEREO_CONSOLE_GREEN -> Color(0xFF050706)
         else -> baseBg
     }
 

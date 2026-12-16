@@ -246,6 +246,10 @@ internal class StereoMeterBallistics {
         private set
     private var leftVel: Float = 0f
     private var rightVel: Float = 0f
+    var leftMaxLed: Float = 0f
+        private set
+    var rightMaxLed: Float = 0f
+        private set
     var leftRmsDbSmooth: Float = -60f
         private set
     var rightRmsDbSmooth: Float = -60f
@@ -270,6 +274,8 @@ internal class StereoMeterBallistics {
         rightTrailNeedle = 0f
         leftVel = 0f
         rightVel = 0f
+        leftMaxLed = 0f
+        rightMaxLed = 0f
         leftRmsDbSmooth = -60f
         rightRmsDbSmooth = -60f
         lastStepNs = 0L
@@ -319,32 +325,33 @@ internal class StereoMeterBallistics {
             else -> (rightRaw * 48f - 48f).coerceIn(-60f, 0f)
         }
 
+        // Crisp hardware LED response: instant attack and very quick turn-off when volume drops
         val dt = dtSec.coerceIn(0.001f, 0.08f)
-        val atk = 1f - kotlin.math.exp(-30f * dt)
-        val rel = 1f - kotlin.math.exp(-12.5f * dt)
-        val dbAlpha = 1f - kotlin.math.exp(-14f * dt)
+        val atk = 1f - kotlin.math.exp(-36f * dt)
+        val rel = 1f - kotlin.math.exp(-36f * dt)
+        val dbAlpha = 1f - kotlin.math.exp(-22f * dt)
 
         leftLed = (leftLed + (leftRaw - leftLed) * (if (leftRaw >= leftLed) atk else rel)).coerceIn(0f, 1f)
         rightLed = (rightLed + (rightRaw - rightLed) * (if (rightRaw >= rightLed) atk else rel)).coerceIn(0f, 1f)
-        if (leftLed < 0.002f && leftRaw == 0f) leftLed = 0f
-        if (rightLed < 0.002f && rightRaw == 0f) rightLed = 0f
+        if (leftRaw < leftLed && leftLed < 0.015f) leftLed = 0f
+        if (rightRaw < rightLed && rightLed < 0.015f) rightLed = 0f
 
         if (leftRaw >= leftPeakHold) {
             leftPeakHold = leftRaw
-            leftHoldTimerSec = 0.16f
+            leftHoldTimerSec = 0.09f
         } else if (leftHoldTimerSec > 0f) {
             leftHoldTimerSec = (leftHoldTimerSec - dt).coerceAtLeast(0f)
         } else {
-            leftPeakHold = (leftPeakHold - 0.72f * dt).coerceAtLeast(leftLed).coerceIn(0f, 1f)
+            leftPeakHold = (leftPeakHold - 1.75f * dt).coerceAtLeast(leftLed).coerceIn(0f, 1f)
         }
 
         if (rightRaw >= rightPeakHold) {
             rightPeakHold = rightRaw
-            rightHoldTimerSec = 0.16f
+            rightHoldTimerSec = 0.09f
         } else if (rightHoldTimerSec > 0f) {
             rightHoldTimerSec = (rightHoldTimerSec - dt).coerceAtLeast(0f)
         } else {
-            rightPeakHold = (rightPeakHold - 0.72f * dt).coerceAtLeast(rightLed).coerceIn(0f, 1f)
+            rightPeakHold = (rightPeakHold - 1.75f * dt).coerceAtLeast(rightLed).coerceIn(0f, 1f)
         }
 
         leftPeakDbSmooth = (leftPeakDbSmooth + (leftDbRaw - leftPeakDbSmooth) * dbAlpha).coerceIn(-60f, 0f)
@@ -361,7 +368,9 @@ internal class StereoMeterBallistics {
             rightTrailNeedle = rightLed,
             leftDb = leftPeakDbSmooth,
             rightDb = rightPeakDbSmooth,
-            isTrueStereo = frame.isTrueStereo
+            isTrueStereo = frame.isTrueStereo,
+            leftMaxLed = if (leftRaw >= 0.95f || leftLed >= 0.95f) 1f else 0f,
+            rightMaxLed = if (rightRaw >= 0.95f || rightLed >= 0.95f) 1f else 0f
         ).also { lastPeakLevels = it }
     }
 
@@ -390,21 +399,33 @@ internal class StereoMeterBallistics {
             else -> (rightRaw * 48f - 48f).coerceIn(-60f, 0f)
         }
 
-        // Critically/near-critically damped 2nd-order hardware VU galvanometer ballistics
-        // integrated with small fixed sub-steps so swings are silky and FPS-independent.
+        // Asymmetric galvanometer ballistics: silky upward swing, strong downward magnetic pull
         val totalDt = dtSec.coerceIn(0.001f, 0.08f)
-        val omega = 13.5f
-        val zeta = 0.92f
-        val stiffness = omega * omega
-        val damping = 2f * zeta * omega
-        val trailRate = 24f
+        val omegaUp = 14.5f
+        val zetaUp = 0.92f
+        val stiffnessUp = omegaUp * omegaUp
+        val dampingUp = 2f * zetaUp * omegaUp
+
+        val omegaDown = 30.0f
+        val zetaDown = 0.96f
+        val stiffnessDown = omegaDown * omegaDown
+        val dampingDown = 2f * zetaDown * omegaDown
 
         var rem = totalDt
         while (rem > 0f) {
             val h = kotlin.math.min(rem, 0.004f)
-            val accelL = stiffness * (leftRaw - leftNeedle) - damping * leftVel
+            val errL = leftRaw - leftNeedle
+            val accelL = if (errL < -0.002f) {
+                stiffnessDown * errL - dampingDown * leftVel - 4.5f
+            } else {
+                stiffnessUp * errL - dampingUp * leftVel
+            }
             leftVel += accelL * h
             leftNeedle += leftVel * h
+            if (errL < 0f && leftNeedle < leftRaw && leftRaw > 0f) {
+                leftNeedle = leftRaw
+                if (leftVel < 0f) leftVel *= 0.25f
+            }
             if (leftNeedle < 0f) {
                 leftNeedle = 0f
                 if (leftVel < 0f) leftVel = 0f
@@ -413,9 +434,18 @@ internal class StereoMeterBallistics {
                 if (leftVel > 0f) leftVel = 0f
             }
 
-            val accelR = stiffness * (rightRaw - rightNeedle) - damping * rightVel
+            val errR = rightRaw - rightNeedle
+            val accelR = if (errR < -0.002f) {
+                stiffnessDown * errR - dampingDown * rightVel - 4.5f
+            } else {
+                stiffnessUp * errR - dampingUp * rightVel
+            }
             rightVel += accelR * h
             rightNeedle += rightVel * h
+            if (errR < 0f && rightNeedle < rightRaw && rightRaw > 0f) {
+                rightNeedle = rightRaw
+                if (rightVel < 0f) rightVel *= 0.25f
+            }
             if (rightNeedle < 0f) {
                 rightNeedle = 0f
                 if (rightVel < 0f) rightVel = 0f
@@ -424,13 +454,21 @@ internal class StereoMeterBallistics {
                 if (rightVel > 0f) rightVel = 0f
             }
 
-            val tAlpha = 1f - kotlin.math.exp(-trailRate * h)
-            leftTrailNeedle = (leftTrailNeedle + (leftNeedle - leftTrailNeedle) * tAlpha).coerceIn(0f, 1f)
-            rightTrailNeedle = (rightTrailNeedle + (rightNeedle - rightTrailNeedle) * tAlpha).coerceIn(0f, 1f)
+            val tRateL = if (errL < 0f) 40f else 24f
+            val tRateR = if (errR < 0f) 40f else 24f
+            leftTrailNeedle = (leftTrailNeedle + (leftNeedle - leftTrailNeedle) * (1f - kotlin.math.exp(-tRateL * h))).coerceIn(0f, 1f)
+            rightTrailNeedle = (rightTrailNeedle + (rightNeedle - rightTrailNeedle) * (1f - kotlin.math.exp(-tRateR * h))).coerceIn(0f, 1f)
             rem -= h
         }
 
-        val dbAlpha = 1f - kotlin.math.exp(-10.5f * totalDt)
+        // Red max-VU indicator illuminates only when hitting max deflection and turns off very quickly
+        val leftAtMax = leftNeedle >= 0.94f || leftRaw >= 0.96f
+        val rightAtMax = rightNeedle >= 0.94f || rightRaw >= 0.96f
+        val maxOffDecay = kotlin.math.exp(-36f * totalDt)
+        leftMaxLed = if (leftAtMax) 1f else (leftMaxLed * maxOffDecay).let { if (it < 0.04f) 0f else it }
+        rightMaxLed = if (rightAtMax) 1f else (rightMaxLed * maxOffDecay).let { if (it < 0.04f) 0f else it }
+
+        val dbAlpha = 1f - kotlin.math.exp(-16f * totalDt)
         leftRmsDbSmooth = (leftRmsDbSmooth + (leftDbRaw - leftRmsDbSmooth) * dbAlpha).coerceIn(-60f, 0f)
         rightRmsDbSmooth = (rightRmsDbSmooth + (rightDbRaw - rightRmsDbSmooth) * dbAlpha).coerceIn(-60f, 0f)
 
@@ -445,7 +483,9 @@ internal class StereoMeterBallistics {
             rightTrailNeedle = rightTrailNeedle,
             leftDb = leftRmsDbSmooth,
             rightDb = rightRmsDbSmooth,
-            isTrueStereo = frame.isTrueStereo
+            isTrueStereo = frame.isTrueStereo,
+            leftMaxLed = leftMaxLed,
+            rightMaxLed = rightMaxLed
         ).also { lastRmsLevels = it }
     }
 }
@@ -503,10 +543,10 @@ internal fun updateStereoPeakState(
 
     val dt = dtSec.coerceIn(0.001f, 0.08f)
     if (!isGlowPass) {
-        peaks[64] = if (leftRaw >= peaks[64]) leftRaw else (peaks[64] - 0.85f * dt).coerceAtLeast(leftRaw)
-        peaks[65] = if (rightRaw >= peaks[65]) rightRaw else (peaks[65] - 0.85f * dt).coerceAtLeast(rightRaw)
-        val atk = 1f - kotlin.math.exp(-30f * dt)
-        val rel = 1f - kotlin.math.exp(-12.5f * dt)
+        peaks[64] = if (leftRaw >= peaks[64]) leftRaw else (peaks[64] - 1.75f * dt).coerceAtLeast(leftRaw)
+        peaks[65] = if (rightRaw >= peaks[65]) rightRaw else (peaks[65] - 1.75f * dt).coerceAtLeast(rightRaw)
+        val atk = 1f - kotlin.math.exp(-36f * dt)
+        val rel = 1f - kotlin.math.exp(-36f * dt)
         peaks[66] = (peaks[66] + (leftRaw - peaks[66]) * (if (leftRaw >= peaks[66]) atk else rel)).coerceIn(0f, 1f)
         peaks[67] = (peaks[67] + (rightRaw - peaks[67]) * (if (rightRaw >= peaks[67]) atk else rel)).coerceIn(0f, 1f)
     }
@@ -525,7 +565,9 @@ internal fun updateStereoPeakState(
         rightTrailNeedle = smoothR,
         leftDb = leftDbAdjusted,
         rightDb = rightDbAdjusted,
-        isTrueStereo = frame.isTrueStereo
+        isTrueStereo = frame.isTrueStereo,
+        leftMaxLed = if (leftRaw >= 0.95f || smoothL >= 0.95f) 1f else 0f,
+        rightMaxLed = if (rightRaw >= 0.95f || smoothR >= 0.95f) 1f else 0f
     )
 }
 
@@ -576,15 +618,17 @@ internal fun updateStereoRmsState(
             rightTrailNeedle = rightRaw,
             leftDb = leftDbAdjusted,
             rightDb = rightDbAdjusted,
-            isTrueStereo = frame.isTrueStereo
+            isTrueStereo = frame.isTrueStereo,
+            leftMaxLed = if (leftRaw >= 0.94f) 1f else 0f,
+            rightMaxLed = if (rightRaw >= 0.94f) 1f else 0f
         )
     }
 
     val dt = dtSec.coerceIn(0.001f, 0.08f)
     if (!isGlowPass) {
-        // dt-independent smooth VU tracking fallback when no persistent ballistics instance is supplied
-        val lCoeff = 1f - kotlin.math.exp(-(if (leftRaw >= peaks[66]) 12f else 9.5f) * dt)
-        val rCoeff = 1f - kotlin.math.exp(-(if (rightRaw >= peaks[67]) 12f else 9.5f) * dt)
+        // dt-independent asymmetric VU tracking fallback when no persistent ballistics instance is supplied
+        val lCoeff = 1f - kotlin.math.exp(-(if (leftRaw >= peaks[66]) 13f else 28f) * dt)
+        val rCoeff = 1f - kotlin.math.exp(-(if (rightRaw >= peaks[67]) 13f else 28f) * dt)
         peaks[66] = (peaks[66] + (leftRaw - peaks[66]) * lCoeff).coerceIn(0f, 1f)
         peaks[67] = (peaks[67] + (rightRaw - peaks[67]) * rCoeff).coerceIn(0f, 1f)
     }
@@ -603,7 +647,9 @@ internal fun updateStereoRmsState(
         rightTrailNeedle = smoothRight,
         leftDb = leftDbAdjusted,
         rightDb = rightDbAdjusted,
-        isTrueStereo = frame.isTrueStereo
+        isTrueStereo = frame.isTrueStereo,
+        leftMaxLed = if (leftRaw >= 0.96f || smoothLeft >= 0.94f) 1f else 0f,
+        rightMaxLed = if (rightRaw >= 0.96f || smoothRight >= 0.94f) 1f else 0f
     )
 }
 
@@ -618,7 +664,9 @@ internal data class StereoLevels(
     val rightTrailNeedle: Float = rightNeedle,
     val leftDb: Float,
     val rightDb: Float,
-    val isTrueStereo: Boolean
+    val isTrueStereo: Boolean,
+    val leftMaxLed: Float = if (leftNeedle >= 0.94f) 1f else 0f,
+    val rightMaxLed: Float = if (rightNeedle >= 0.94f) 1f else 0f
 )
 
 internal fun formatDbReadout(db: Float): String {
@@ -778,17 +826,16 @@ internal fun DrawScope.drawStereoLedVertical(
                 lerp(blueDeep, blueBright, s / redLedStart.toFloat().coerceAtLeast(1f))
             }
             val offColor = if (isRedZone) redOff else blueOff
-            val drawColor = if (isGlowPass) {
-                activeColor.copy(alpha = (ledBright * (0.65f + glow * 0.35f)).coerceIn(0f, 1f))
-            } else {
-                lerp(offColor, activeColor, ledBright)
-            }
-
-            drawRoundRect(
-                color = drawColor,
+            drawTexturedHardwareLedSegment(
                 topLeft = Offset(x, y),
-                size = Size(colWidth, segHeight),
-                cornerRadius = corner
+                segSize = Size(colWidth, segHeight),
+                corner = corner,
+                activeColor = activeColor,
+                offColor = offColor,
+                ledBright = ledBright,
+                glow = glow,
+                isGlowPass = isGlowPass,
+                horizontalMesh = false
             )
         }
 
@@ -940,17 +987,16 @@ internal fun DrawScope.drawStereoLedHorizontal(
                 lerp(blueDeep, blueBright, s / redLedStart.toFloat().coerceAtLeast(1f))
             }
             val offColor = if (isRedZone) redOff else blueOff
-            val drawColor = if (isGlowPass) {
-                activeColor.copy(alpha = (ledBright * (0.65f + glow * 0.35f)).coerceIn(0f, 1f))
-            } else {
-                lerp(offColor, activeColor, ledBright)
-            }
-
-            drawRoundRect(
-                color = drawColor,
+            drawTexturedHardwareLedSegment(
                 topLeft = Offset(x, y),
-                size = Size(segWidth, rowHeight),
-                cornerRadius = corner
+                segSize = Size(segWidth, rowHeight),
+                corner = corner,
+                activeColor = activeColor,
+                offColor = offColor,
+                ledBright = ledBright,
+                glow = glow,
+                isGlowPass = isGlowPass,
+                horizontalMesh = true
             )
         }
 
@@ -980,4 +1026,95 @@ internal fun DrawScope.drawStereoLedHorizontal(
         }
     }
 }
+
+/**
+ * Renders a natural VFD/LED hardware diffuser cell with recessed pocket, warm luminous inner core,
+ * edge roll-off, and subtle phosphor micro-grid texture matching real hardware indicators.
+ */
+internal fun DrawScope.drawTexturedHardwareLedSegment(
+    topLeft: Offset,
+    segSize: Size,
+    corner: CornerRadius,
+    activeColor: Color,
+    offColor: Color,
+    ledBright: Float,
+    glow: Float,
+    isGlowPass: Boolean,
+    horizontalMesh: Boolean = false
+) {
+    val bright = ledBright.coerceIn(0f, 1f)
+    if (isGlowPass) {
+        if (bright <= 0.04f) return
+        drawRoundRect(
+            color = activeColor.copy(alpha = (bright * (0.68f + glow * 0.32f)).coerceIn(0f, 1f)),
+            topLeft = topLeft,
+            size = segSize,
+            cornerRadius = corner
+        )
+        return
+    }
+
+    // Recessed unlit lens pocket + base tint
+    val cellBg = lerp(offColor, activeColor, bright)
+    drawRoundRect(
+        color = cellBg,
+        topLeft = topLeft,
+        size = segSize,
+        cornerRadius = corner
+    )
+
+    // Translucent glass edge housing shadow so each lens has physical depth
+    drawRoundRect(
+        color = Color.Black.copy(alpha = if (bright > 0.2f) 0.24f else 0.40f),
+        topLeft = topLeft,
+        size = segSize,
+        cornerRadius = corner,
+        style = Stroke(width = (min(segSize.width, segSize.height) * 0.09f).coerceIn(1f, 2.5f))
+    )
+
+    // White-hot diffused phosphor inner core
+    val center = Offset(topLeft.x + segSize.width * 0.5f, topLeft.y + segSize.height * 0.5f)
+    if (bright > 0.05f) {
+        val coreColor = lerp(activeColor, Color.White, 0.58f * bright)
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    coreColor.copy(alpha = (0.85f * bright).coerceIn(0f, 1f)),
+                    activeColor.copy(alpha = (0.35f * bright).coerceIn(0f, 1f)),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = maxOf(segSize.width, segSize.height) * 0.58f
+            ),
+            topLeft = topLeft,
+            size = segSize,
+            cornerRadius = corner
+        )
+    }
+
+    // Subtle VFD/LED micro-grid phosphor texture lines across the diffuser window
+    val gridAlpha = 0.14f + 0.10f * bright
+    val gridCol = Color.Black.copy(alpha = gridAlpha)
+    val rows = if (horizontalMesh) 3 else 2
+    val cols = if (horizontalMesh) 2 else 4
+    for (r in 1..rows) {
+        val ly = topLeft.y + segSize.height * (r / (rows + 1f))
+        drawLine(
+            color = gridCol,
+            start = Offset(topLeft.x + 1.5f, ly),
+            end = Offset(topLeft.x + segSize.width - 1.5f, ly),
+            strokeWidth = 1f
+        )
+    }
+    for (c in 1..cols) {
+        val lx = topLeft.x + segSize.width * (c / (cols + 1f))
+        drawLine(
+            color = gridCol,
+            start = Offset(lx, topLeft.y + 1.5f),
+            end = Offset(lx, topLeft.y + segSize.height - 1.5f),
+            strokeWidth = 1f
+        )
+    }
+}
+
 

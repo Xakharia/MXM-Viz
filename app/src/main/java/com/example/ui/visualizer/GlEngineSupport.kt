@@ -33,7 +33,10 @@ object GlEngineRouting {
         VisualizerStyle.VFD_STEREO_VU,
         VisualizerStyle.GOLD_WATTS_VU,
         VisualizerStyle.DEPTH_STAGE,
-        VisualizerStyle.GAUSSIAN_3D_SPLAT
+        VisualizerStyle.GAUSSIAN_3D_SPLAT,
+        VisualizerStyle.STEREO_NEON_DOTS,
+        VisualizerStyle.STEREO_VFD_TAPE,
+        VisualizerStyle.STEREO_CONSOLE_GREEN
     )
 
     private val portedStyles: MutableSet<VisualizerStyle> =

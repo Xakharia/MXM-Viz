@@ -105,6 +105,9 @@ fun UnifiedGlVisualizerSurface(
     val bgColor = when {
         config.activeStyle == VisualizerStyle.VFD_STEREO_VU -> Color(0xFF0A0D0E)
         config.activeStyle == VisualizerStyle.GOLD_WATTS_VU -> Color(0xFF140D04)
+        config.activeStyle == VisualizerStyle.STEREO_NEON_DOTS ||
+            config.activeStyle == VisualizerStyle.STEREO_VFD_TAPE -> Color.Black
+        config.activeStyle == VisualizerStyle.STEREO_CONSOLE_GREEN -> Color(0xFF050706)
         config.useOledBlackBg || config.activeStyle.isVideoBackground -> Color.Black
         else -> Color(config.backgroundHex)
     }
@@ -431,6 +434,11 @@ private class UnifiedGlRenderThread(
     private var cachedDialH = -1
     private var cachedDialTrueStereo: Boolean? = null
 
+    private var stereoOverlayTexId = 0
+    private var cachedOverlayStyle: VisualizerStyle? = null
+    private var cachedOverlayW = -1
+    private var cachedOverlayH = -1
+
     private var stereoReadoutTexId = 0
     private var readoutBitmap: Bitmap? = null
     private var readoutCanvas: AndroidCanvas? = null
@@ -463,6 +471,8 @@ private class UnifiedGlRenderThread(
     private var snRightNeedleLoc = -1
     private var snLeftTrailNeedleLoc = -1
     private var snRightTrailNeedleLoc = -1
+    private var snLeftMaxLedLoc = -1
+    private var snRightMaxLedLoc = -1
     private var snShadowOffLoc = -1
     private var snPortraitLoc = -1
     private var snGlowLoc = -1
@@ -612,6 +622,7 @@ private class UnifiedGlRenderThread(
 
         albumTextureId = GlUtils.createTexture2D()
         stereoDialTexId = GlUtils.createTexture2D(GLES20.GL_LINEAR)
+        stereoOverlayTexId = GlUtils.createTexture2D(GLES20.GL_LINEAR)
         stereoReadoutTexId = GlUtils.createTexture2D(GLES20.GL_LINEAR)
         readoutBitmap = Bitmap.createBitmap(READOUT_ATLAS_W, READOUT_ATLAS_H, Bitmap.Config.ARGB_8888).also { bmp ->
             readoutCanvas = AndroidCanvas(bmp)
@@ -702,6 +713,8 @@ private class UnifiedGlRenderThread(
             snRightNeedleLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uRightNeedle")
             snLeftTrailNeedleLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uLeftTrailNeedle")
             snRightTrailNeedleLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uRightTrailNeedle")
+            snLeftMaxLedLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uLeftMaxLed")
+            snRightMaxLedLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uRightMaxLed")
             snShadowOffLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uShadowOffset")
             snPortraitLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uIsPortrait")
             snGlowLoc = GLES20.glGetUniformLocation(stereoNeedleProgramId, "uGlow")
@@ -892,6 +905,42 @@ private class UnifiedGlRenderThread(
             )
             GlUtils.drawTexturedQuad(quadVboId, stPosLoc, quadVaoId)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+
+            // Crisp cached static channel labels & dB scale overlay for new stereo meter styles 18..20
+            if (style == VisualizerStyle.STEREO_NEON_DOTS ||
+                style == VisualizerStyle.STEREO_VFD_TAPE ||
+                style == VisualizerStyle.STEREO_CONSOLE_GREEN
+            ) {
+                if (cachedOverlayStyle != style || cachedOverlayW != w || cachedOverlayH != h) {
+                    val overlayBmp = StereoReferenceOverlayRasterizer.rasterizeOverlayBitmap(
+                        style = style,
+                        widthPx = w,
+                        heightPx = h,
+                        densityScale = snap.densityScale
+                    )
+                    GlUtils.uploadBitmapToTexture(stereoOverlayTexId, overlayBmp)
+                    overlayBmp.recycle()
+                    cachedOverlayStyle = style
+                    cachedOverlayW = w
+                    cachedOverlayH = h
+                }
+                val parallaxScale = when {
+                    !stereo3d -> 0f
+                    style == VisualizerStyle.STEREO_CONSOLE_GREEN -> 0.014f
+                    else -> 0.025f
+                }
+                val offX = -yawRad * parallaxScale
+                val offY = -pitchRad * parallaxScale
+                GLES20.glUseProgram(blitProgramId)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stereoOverlayTexId)
+                GLES20.glUniform1i(blitTexLoc, 0)
+                GLES20.glUniform1f(blitAlphaLoc, 1.0f)
+                GLES20.glUniform2f(blitScaleLoc, 1.0f, 1.0f)
+                GLES20.glUniform2f(blitOffsetLoc, offX, offY)
+                GlUtils.drawTexturedQuad(quadVboId, blitPosLoc, quadVaoId)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            }
         }
 
         val bloomStrength = if (style.supportsGlowBlur) {
@@ -998,6 +1047,8 @@ private class UnifiedGlRenderThread(
         GLES20.glUniform1f(snRightNeedleLoc, stereoRms.rightNeedle)
         GLES20.glUniform1f(snLeftTrailNeedleLoc, stereoRms.leftTrailNeedle)
         GLES20.glUniform1f(snRightTrailNeedleLoc, stereoRms.rightTrailNeedle)
+        if (snLeftMaxLedLoc >= 0) GLES20.glUniform1f(snLeftMaxLedLoc, stereoRms.leftMaxLed)
+        if (snRightMaxLedLoc >= 0) GLES20.glUniform1f(snRightMaxLedLoc, stereoRms.rightMaxLed)
         GLES20.glUniform2f(snShadowOffLoc, shadowOffX, shadowOffY)
         GLES20.glUniform1f(snPortraitLoc, if (h > w) 1f else 0f)
         GLES20.glUniform1f(snGlowLoc, snap.config.glowBlur.coerceIn(0f, 1f))
@@ -1047,8 +1098,8 @@ private class UnifiedGlRenderThread(
             GLES20.glUniform1i(srTexLoc, 0)
 
             fun drawSlotReadoutQuad(bounds: androidx.compose.ui.geometry.Rect, vTop: Float, vBottom: Float) {
-                val quadW = bounds.width * 0.48f
-                val quadH = (bounds.height * 0.14f).coerceIn(22f, 52f)
+                val quadW = bounds.width * 0.44f
+                val quadH = bounds.height * 0.115f
                 val leftPx = bounds.left + bounds.width * 0.035f
                 val rightPx = leftPx + quadW
                 val bottomPx = bounds.bottom - bounds.height * 0.045f
@@ -1080,7 +1131,7 @@ private class UnifiedGlRenderThread(
             GLES20.glDeleteBuffers(1, intArrayOf(quadVboId), 0)
             quadVboId = 0
         }
-        val texs = intArrayOf(albumTextureId, audioTextureId, stereoDialTexId, stereoReadoutTexId)
+        val texs = intArrayOf(albumTextureId, audioTextureId, stereoDialTexId, stereoOverlayTexId, stereoReadoutTexId)
             .filter { it != 0 }
             .toIntArray()
         if (texs.isNotEmpty()) {
@@ -1089,7 +1140,10 @@ private class UnifiedGlRenderThread(
         albumTextureId = 0
         audioTextureId = 0
         stereoDialTexId = 0
+        stereoOverlayTexId = 0
         stereoReadoutTexId = 0
+        cachedOverlayStyle = null
+        cachedDialStyle = null
 
         readoutBitmap?.recycle()
         readoutBitmap = null

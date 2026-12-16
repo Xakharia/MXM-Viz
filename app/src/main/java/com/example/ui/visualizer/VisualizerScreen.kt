@@ -401,10 +401,7 @@ fun VisualizerScreen(
                         .height(270.dp)
                 )
 
-                val isStereoStyle = config.activeStyle == VisualizerStyle.STEREO_LED_VERTICAL ||
-                    config.activeStyle == VisualizerStyle.STEREO_LED_HORIZONTAL ||
-                    config.activeStyle == VisualizerStyle.VFD_STEREO_VU ||
-                    config.activeStyle == VisualizerStyle.GOLD_WATTS_VU
+                val isStereoStyle = config.activeStyle.isStereoMeter
                 if (isStereoStyle &&
                     activeSource == AudioInputSource.EXTERNAL_SESSION &&
                     !dismissedStereoCapturePrompt &&

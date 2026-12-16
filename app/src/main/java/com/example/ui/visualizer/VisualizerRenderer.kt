@@ -522,6 +522,42 @@ internal fun DrawScope.renderVisualizerFrame(
             dtSec = dtSec,
             ballistics = stereoBallistics
         )
+        VisualizerStyle.STEREO_NEON_DOTS -> drawStereoNeonDots(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = config.stereo3dDepthEnabled,
+            dtSec = dtSec,
+            ballistics = stereoBallistics
+        )
+        VisualizerStyle.STEREO_VFD_TAPE -> drawStereoVfdTapeDeck(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = config.stereo3dDepthEnabled,
+            dtSec = dtSec,
+            ballistics = stereoBallistics
+        )
+        VisualizerStyle.STEREO_CONSOLE_GREEN -> drawStereoConsoleGreen(
+            frame = frame,
+            peaks = peaks,
+            intensity = intensity,
+            isGlowPass = isGlowPass,
+            glow = glow,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            stereo3dEnabled = config.stereo3dDepthEnabled,
+            dtSec = dtSec,
+            ballistics = stereoBallistics
+        )
         VisualizerStyle.VIDEO_BACKGROUND -> Unit
         VisualizerStyle.DEPTH_STAGE -> Unit
         VisualizerStyle.GAUSSIAN_3D_SPLAT -> Unit

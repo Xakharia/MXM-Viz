@@ -93,6 +93,8 @@ internal object UnifiedGlShaders {
         uniform float uRightNeedle;
         uniform float uLeftTrailNeedle;
         uniform float uRightTrailNeedle;
+        uniform float uLeftMaxLed;
+        uniform float uRightMaxLed;
         uniform vec2 uShadowOffset;
         uniform float uIsPortrait;
         uniform float uGlow;
@@ -106,14 +108,14 @@ internal object UnifiedGlShaders {
             return length(pa - ba * h);
         }
 
-        vec4 evalMeterOverlay(vec2 uv, vec4 bnd, float needleNorm, float trailNorm, float aspect) {
+        vec4 evalMeterOverlay(vec2 uv, vec4 bnd, float needleNorm, float trailNorm, float maxLed, float aspect) {
             float boxW = max(0.05, bnd.z - bnd.x);
             float boxH = max(0.05, bnd.w - bnd.y);
             if (uv.x < bnd.x || uv.x > bnd.z || uv.y < bnd.y || uv.y > bnd.w) {
                 return vec4(0.0);
             }
 
-            float arcR = min(boxW * aspect * 0.45, boxH * (uIsGold > 0.5 ? 0.78 : 0.72));
+            float arcR = min(boxW * aspect * (uIsGold > 0.5 ? 0.46 : 0.44), boxH * (uIsGold > 0.5 ? 0.78 : 0.72));
             vec2 pivotPx = vec2(
                 (bnd.x + bnd.z) * 0.5 * aspect,
                 bnd.w - boxH * (uIsGold > 0.5 ? 0.04 : 0.16)
@@ -128,7 +130,7 @@ internal object UnifiedGlShaders {
             vec2 dir = vec2(cos(rad), sin(rad));
 
             vec2 nStart = pivotPx + dir * (arcR * 0.14);
-            vec2 nTip = pivotPx + dir * (arcR * 1.06);
+            vec2 nTip = pivotPx + dir * (arcR * 1.07);
             vec2 shOff = vec2(uShadowOffset.x * aspect, -uShadowOffset.y);
 
             float dShadow = sdSegment(p, nStart + shOff, nTip + shOff);
@@ -141,6 +143,20 @@ internal object UnifiedGlShaders {
 
             vec4 outCol = vec4(0.0, 0.0, 0.0, shAlpha);
 
+            // Red Max-VU indicator jewel on right side (only illuminated at max deflection)
+            if (maxLed > 0.04) {
+                vec2 ledCenter = vec2((bnd.x + boxW * 0.895) * aspect, bnd.y + boxH * 0.165);
+                float ledR = clamp(min(boxW * aspect, boxH) * 0.034, 0.008, 0.06);
+                float dLed = length(p - ledCenter);
+                float jewelMask = (1.0 - smoothstep(ledR * 0.75, ledR * 1.08, dLed)) * maxLed;
+                float coreMaskLed = exp(-dLed * dLed / max(1e-6, ledR * ledR * 0.42)) * maxLed;
+                float ledHalo = exp(-dLed * dLed / max(1e-5, ledR * ledR * 3.8)) * (0.52 + uGlow * 0.42) * maxLed;
+                vec3 ledRgb = mix(vec3(1.0, 0.14, 0.10), vec3(1.0, 0.90, 0.88), coreMaskLed * 0.85);
+                float ledAlpha = clamp(max(jewelMask, ledHalo), 0.0, 1.0);
+                outCol.rgb = mix(outCol.rgb, ledRgb, ledAlpha);
+                outCol.a = max(outCol.a, ledAlpha);
+            }
+
             // Subtle swept motion trail behind fast-moving volume hands
             float trailSpan = abs(nNorm - tNorm);
             if (trailSpan > 0.004) {
@@ -150,7 +166,7 @@ internal object UnifiedGlShaders {
                     float trRad = radians(startDeg + mix(tNorm, nNorm, f) * sweepDeg);
                     vec2 trDir = vec2(cos(trRad), sin(trRad));
                     vec2 trA = pivotPx + trDir * (arcR * 0.16);
-                    vec2 trB = pivotPx + trDir * (arcR * 1.04);
+                    vec2 trB = pivotPx + trDir * (arcR * 1.05);
                     float dTr = sdSegment(p, trA, trB);
                     float mTr = 1.0 - smoothstep(pxScale * 0.55, pxScale * 1.35, dTr);
                     trailAcc = max(trailAcc, mTr * f * f);
@@ -203,8 +219,8 @@ internal object UnifiedGlShaders {
 
         void main() {
             float aspect = max(0.3, uResolution.x / max(1.0, uResolution.y));
-            vec4 c1 = evalMeterOverlay(vUv, uPrimaryBounds, uLeftNeedle, uLeftTrailNeedle, aspect);
-            vec4 c2 = evalMeterOverlay(vUv, uSecondaryBounds, uRightNeedle, uRightTrailNeedle, aspect);
+            vec4 c1 = evalMeterOverlay(vUv, uPrimaryBounds, uLeftNeedle, uLeftTrailNeedle, uLeftMaxLed, aspect);
+            vec4 c2 = evalMeterOverlay(vUv, uSecondaryBounds, uRightNeedle, uRightTrailNeedle, uRightMaxLed, aspect);
             vec4 res = c1.a >= c2.a ? c1 : c2;
             if (res.a < 0.01) discard;
             fragColor = res;
@@ -601,9 +617,14 @@ internal object UnifiedGlShaders {
                                     bool isRed = sid >= 14.0;
                                     vec3 ac = isRed ? redBright : mix(blueDeep, blueBright, sid / 14.0);
                                     vec3 dimCol = (isRed ? vec3(0.28, 0.05, 0.09) : vec3(0.05, 0.14, 0.27)) * 0.55;
-                                    col = mix(dimCol, ac, litWeight);
+                                    vec2 cellUv = vec2(bp.x / max(0.001, colW * 0.48), (fract(normY * segs) - 0.5) / 0.34);
+                                    float mesh = 0.85 + 0.15 * cos(cellUv.x * PI * 4.0) * cos(cellUv.y * PI * 2.0);
+                                    float lensCore = exp(-dot(cellUv, cellUv) * 1.9);
+                                    float rimDark = 1.0 - smoothstep(0.74, 1.0, max(abs(cellUv.x), abs(cellUv.y))) * 0.35;
+                                    vec3 litRgb = mix(ac, vec3(1.0), lensCore * 0.54) * mesh * rimDark;
+                                    col = mix(dimCol * mesh * rimDark, litRgb, litWeight);
                                     if (litWeight > 0.04) {
-                                        col += ac * (0.25 + uGlow * 0.35) * uStereo3d * litWeight;
+                                        col += ac * (0.26 + uGlow * 0.36) * max(uStereo3d, 0.45) * litWeight;
                                     }
                                     alpha = 0.98;
                                 }
@@ -611,7 +632,7 @@ internal object UnifiedGlShaders {
                         }
                     }
                 } else if (uStyleIndex == 12) {
-                    // 12: Stereo LED Horizontal (with 3D depth parallax & tilting drop shadows)
+                    // 12: Stereo LED Horizontal (with natural LED lens texture & 3D depth parallax)
                     vec2 shift = (uv - 0.5) + uStereoTilt * 0.03 * uStereo3d;
                     vec2 p = shift * vec2(aspect, 1.0);
                     float meterHalfW = 0.36 * aspect;
@@ -661,15 +682,168 @@ internal object UnifiedGlShaders {
                                     bool isRed = sid >= 16.0;
                                     vec3 ac = isRed ? redBright : mix(blueDeep, blueBright, sid / 16.0);
                                     vec3 dimCol = (isRed ? vec3(0.28, 0.05, 0.09) : vec3(0.05, 0.14, 0.27)) * 0.55;
-                                    col = mix(dimCol, ac, litWeight);
+                                    vec2 cellUv = vec2((fract(normX * segs) - 0.5) / 0.36, bp.y / max(0.001, rowH * 0.42));
+                                    float mesh = 0.85 + 0.15 * cos(cellUv.x * PI * 2.0) * cos(cellUv.y * PI * 3.0);
+                                    float lensCore = exp(-dot(cellUv, cellUv) * 1.9);
+                                    float rimDark = 1.0 - smoothstep(0.74, 1.0, max(abs(cellUv.x), abs(cellUv.y))) * 0.35;
+                                    vec3 litRgb = mix(ac, vec3(1.0), lensCore * 0.54) * mesh * rimDark;
+                                    col = mix(dimCol * mesh * rimDark, litRgb, litWeight);
                                     if (litWeight > 0.04) {
-                                        col += ac * (0.25 + uGlow * 0.35) * uStereo3d * litWeight;
+                                        col += ac * (0.26 + uGlow * 0.36) * max(uStereo3d, 0.45) * litWeight;
                                     }
                                     alpha = 0.98;
                                 }
                             }
                         }
                     }
+                } else if (uStyleIndex == 18) {
+                    // 18: Twin Vertical Tapered Neon Dotted Bars (Cyan Left, Amber Right)
+                    vec2 shift = (uv - 0.5) + uStereoTilt * 0.025 * uStereo3d;
+                    vec2 p = shift * vec2(aspect, 1.0);
+                    float minDim = min(aspect, 1.0);
+                    float colGap = clamp(minDim * 0.25, 0.14, 0.36 * aspect);
+                    float maxDotR = clamp(minDim * 0.024, 0.009, 0.030);
+                    float colH = 0.72;
+                    float botY = -0.355;
+
+                    for (int ch = 0; ch < 2; ch++) {
+                        float cx = (ch == 0 ? -0.5 : 0.5) * colGap;
+                        float lvl = clamp(ch == 0 ? uLeftLevel : uRightLevel, 0.0, 1.0);
+                        float pk = clamp(ch == 0 ? uLeftPeak : uRightPeak, 0.0, 1.0);
+                        float exactLit = lvl * 20.0;
+                        float fullLit = floor(exactLit);
+                        float fracLit = smoothstep(0.0, 1.0, clamp(exactLit - fullLit, 0.0, 1.0));
+                        float pkIdx = floor(pk * 19.0);
+                        vec3 ac = ch == 0 ? vec3(0.11, 0.93, 0.66) : vec3(1.0, 0.68, 0.17);
+                        vec3 offC = ch == 0 ? vec3(0.055, 0.29, 0.22) : vec3(0.35, 0.22, 0.05);
+
+                        for (int i = 0; i < 20; i++) {
+                            float fi = float(i);
+                            float t = fi / 19.0;
+                            float cy = botY + t * colH;
+                            float dotR = maxDotR * (0.34 + 0.66 * t);
+                            float fillB = fi < fullLit ? 1.0 : (abs(fi - fullLit) < 0.2 ? fracLit : 0.0);
+                            float pkB = (pk > 0.015 && abs(fi - pkIdx) < 0.2) ? smoothstep(0.015, 0.07, pk) : 0.0;
+                            float b = max(fillB, pkB);
+                            float d = length(p - vec2(cx, cy));
+                            if (b > 0.04) {
+                                float halo = exp(-d * d / max(1e-6, dotR * dotR * (1.8 + uGlow * 1.4))) * (0.68 * b);
+                                float body = 1.0 - smoothstep(dotR * 0.78, dotR * 1.05, d);
+                                float core = exp(-d * d / max(1e-6, dotR * dotR * 0.34)) * b;
+                                vec3 dotRgb = mix(ac, vec3(1.0), core * 0.92);
+                                col += dotRgb * body * b + ac * halo;
+                                alpha = max(alpha, clamp(body + halo, 0.0, 1.0));
+                            } else {
+                                float offMask = (1.0 - smoothstep(dotR * 0.80, dotR * 1.05, d)) * 0.56;
+                                col += offC * offMask;
+                                alpha = max(alpha, offMask);
+                            }
+                        }
+                    }
+                } else if (uStyleIndex == 19) {
+                    // 19: Vintage Tape Deck Fluorescent VFD Twin Horizontal Bar (-40 .. +10 dB)
+                    vec2 shift = (uv - 0.5) + uStereoTilt * 0.025 * uStereo3d;
+                    vec2 p = shift * vec2(aspect, 1.0);
+                    float minDim = min(aspect, 1.0);
+                    float meterW = clamp(aspect * 0.86, 0.5, 2.5);
+                    float meterHalfW = meterW * 0.5;
+                    float cellH = clamp(minDim * 0.068, 0.024, 0.085);
+                    float rowGap = cellH * 0.92;
+                    float segs = 24.0;
+                    vec3 cyanLit = vec3(0.49, 0.91, 1.0);
+                    vec3 cyanOff = vec3(0.027, 0.10, 0.13);
+                    vec3 redLit = vec3(1.0, 0.17, 0.10);
+                    vec3 redOff = vec3(0.16, 0.027, 0.023);
+
+                    for (int ch = 0; ch < 2; ch++) {
+                        // ch 0 = Left (top row, +y), ch 1 = Right (bottom row, -y)
+                        float cy = (ch == 0 ? 0.5 : -0.5) * (cellH + rowGap);
+                        vec2 bp = p - vec2(0.0, cy);
+                        if (abs(bp.x) < meterHalfW && abs(bp.y) < cellH * 0.5) {
+                            float normX = (bp.x + meterHalfW) / meterW;
+                            float sid = floor(normX * segs);
+                            float lx = abs(fract(normX * segs) - 0.5);
+                            if (lx < 0.39) {
+                                float lvl = clamp(ch == 0 ? uLeftLevel : uRightLevel, 0.0, 1.0);
+                                float pk = clamp(ch == 0 ? uLeftPeak : uRightPeak, 0.0, 1.0);
+                                float exactLit = lvl * segs;
+                                float fullLit = floor(exactLit);
+                                float fracLit = smoothstep(0.0, 1.0, clamp(exactLit - fullLit, 0.0, 1.0));
+                                float pkSeg = floor(pk * (segs - 1.0));
+                                float fillB = sid < fullLit ? 1.0 : (abs(sid - fullLit) < 0.2 ? fracLit : 0.0);
+                                float pkB = (pk > 0.015 && abs(sid - pkSeg) < 0.2) ? smoothstep(0.015, 0.07, pk) : 0.0;
+                                float b = max(fillB, pkB);
+                                bool isRed = sid >= 19.0;
+                                vec3 ac = isRed ? redLit : cyanLit;
+                                vec3 offC = isRed ? redOff : cyanOff;
+
+                                vec2 cellUv = vec2((fract(normX * segs) - 0.5) / 0.39, bp.y / max(0.001, cellH * 0.5));
+                                float mesh = 0.80 + 0.20 * cos(cellUv.x * PI * 3.0) * cos(cellUv.y * PI * 4.0);
+                                float core = exp(-dot(cellUv, cellUv) * 1.65);
+                                vec3 litRgb = mix(ac, vec3(1.0), core * 0.62) * mesh;
+                                col = mix(offC * 0.52 * mesh, litRgb, b);
+                                if (b > 0.04) {
+                                    col += ac * (0.28 + uGlow * 0.42) * b;
+                                }
+                                alpha = 0.98;
+                            }
+                        }
+                    }
+                } else if (uStyleIndex == 20) {
+                    // 20: Mixing Console Green Twin Vertical Micro-Slat Bars with Shallow-DOF Neighbors
+                    float tiltAng = radians(-2.8);
+                    float cs = cos(tiltAng);
+                    float sn = sin(tiltAng);
+                    vec2 p0 = (uv - 0.5 + uStereoTilt * 0.014 * uStereo3d) * vec2(aspect, 1.0);
+                    vec2 p = vec2(p0.x * cs - p0.y * sn, p0.x * sn + p0.y * cs);
+                    float minDim = min(aspect, 1.0);
+                    float stripW = clamp(minDim * 0.16, 0.08, 0.24);
+                    float baySpan = stripW * 2.35;
+                    float barHalfH = 0.42;
+                    float centerX = -0.02 * aspect;
+
+                    // Neighboring out-of-focus console strips + hero strip
+                    for (int bay = -1; bay <= 2; bay++) {
+                        float bayF = float(bay);
+                        float bx = centerX + (bay == -1 ? -baySpan * 1.12 : (bay == 0 ? 0.0 : (bay == 1 ? baySpan * 1.06 : baySpan * 2.02)));
+                        float bw = stripW * (bay == 0 ? 1.0 : (bay == -1 ? 0.96 : (bay == 1 ? 0.88 : 0.80)));
+                        float bayAlpha = bay == 0 ? 1.0 : (bay == 2 ? 0.13 : 0.24);
+                        float soften = bay == 0 ? 0.002 : 0.018;
+                        vec2 bp = p - vec2(bx, 0.0);
+
+                        if (abs(bp.y) <= barHalfH && abs(bp.x) <= bw * 0.5 + soften) {
+                            float normY = (bp.y + barHalfH) / (2.0 * barHalfH);
+                            bool isRightSub = bp.x > 0.0;
+                            float subDist = abs(abs(bp.x) - bw * 0.26) - bw * 0.21;
+                            float subMask = 1.0 - smoothstep(0.0, soften, subDist);
+                            float rawLvl = isRightSub ? uRightLevel : uLeftLevel;
+                            float rawPk = isRightSub ? uRightPeak : uLeftPeak;
+                            float lvlScale = bay == 0 ? 1.0 : (bay == -1 ? 0.86 : 0.92);
+                            float lvl = clamp(rawLvl * lvlScale, 0.0, 1.0);
+                            float pk = clamp(rawPk * lvlScale, 0.0, 1.0);
+
+                            float barLit = 1.0 - smoothstep(lvl - soften * 1.5, lvl + 0.002, normY);
+                            float slats = bay == 0 ? (0.42 + 0.58 * smoothstep(-0.2, 0.4, sin(normY * 120.0 * TAU))) : 1.0;
+                            vec3 baseGreen = mix(vec3(0.02, 0.84, 0.07), vec3(0.18, 1.0, 0.14), clamp(normY / 0.80, 0.0, 1.0));
+                            vec3 barRgb = normY >= 0.92 ? vec3(1.0, 0.43, 0.12) : (normY >= 0.80 ? mix(vec3(0.55, 1.0, 0.0), vec3(1.0, 0.85, 0.10), (normY - 0.80) / 0.12) : baseGreen);
+
+                            float contrib = subMask * barLit * slats * bayAlpha;
+                            col += barRgb * contrib;
+                            alpha = max(alpha, contrib);
+
+                            // Thin yellow peak-hold line
+                            if (pk > 0.02) {
+                                float pkLine = (1.0 - smoothstep(0.003, 0.006 + soften, abs(normY - pk))) * subMask * bayAlpha;
+                                col += vec3(1.0, 0.88, 0.16) * pkLine;
+                                alpha = max(alpha, pkLine);
+                            }
+                        }
+                    }
+
+                    // Shallow DOF studio horizontal edge vignette
+                    float edgeVignette = smoothstep(0.24, 0.50, abs(uv.x - 0.5));
+                    col *= (1.0 - edgeVignette * 0.62);
+                    alpha = clamp(alpha, 0.0, 1.0);
                 }
 
                 FRAG_OUT = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 1.0));

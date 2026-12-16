@@ -61,27 +61,40 @@ internal object StereoTiltMath {
         return sx to sy
     }
 
+    internal const val VU_CARD_ASPECT = 1.18f
+
     fun computeSlotBoundsList(width: Float, height: Float): List<Pair<Rect, String>> {
         val isPortrait = height > width
         val padX = width * 0.04f
-        val padY = height * 0.045f
-        val headerSpace = (height * 0.085f).coerceIn(26f, 44f)
-        val gap = (min(width, height) * 0.04f).coerceIn(14f, 34f)
+        val padY = height * 0.04f
+        val headerSpace = (min(width, height) * 0.075f).coerceIn(24f, 44f)
+        val gap = (min(width, height) * 0.036f).coerceIn(12f, 30f)
+
         return if (isPortrait) {
-            val availH = (height - headerSpace - padY - gap).coerceAtLeast(120f)
-            val boxH = availH / 2f
-            val boxW = (width - padX * 2f).coerceAtLeast(120f)
+            val maxStackW = (width - padX * 2f).coerceAtLeast(100f)
+            val availH = (height - headerSpace - padY - gap).coerceAtLeast(100f)
+            val perSlotH = availH / 2f
+            val cardW = min(maxStackW, perSlotH * VU_CARD_ASPECT)
+            val cardH = cardW / VU_CARD_ASPECT
+            val left = (width - cardW) * 0.5f
+            val totalStackH = cardH * 2f + gap
+            val topOffset = headerSpace + ((availH + gap - totalStackH) * 0.5f).coerceAtLeast(0f)
             listOf(
-                Rect(padX, headerSpace, padX + boxW, headerSpace + boxH) to "L",
-                Rect(padX, headerSpace + boxH + gap, padX + boxW, headerSpace + boxH * 2f + gap) to "R"
+                Rect(left, topOffset, left + cardW, topOffset + cardH) to "L",
+                Rect(left, topOffset + cardH + gap, left + cardW, topOffset + totalStackH) to "R"
             )
         } else {
-            val availW = (width - padX * 2f - gap).coerceAtLeast(140f)
-            val boxW = availW / 2f
-            val boxH = (height - headerSpace - padY).coerceAtLeast(100f)
+            val availW = (width - padX * 2f - gap).coerceAtLeast(120f)
+            val perSlotW = availW / 2f
+            val availH = (height - headerSpace - padY).coerceAtLeast(90f)
+            val cardW = min(perSlotW, availH * VU_CARD_ASPECT)
+            val cardH = cardW / VU_CARD_ASPECT
+            val totalRowW = cardW * 2f + gap
+            val startLeft = (width - totalRowW) * 0.5f
+            val topOffset = headerSpace + ((availH - cardH) * 0.5f).coerceAtLeast(0f)
             listOf(
-                Rect(padX, headerSpace, padX + boxW, headerSpace + boxH) to "L",
-                Rect(padX + boxW + gap, headerSpace, padX + boxW * 2f + gap, headerSpace + boxH) to "R"
+                Rect(startLeft, topOffset, startLeft + cardW, topOffset + cardH) to "L",
+                Rect(startLeft + cardW + gap, topOffset, startLeft + totalRowW, topOffset + cardH) to "R"
             )
         }
     }
@@ -110,17 +123,16 @@ internal object StereoTiltMath {
             size = Size(w.toFloat(), h.toFloat())
         ) {
             val dummyFrame = AudioAnalysisFrame(isTrueStereo = isTrueStereo)
+            val slots = computeSlotBoundsList(size.width, size.height)
             when (style) {
                 VisualizerStyle.VFD_STEREO_VU -> {
-                    drawVfdBackgroundAndHeader(dummyFrame.isTrueStereo, isGlowPass = false)
-                    val slots = computeSlotBoundsList(size.width, size.height)
+                    drawVfdBackgroundAndHeader(dummyFrame.isTrueStereo, isGlowPass = false, firstSlotBounds = slots.firstOrNull()?.first)
                     slots.forEach { (bounds, _) ->
                         drawVfdDialFaceOnly(bounds)
                     }
                 }
                 VisualizerStyle.GOLD_WATTS_VU -> {
-                    drawGoldWattsBackgroundAndHeader(dummyFrame.isTrueStereo, isGlowPass = false)
-                    val slots = computeSlotBoundsList(size.width, size.height)
+                    drawGoldWattsBackgroundAndHeader(dummyFrame.isTrueStereo, isGlowPass = false, firstSlotBounds = slots.firstOrNull()?.first)
                     slots.forEach { (bounds, _) ->
                         drawGoldWattsDialFaceOnly(bounds)
                     }
