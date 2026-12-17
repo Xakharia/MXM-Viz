@@ -43,6 +43,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal data class UnifiedGlRenderSnapshot(
@@ -433,6 +434,7 @@ private class UnifiedGlRenderThread(
     private var cachedDialW = -1
     private var cachedDialH = -1
     private var cachedDialTrueStereo: Boolean? = null
+    private var cachedDialArtVisBucket = -1
 
     private var stereoOverlayTexId = 0
     private var cachedOverlayStyle: VisualizerStyle? = null
@@ -819,12 +821,9 @@ private class UnifiedGlRenderThread(
         GLES20.glClearColor(snap.bgRed, snap.bgGreen, snap.bgBlue, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-        // Optional album art backdrop inside GL (fit-to-screen, centered)
-        if (snap.config.showAlbumArtBg &&
-            hasAlbumTexture &&
-            !snap.config.useOledBlackBg &&
-            style.supportsAlbumArtBackdrop
-        ) {
+        // Optional album art backdrop inside GL (fit-to-screen, centered, 0%..100%)
+        val artAlpha = snap.config.effectiveAlbumArtVisibility
+        if (artAlpha > 0.005f && hasAlbumTexture) {
             val viewAspect = w.toFloat() / h.toFloat().coerceAtLeast(1f)
             val artAspect = albumTexWidth.toFloat() / albumTexHeight.toFloat().coerceAtLeast(1f)
             val fitScaleX = if (artAspect >= viewAspect) 1f else (artAspect / viewAspect).coerceIn(0.15f, 1f)
@@ -833,7 +832,7 @@ private class UnifiedGlRenderThread(
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, albumTextureId)
             GLES20.glUniform1i(blitTexLoc, 0)
-            GLES20.glUniform1f(blitAlphaLoc, 0.20f)
+            GLES20.glUniform1f(blitAlphaLoc, artAlpha)
             GLES20.glUniform2f(blitScaleLoc, fitScaleX, fitScaleY)
             GLES20.glUniform2f(blitOffsetLoc, 0f, 0f)
             GlUtils.drawTexturedQuad(quadVboId, blitPosLoc, quadVaoId)
@@ -985,17 +984,21 @@ private class UnifiedGlRenderThread(
             ballistics = glStereoBallistics
         )
 
+        val artAlpha = snap.config.effectiveAlbumArtVisibility
+        val artVisBucket = (artAlpha * 25f).roundToInt()
         if (cachedDialStyle != style ||
             cachedDialW != w ||
             cachedDialH != h ||
-            cachedDialTrueStereo != stereoRms.isTrueStereo
+            cachedDialTrueStereo != stereoRms.isTrueStereo ||
+            cachedDialArtVisBucket != artVisBucket
         ) {
             val plateBmp = StereoTiltMath.rasterizeAnalogDialPlateBitmap(
                 style = style,
                 widthPx = w,
                 heightPx = h,
                 isTrueStereo = stereoRms.isTrueStereo,
-                densityScale = snap.densityScale
+                densityScale = snap.densityScale,
+                artVisibility = artAlpha
             )
             GlUtils.uploadBitmapToTexture(stereoDialTexId, plateBmp)
             plateBmp.recycle()
@@ -1003,6 +1006,7 @@ private class UnifiedGlRenderThread(
             cachedDialW = w
             cachedDialH = h
             cachedDialTrueStereo = stereoRms.isTrueStereo
+            cachedDialArtVisBucket = artVisBucket
         }
 
         // Compute 3D perspective camera so the stereo meter panel subtly tilts with phone angle
@@ -1038,6 +1042,8 @@ private class UnifiedGlRenderThread(
         val b1 = slots.getOrNull(1)?.first
         val wf = w.toFloat().coerceAtLeast(1f)
         val hf = h.toFloat().coerceAtLeast(1f)
+        val nowNs = System.nanoTime()
+        val ledPulse = 0.38f + 0.62f * (0.5f + 0.5f * sin((nowNs / 1_000_000_000.0) * 12.5).toFloat())
 
         GLES20.glUseProgram(stereoNeedleProgramId)
         GLES20.glUniformMatrix4fv(snMvpLoc, 1, false, mvpMatrix, 0)
@@ -1047,8 +1053,12 @@ private class UnifiedGlRenderThread(
         GLES20.glUniform1f(snRightNeedleLoc, stereoRms.rightNeedle)
         GLES20.glUniform1f(snLeftTrailNeedleLoc, stereoRms.leftTrailNeedle)
         GLES20.glUniform1f(snRightTrailNeedleLoc, stereoRms.rightTrailNeedle)
-        if (snLeftMaxLedLoc >= 0) GLES20.glUniform1f(snLeftMaxLedLoc, stereoRms.leftMaxLed)
-        if (snRightMaxLedLoc >= 0) GLES20.glUniform1f(snRightMaxLedLoc, stereoRms.rightMaxLed)
+        if (snLeftMaxLedLoc >= 0) {
+            GLES20.glUniform1f(snLeftMaxLedLoc, (stereoRms.leftMaxLed * ledPulse).coerceIn(0f, 1f))
+        }
+        if (snRightMaxLedLoc >= 0) {
+            GLES20.glUniform1f(snRightMaxLedLoc, (stereoRms.rightMaxLed * ledPulse).coerceIn(0f, 1f))
+        }
         GLES20.glUniform2f(snShadowOffLoc, shadowOffX, shadowOffY)
         GLES20.glUniform1f(snPortraitLoc, if (h > w) 1f else 0f)
         GLES20.glUniform1f(snGlowLoc, snap.config.glowBlur.coerceIn(0f, 1f))
@@ -1064,7 +1074,6 @@ private class UnifiedGlRenderThread(
         // 3. Draw live channel + dB numeric readout from tiny 320x96 atlas quad (zero full-screen upload stall)
         val leftTxt = "L  ${formatDbReadout(stereoRms.leftDb)}"
         val rightTxt = "R  ${formatDbReadout(stereoRms.rightDb)}"
-        val nowNs = System.nanoTime()
         val styleChanged = cachedReadoutStyle != style
         val textChanged = leftTxt != cachedLeftDbText || rightTxt != cachedRightDbText
         if (styleChanged || (textChanged && nowNs - lastReadoutUploadNs >= READOUT_THROTTLE_NS)) {
@@ -1144,6 +1153,7 @@ private class UnifiedGlRenderThread(
         stereoReadoutTexId = 0
         cachedOverlayStyle = null
         cachedDialStyle = null
+        cachedDialArtVisBucket = -1
 
         readoutBitmap?.recycle()
         readoutBitmap = null

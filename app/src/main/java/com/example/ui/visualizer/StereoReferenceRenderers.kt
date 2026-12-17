@@ -71,11 +71,15 @@ internal fun DrawScope.drawStereoNeonDots(
     gravityY: Float = 0f,
     stereo3dEnabled: Boolean = true,
     dtSec: Float = 1f / 60f,
-    ballistics: StereoMeterBallistics? = null
+    ballistics: StereoMeterBallistics? = null,
+    artVisibility: Float = 0.40f
 ) {
     val stereo = updateStereoPeakState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
     if (!isGlowPass) {
-        drawRect(color = Color.Black)
+        val bgAlpha = if (artVisibility <= 0.005f) 1f else ((1f - artVisibility.coerceIn(0f, 1f)) * 0.28f)
+        if (bgAlpha > 0.005f) {
+            drawRect(color = Color.Black.copy(alpha = bgAlpha))
+        }
     }
 
     val minDim = min(size.width, size.height)
@@ -257,11 +261,15 @@ internal fun DrawScope.drawStereoVfdTapeDeck(
     gravityY: Float = 0f,
     stereo3dEnabled: Boolean = true,
     dtSec: Float = 1f / 60f,
-    ballistics: StereoMeterBallistics? = null
+    ballistics: StereoMeterBallistics? = null,
+    artVisibility: Float = 0.40f
 ) {
     val stereo = updateStereoPeakState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
     if (!isGlowPass) {
-        drawRect(color = Color.Black)
+        val bgAlpha = if (artVisibility <= 0.005f) 1f else ((1f - artVisibility.coerceIn(0f, 1f)) * 0.28f)
+        if (bgAlpha > 0.005f) {
+            drawRect(color = Color.Black.copy(alpha = bgAlpha))
+        }
     }
 
     val minDim = min(size.width, size.height)
@@ -437,11 +445,15 @@ internal fun DrawScope.drawStereoConsoleGreen(
     gravityY: Float = 0f,
     stereo3dEnabled: Boolean = true,
     dtSec: Float = 1f / 60f,
-    ballistics: StereoMeterBallistics? = null
+    ballistics: StereoMeterBallistics? = null,
+    artVisibility: Float = 0.40f
 ) {
     val stereo = updateStereoPeakState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
     if (!isGlowPass) {
-        drawRect(color = Color(0xFF050706))
+        val bgAlpha = if (artVisibility <= 0.005f) 1f else ((1f - artVisibility.coerceIn(0f, 1f)) * 0.28f)
+        if (bgAlpha > 0.005f) {
+            drawRect(color = Color(0xFF050706).copy(alpha = bgAlpha))
+        }
     }
 
     val minDim = min(size.width, size.height)
@@ -526,12 +538,13 @@ internal fun DrawScope.drawStereoConsoleGreen(
 
     // Subtle console vignette at far left/right edges to emphasize shallow studio focus
     if (!isGlowPass) {
+        val vignetteScale = (1f - artVisibility.coerceIn(0f, 1f) * 0.72f).coerceIn(0.18f, 1f)
         drawRect(
             brush = Brush.horizontalGradient(
-                0.0f to Color.Black.copy(alpha = 0.55f),
+                0.0f to Color.Black.copy(alpha = 0.55f * vignetteScale),
                 0.24f to Color.Transparent,
                 0.76f to Color.Transparent,
-                1.0f to Color.Black.copy(alpha = 0.62f)
+                1.0f to Color.Black.copy(alpha = 0.62f * vignetteScale)
             )
         )
     }

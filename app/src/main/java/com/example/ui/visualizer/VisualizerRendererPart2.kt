@@ -461,9 +461,9 @@ internal class StereoMeterBallistics {
             rem -= h
         }
 
-        // Red max-VU indicator illuminates only when hitting max deflection and turns off very quickly
-        val leftAtMax = leftNeedle >= 0.94f || leftRaw >= 0.96f
-        val rightAtMax = rightNeedle >= 0.94f || rightRaw >= 0.96f
+        // Red max-VU indicator illuminates across the high-volume overload zone and turns off very quickly
+        val leftAtMax = leftNeedle >= 0.78f || leftRaw >= 0.80f
+        val rightAtMax = rightNeedle >= 0.78f || rightRaw >= 0.80f
         val maxOffDecay = kotlin.math.exp(-36f * totalDt)
         leftMaxLed = if (leftAtMax) 1f else (leftMaxLed * maxOffDecay).let { if (it < 0.04f) 0f else it }
         rightMaxLed = if (rightAtMax) 1f else (rightMaxLed * maxOffDecay).let { if (it < 0.04f) 0f else it }
@@ -566,8 +566,8 @@ internal fun updateStereoPeakState(
         leftDb = leftDbAdjusted,
         rightDb = rightDbAdjusted,
         isTrueStereo = frame.isTrueStereo,
-        leftMaxLed = if (leftRaw >= 0.95f || smoothL >= 0.95f) 1f else 0f,
-        rightMaxLed = if (rightRaw >= 0.95f || smoothR >= 0.95f) 1f else 0f
+        leftMaxLed = if (leftRaw >= 0.80f || smoothL >= 0.78f) 1f else 0f,
+        rightMaxLed = if (rightRaw >= 0.80f || smoothR >= 0.78f) 1f else 0f
     )
 }
 
@@ -619,8 +619,8 @@ internal fun updateStereoRmsState(
             leftDb = leftDbAdjusted,
             rightDb = rightDbAdjusted,
             isTrueStereo = frame.isTrueStereo,
-            leftMaxLed = if (leftRaw >= 0.94f) 1f else 0f,
-            rightMaxLed = if (rightRaw >= 0.94f) 1f else 0f
+            leftMaxLed = if (leftRaw >= 0.80f) 1f else 0f,
+            rightMaxLed = if (rightRaw >= 0.80f) 1f else 0f
         )
     }
 
@@ -648,8 +648,8 @@ internal fun updateStereoRmsState(
         leftDb = leftDbAdjusted,
         rightDb = rightDbAdjusted,
         isTrueStereo = frame.isTrueStereo,
-        leftMaxLed = if (leftRaw >= 0.96f || smoothLeft >= 0.94f) 1f else 0f,
-        rightMaxLed = if (rightRaw >= 0.96f || smoothRight >= 0.94f) 1f else 0f
+        leftMaxLed = if (leftRaw >= 0.80f || smoothLeft >= 0.78f) 1f else 0f,
+        rightMaxLed = if (rightRaw >= 0.80f || smoothRight >= 0.78f) 1f else 0f
     )
 }
 
@@ -665,8 +665,8 @@ internal data class StereoLevels(
     val leftDb: Float,
     val rightDb: Float,
     val isTrueStereo: Boolean,
-    val leftMaxLed: Float = if (leftNeedle >= 0.94f) 1f else 0f,
-    val rightMaxLed: Float = if (rightNeedle >= 0.94f) 1f else 0f
+    val leftMaxLed: Float = if (leftNeedle >= 0.78f) 1f else 0f,
+    val rightMaxLed: Float = if (rightNeedle >= 0.78f) 1f else 0f
 )
 
 internal fun formatDbReadout(db: Float): String {

@@ -337,6 +337,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAlbumArtVisibility(visibility: Float) {
+        val clamped = visibility.coerceIn(0f, 1f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig {
+                it.copy(
+                    albumArtVisibility = clamped,
+                    showAlbumArtBg = clamped > 0.005f
+                )
+            }
+        }
+    }
+
+    fun setLyricCharPreZoomEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(lyricCharPreZoomEnabled = enabled) }
+        }
+    }
+
     fun updateVisualizerConfig(transform: (VisualizerConfig) -> VisualizerConfig) {
         viewModelScope.launch { repo.updateVisualizerConfig(transform) }
     }

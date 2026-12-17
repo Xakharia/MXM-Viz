@@ -116,6 +116,8 @@ fun LyricsCustomizationSheet(
     wordGapScale: Float = 1.0f,
     onSelectWordZoomLevel: (WordZoomLevel) -> Unit = {},
     onSetWordGapScale: (Float) -> Unit = {},
+    charPreZoomEnabled: Boolean = true,
+    onSetCharPreZoomEnabled: (Boolean) -> Unit = {},
     onEnterFullscreen: (() -> Unit)? = null,
     visualizerConfig: VisualizerConfig? = null,
     frame: AudioAnalysisFrame = AudioAnalysisFrame(),
@@ -132,6 +134,7 @@ fun LyricsCustomizationSheet(
         modernLyricWordZoomEnabled = modernWordZoomEnabled,
         wordZoomLevel = wordZoomLevel,
         wordGapScale = wordGapScale,
+        lyricCharPreZoomEnabled = charPreZoomEnabled,
         modernLyricNeonStyle = modernNeonStyle,
         modernLyricIntensity = modernIntensity,
         modernLyricSpeed = modernSpeed,
@@ -635,6 +638,30 @@ fun LyricsCustomizationSheet(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
+                        text = "Floating Letter-by-Letter Pre-Zoom",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "Slowly floats and zooms upcoming letters one by one using average word timing",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = charPreZoomEnabled,
+                    onCheckedChange = onSetCharPreZoomEnabled,
+                    enabled = modernAnimationsEnabled,
+                    modifier = Modifier.testTag("lyric_char_pre_zoom_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
                         text = "Kinetic Animations",
                         style = MaterialTheme.typography.titleSmall
                     )
@@ -867,6 +894,29 @@ fun LyricsCustomizationSheet(
                 text = "Choose 4-word groups with smooth ease-in-out zoom & bold morph, or full line transitions across Classic styles.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Floating Letter-by-Letter Pre-Zoom",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = "Slowly floats and zooms upcoming letters one by one in word & line modes",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = charPreZoomEnabled,
+                onCheckedChange = onSetCharPreZoomEnabled,
+                modifier = Modifier.testTag("lyric_char_pre_zoom_switch")
             )
         }
 

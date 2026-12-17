@@ -158,11 +158,12 @@ internal fun DrawScope.drawVfdStereoVu(
     gravityY: Float = 0f,
     stereo3dEnabled: Boolean = true,
     dtSec: Float = 1f / 60f,
-    ballistics: StereoMeterBallistics? = null
+    ballistics: StereoMeterBallistics? = null,
+    artVisibility: Float = 0.40f
 ) {
     val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
-    drawVfdBackgroundAndHeader(stereo.isTrueStereo, isGlowPass, slots.firstOrNull()?.bounds)
+    drawVfdBackgroundAndHeader(stereo.isTrueStereo, isGlowPass, slots.firstOrNull()?.bounds, artVisibility)
 
     slots.forEach { slot ->
         drawSingleVfdVuMeter(
@@ -184,10 +185,14 @@ internal fun DrawScope.drawVfdStereoVu(
 internal fun DrawScope.drawVfdBackgroundAndHeader(
     isTrueStereo: Boolean,
     isGlowPass: Boolean,
-    firstSlotBounds: Rect? = null
+    firstSlotBounds: Rect? = null,
+    artVisibility: Float = 0.40f
 ) {
     if (isGlowPass) return
-    drawRect(color = Color(0xFF0A0D0E))
+    val bgAlpha = if (artVisibility <= 0.005f) 1f else ((1f - artVisibility.coerceIn(0f, 1f)) * 0.28f)
+    if (bgAlpha > 0.005f) {
+        drawRect(color = Color(0xFF0A0D0E).copy(alpha = bgAlpha))
+    }
     val refH = firstSlotBounds?.height ?: (min(size.width, size.height) * 0.45f)
     val scanStep = (refH / 88f).coerceIn(4f, 11f)
     var y = 0f
@@ -401,7 +406,8 @@ private fun DrawScope.drawMaxVuLedLitOverlay(
     val minDim = min(bounds.width, bounds.height)
     val center = Offset(bounds.left + bounds.width * 0.895f, bounds.top + bounds.height * 0.165f)
     val radius = (minDim * 0.034f).coerceIn(5f, 14f)
-    val intensity = maxLed.coerceIn(0f, 1f)
+    val pulse = 0.38f + 0.62f * (0.5f + 0.5f * sin((System.nanoTime() / 1_000_000_000.0) * 12.5).toFloat())
+    val intensity = (maxLed * pulse).coerceIn(0f, 1f)
 
     if (isGlowPass) {
         drawCircle(
@@ -600,11 +606,12 @@ internal fun DrawScope.drawGoldWattsStereoVu(
     gravityY: Float = 0f,
     stereo3dEnabled: Boolean = true,
     dtSec: Float = 1f / 60f,
-    ballistics: StereoMeterBallistics? = null
+    ballistics: StereoMeterBallistics? = null,
+    artVisibility: Float = 0.40f
 ) {
     val stereo = updateStereoRmsState(frame, peaks, intensity, isGlowPass, dtSec, ballistics)
     val slots = computeStereoMeterSlots(size.width, size.height, stereo)
-    drawGoldWattsBackgroundAndHeader(stereo.isTrueStereo, isGlowPass, slots.firstOrNull()?.bounds)
+    drawGoldWattsBackgroundAndHeader(stereo.isTrueStereo, isGlowPass, slots.firstOrNull()?.bounds, artVisibility)
 
     slots.forEach { slot ->
         drawSingleGoldWattsMeter(
@@ -626,10 +633,14 @@ internal fun DrawScope.drawGoldWattsStereoVu(
 internal fun DrawScope.drawGoldWattsBackgroundAndHeader(
     isTrueStereo: Boolean,
     isGlowPass: Boolean,
-    firstSlotBounds: Rect? = null
+    firstSlotBounds: Rect? = null,
+    artVisibility: Float = 0.40f
 ) {
     if (isGlowPass) return
-    drawRect(color = Color(0xFF140D04))
+    val bgAlpha = if (artVisibility <= 0.005f) 1f else ((1f - artVisibility.coerceIn(0f, 1f)) * 0.28f)
+    if (bgAlpha > 0.005f) {
+        drawRect(color = Color(0xFF140D04).copy(alpha = bgAlpha))
+    }
     val refH = firstSlotBounds?.height ?: (min(size.width, size.height) * 0.45f)
     val modePaint = AnalogMeterPaints.goldMode
     modePaint.color = if (isTrueStereo) {

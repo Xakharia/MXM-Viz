@@ -68,11 +68,22 @@ class AppContainer(private val context: Context) {
     private val _lyricsState = MutableStateFlow(LyricsUiState())
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState
 
+    private val defaultLauncherArtwork: Bitmap? by lazy {
+        runCatching {
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_art, opts)
+        }.getOrNull()
+    }
+
     val albumBitmap: StateFlow<Bitmap?> = currentPlayback.map { meta ->
-        meta.artworkBytes?.let { bytes ->
+        val decoded = meta.artworkBytes?.let { bytes ->
             runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
         }
-    }.stateIn(scope, SharingStarted.Eagerly, null)
+        decoded ?: defaultLauncherArtwork
+    }.stateIn(scope, SharingStarted.Eagerly, defaultLauncherArtwork)
 
     val albumAccentColors: StateFlow<Pair<Color?, Color?>> = albumBitmap.map { bmp ->
         extractAlbumArtPalette(bmp)

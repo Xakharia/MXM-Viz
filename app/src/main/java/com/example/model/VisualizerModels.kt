@@ -76,10 +76,7 @@ enum class VisualizerStyle(
         get() = !isStereoMeter && !isVideoBackground
 
     val supportsAlbumArtBackdrop: Boolean
-        get() = !isVideoBackground && !isDepthStage && !isGaussianSplat &&
-            this != VFD_STEREO_VU && this != GOLD_WATTS_VU &&
-            this != STEREO_NEON_DOTS && this != STEREO_VFD_TAPE &&
-            this != STEREO_CONSOLE_GREEN
+        get() = true
 }
 
 @Immutable
@@ -353,6 +350,7 @@ data class VisualizerConfig(
     val backgroundHex: Long = 0xFF070911,
     val useOledBlackBg: Boolean = false,
     val showAlbumArtBg: Boolean = true,
+    val albumArtVisibility: Float = 0.40f,
     val intensity: Float = 1.0f,
     val sensitivity: Float = 1.1f,
     val drumSensitivity: Float = 1.0f,
@@ -409,6 +407,7 @@ data class VisualizerConfig(
     val bigLyricColor: BigLyricColorOption = BigLyricColorOption.AUTO,
     val bigLyricTransparencyPercent: Int = 20,
     val lyricVisualEffect: LyricVisualEffect = LyricVisualEffect.NONE,
+    val lyricCharPreZoomEnabled: Boolean = true,
     val bigLyricOffsetX: Float = 0f,
     val bigLyricOffsetY: Float = 0f,
     val themeStyle: AppThemeStyle = AppThemeStyle.DARK_STUDIO,
@@ -420,6 +419,9 @@ data class VisualizerConfig(
 ) {
     val activeStyle: VisualizerStyle
         get() = VisualizerStyle.entries.getOrElse(styleIndex) { VisualizerStyle.CLASSIC_BARS }
+
+    val effectiveAlbumArtVisibility: Float
+        get() = if (!showAlbumArtBg) 0f else albumArtVisibility.coerceIn(0f, 1f)
 
     fun displayableStyles(): List<VisualizerStyle> {
         val favs = favoriteStyleIndices.filter { it in 0 until VisualizerStyle.entries.size }

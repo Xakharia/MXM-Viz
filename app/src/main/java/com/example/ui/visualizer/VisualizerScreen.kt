@@ -1129,8 +1129,19 @@ private fun VisualizerCustomizationSheet(
             }
         }
         if (style.supportsAlbumArtBackdrop) {
-            ToggleRow("Album Artwork Backdrop", config.showAlbumArtBg) { checked ->
-                onUpdateConfig { it.copy(showAlbumArtBg = checked) }
+            SliderParam(
+                label = "Artwork Visibility",
+                value = config.effectiveAlbumArtVisibility,
+                range = 0f..1f,
+                sliderModifier = Modifier.testTag("artwork_visibility_slider"),
+                valueText = "${(config.effectiveAlbumArtVisibility * 100f).toInt()}%"
+            ) { v ->
+                onUpdateConfig {
+                    it.copy(
+                        albumArtVisibility = v.coerceIn(0f, 1f),
+                        showAlbumArtBg = v > 0.005f
+                    )
+                }
             }
         }
         if (style.isStereoMeter) {
@@ -1256,13 +1267,14 @@ private fun SliderParam(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     sliderModifier: Modifier = Modifier,
+    valueText: String = "%.2f".format(Locale.US, value),
     onChange: (Float) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "%.2f".format(Locale.US, value),
+                valueText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -1564,6 +1576,7 @@ private fun FullscreenVisualizerStage(
                             wordZoomEnabled = config.modernLyricWordZoomEnabled,
                             wordZoomLevel = config.wordZoomLevel,
                             wordGapScale = config.wordGapScale,
+                            charPreZoomEnabled = config.lyricCharPreZoomEnabled,
                             neonStyle = config.modernLyricNeonStyle,
                             intensity = config.modernLyricIntensity,
                             speed = config.modernLyricSpeed,

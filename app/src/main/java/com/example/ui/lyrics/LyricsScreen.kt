@@ -228,6 +228,8 @@ fun LyricsScreen(
     wordGapScale: Float = 1.0f,
     onSelectWordZoomLevel: (WordZoomLevel) -> Unit = {},
     onSetWordGapScale: (Float) -> Unit = {},
+    charPreZoomEnabled: Boolean = true,
+    onSetCharPreZoomEnabled: (Boolean) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     config: VisualizerConfig = VisualizerConfig(),
     albumBitmap: Bitmap? = null,
@@ -401,6 +403,7 @@ fun LyricsScreen(
                         wordZoomEnabled = modernWordZoomEnabled,
                         wordZoomLevel = wordZoomLevel,
                         wordGapScale = wordGapScale,
+                        charPreZoomEnabled = charPreZoomEnabled,
                         neonStyle = modernNeonStyle,
                         intensity = modernIntensity,
                         speed = modernSpeed,
@@ -463,6 +466,7 @@ fun LyricsScreen(
                         classicWordMode = classicWordMode,
                         wordZoomLevel = wordZoomLevel,
                         wordGapScale = wordGapScale,
+                        charPreZoomEnabled = charPreZoomEnabled,
                         onCycleFontSize = onCycleFontSize,
                         onCycleTransitionEffect = onCycleTransitionEffect,
                         modifier = Modifier
@@ -947,6 +951,7 @@ fun LyricsScreen(
                             wordZoomEnabled = modernWordZoomEnabled,
                             wordZoomLevel = wordZoomLevel,
                             wordGapScale = wordGapScale,
+                            charPreZoomEnabled = charPreZoomEnabled,
                             neonStyle = modernNeonStyle,
                             intensity = modernIntensity,
                             speed = modernSpeed,
@@ -1009,6 +1014,7 @@ fun LyricsScreen(
                             classicWordMode = classicWordMode,
                             wordZoomLevel = wordZoomLevel,
                             wordGapScale = wordGapScale,
+                            charPreZoomEnabled = charPreZoomEnabled,
                             onCycleFontSize = onCycleFontSize,
                             onCycleTransitionEffect = onCycleTransitionEffect,
                             modifier = Modifier
@@ -1111,6 +1117,8 @@ fun LyricsScreen(
                 wordGapScale = wordGapScale,
                 onSelectWordZoomLevel = onSelectWordZoomLevel,
                 onSetWordGapScale = onSetWordGapScale,
+                charPreZoomEnabled = charPreZoomEnabled,
+                onSetCharPreZoomEnabled = onSetCharPreZoomEnabled,
                 onEnterFullscreen = {
                     showCustomizeSheet = false
                     setFullscreen(true)
@@ -1227,6 +1235,7 @@ private fun LyricsListContent(
     classicWordMode: ModernLyricWordMode,
     wordZoomLevel: WordZoomLevel,
     wordGapScale: Float,
+    charPreZoomEnabled: Boolean = true,
     onCycleFontSize: () -> Unit,
     onCycleTransitionEffect: () -> Unit,
     modifier: Modifier = Modifier
@@ -1430,6 +1439,18 @@ private fun LyricsListContent(
                                         shadowColor = Color.Black.copy(alpha = 0.72f),
                                         wordZoomLevel = wordZoomLevel,
                                         wordGapScale = wordGapScale,
+                                        charPreZoomEnabled = charPreZoomEnabled,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else if (isSynced && charPreZoomEnabled && currentLine.text.isNotBlank()) {
+                                    LineByLinePreZoomText(
+                                        line = currentLine,
+                                        clockProvider = clockProvider,
+                                        style = lineStyle,
+                                        isSynced = true,
+                                        charPreZoomEnabled = true,
+                                        animationsEnabled = true,
+                                        textColorOverride = primaryTint,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 } else {
@@ -1655,6 +1676,7 @@ private fun LyricsListContent(
                                             shadowColor = Color.Black.copy(alpha = 0.55f),
                                             wordZoomLevel = wordZoomLevel,
                                             wordGapScale = wordGapScale,
+                                            charPreZoomEnabled = charPreZoomEnabled,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 44.dp)
@@ -1677,16 +1699,29 @@ private fun LyricsListContent(
                                             )
                                         }
 
-                                        Text(
-                                            text = line.text,
-                                            style = rowTextStyle,
-                                            textAlign = TextAlign.Center,
-                                            color = animatedColor,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 44.dp)
-                                        )
+                                        if (isActive && isSynced && charPreZoomEnabled && line.text.isNotBlank()) {
+                                            LineByLinePreZoomText(
+                                                line = line,
+                                                clockProvider = clockProvider,
+                                                style = rowTextStyle,
+                                                isSynced = true,
+                                                charPreZoomEnabled = true,
+                                                animationsEnabled = true,
+                                                textColorOverride = animatedColor,
+                                                modifier = Modifier.padding(horizontal = 44.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = line.text,
+                                                style = rowTextStyle,
+                                                textAlign = TextAlign.Center,
+                                                color = animatedColor,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 44.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

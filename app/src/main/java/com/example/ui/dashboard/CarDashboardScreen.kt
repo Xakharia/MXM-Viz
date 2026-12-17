@@ -559,6 +559,7 @@ fun CarDashboardScreen(
                                                 wordZoomEnabled = config.modernLyricWordZoomEnabled,
                                                 wordZoomLevel = config.wordZoomLevel,
                                                 wordGapScale = config.wordGapScale,
+                                                charPreZoomEnabled = config.lyricCharPreZoomEnabled,
                                                 neonStyle = config.modernLyricNeonStyle,
                                                 intensity = config.modernLyricIntensity,
                                                 speed = config.modernLyricSpeed,

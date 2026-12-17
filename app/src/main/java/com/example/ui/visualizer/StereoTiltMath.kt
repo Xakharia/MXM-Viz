@@ -108,7 +108,8 @@ internal object StereoTiltMath {
         widthPx: Int,
         heightPx: Int,
         isTrueStereo: Boolean,
-        densityScale: Float
+        densityScale: Float,
+        artVisibility: Float = 0.40f
     ): Bitmap {
         val w = widthPx.coerceIn(128, 1600)
         val h = heightPx.coerceIn(128, 1600)
@@ -126,13 +127,23 @@ internal object StereoTiltMath {
             val slots = computeSlotBoundsList(size.width, size.height)
             when (style) {
                 VisualizerStyle.VFD_STEREO_VU -> {
-                    drawVfdBackgroundAndHeader(dummyFrame.isTrueStereo, isGlowPass = false, firstSlotBounds = slots.firstOrNull()?.first)
+                    drawVfdBackgroundAndHeader(
+                        dummyFrame.isTrueStereo,
+                        isGlowPass = false,
+                        firstSlotBounds = slots.firstOrNull()?.first,
+                        artVisibility = artVisibility
+                    )
                     slots.forEach { (bounds, _) ->
                         drawVfdDialFaceOnly(bounds)
                     }
                 }
                 VisualizerStyle.GOLD_WATTS_VU -> {
-                    drawGoldWattsBackgroundAndHeader(dummyFrame.isTrueStereo, isGlowPass = false, firstSlotBounds = slots.firstOrNull()?.first)
+                    drawGoldWattsBackgroundAndHeader(
+                        dummyFrame.isTrueStereo,
+                        isGlowPass = false,
+                        firstSlotBounds = slots.firstOrNull()?.first,
+                        artVisibility = artVisibility
+                    )
                     slots.forEach { (bounds, _) ->
                         drawGoldWattsDialFaceOnly(bounds)
                     }

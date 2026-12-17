@@ -50,6 +50,7 @@ class UserPreferencesRepository(private val context: Context) {
         val BACKGROUND_HEX = longPreferencesKey("background_hex")
         val OLED_BG = booleanPreferencesKey("oled_bg")
         val ALBUM_ART_BG = booleanPreferencesKey("album_art_bg")
+        val ALBUM_ART_VISIBILITY = floatPreferencesKey("album_art_visibility")
         val INTENSITY = floatPreferencesKey("intensity")
         val SENSITIVITY = floatPreferencesKey("sensitivity")
         val DRUM_SENSITIVITY = floatPreferencesKey("drum_sensitivity")
@@ -132,6 +133,7 @@ class UserPreferencesRepository(private val context: Context) {
         val CLASSIC_WORD_MODE = stringPreferencesKey("classic_word_mode")
         val WORD_ZOOM_LEVEL = stringPreferencesKey("word_zoom_level")
         val WORD_GAP_SCALE = floatPreferencesKey("word_gap_scale")
+        val LYRIC_CHAR_PRE_ZOOM_ENABLED = booleanPreferencesKey("lyric_char_pre_zoom_enabled")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -156,6 +158,9 @@ class UserPreferencesRepository(private val context: Context) {
         val storedFps = prefs[Keys.TARGET_FPS] ?: 60
         val validFps = if (storedFps in ALLOWED_FPS_OPTIONS) storedFps else 60
         val safeStyleIdx = (prefs[Keys.STYLE_INDEX] ?: 0).coerceIn(0, VisualizerStyle.entries.lastIndex)
+        val storedArtBool = prefs[Keys.ALBUM_ART_BG]
+        val clampedArtVis = (prefs[Keys.ALBUM_ART_VISIBILITY]
+            ?: if (storedArtBool == false) 0f else 0.40f).coerceIn(0f, 1f)
         return VisualizerConfig(
             renderEngineMode = prefs[Keys.RENDER_ENGINE_MODE]?.let {
                 runCatching { RenderEngineMode.valueOf(it) }.getOrNull()
@@ -166,7 +171,8 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: VisualizerColorScheme.ALBUM_ART,
             backgroundHex = prefs[Keys.BACKGROUND_HEX] ?: 0xFF070911,
             useOledBlackBg = prefs[Keys.OLED_BG] ?: false,
-            showAlbumArtBg = prefs[Keys.ALBUM_ART_BG] ?: true,
+            showAlbumArtBg = clampedArtVis > 0.005f,
+            albumArtVisibility = clampedArtVis,
             intensity = prefs[Keys.INTENSITY] ?: 1.0f,
             sensitivity = prefs[Keys.SENSITIVITY] ?: 1.1f,
             drumSensitivity = (prefs[Keys.DRUM_SENSITIVITY] ?: 1.0f).coerceIn(0.3f, 2.5f),
@@ -286,6 +292,7 @@ class UserPreferencesRepository(private val context: Context) {
             lyricVisualEffect = prefs[Keys.LYRIC_VISUAL_EFFECT]?.let {
                 runCatching { LyricVisualEffect.valueOf(it) }.getOrNull()
             } ?: LyricVisualEffect.NONE,
+            lyricCharPreZoomEnabled = prefs[Keys.LYRIC_CHAR_PRE_ZOOM_ENABLED] ?: true,
             bigLyricOffsetX = (prefs[Keys.BIG_LYRIC_OFFSET_X] ?: 0f).coerceIn(-0.42f, 0.42f),
             bigLyricOffsetY = (prefs[Keys.BIG_LYRIC_OFFSET_Y] ?: 0f).coerceIn(-0.42f, 0.42f),
             themeStyle = prefs[Keys.THEME_STYLE]?.let {
@@ -308,8 +315,10 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.STYLE_INDEX] = updated.styleIndex
             prefs[Keys.COLOR_SCHEME] = updated.colorScheme.name
             prefs[Keys.BACKGROUND_HEX] = updated.backgroundHex
+            val effectiveArtVis = updated.effectiveAlbumArtVisibility
             prefs[Keys.OLED_BG] = updated.useOledBlackBg
-            prefs[Keys.ALBUM_ART_BG] = updated.showAlbumArtBg
+            prefs[Keys.ALBUM_ART_BG] = effectiveArtVis > 0.005f
+            prefs[Keys.ALBUM_ART_VISIBILITY] = effectiveArtVis
             prefs[Keys.INTENSITY] = updated.intensity
             prefs[Keys.SENSITIVITY] = updated.sensitivity
             prefs[Keys.DRUM_SENSITIVITY] = updated.drumSensitivity.coerceIn(0.3f, 2.5f)
@@ -381,6 +390,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.BIG_LYRIC_COLOR] = updated.bigLyricColor.name
             prefs[Keys.BIG_LYRIC_TRANSPARENCY_PERCENT] = updated.bigLyricTransparencyPercent.coerceIn(0, 85)
             prefs[Keys.LYRIC_VISUAL_EFFECT] = updated.lyricVisualEffect.name
+            prefs[Keys.LYRIC_CHAR_PRE_ZOOM_ENABLED] = updated.lyricCharPreZoomEnabled
             prefs[Keys.BIG_LYRIC_OFFSET_X] = updated.bigLyricOffsetX.coerceIn(-0.42f, 0.42f)
             prefs[Keys.BIG_LYRIC_OFFSET_Y] = updated.bigLyricOffsetY.coerceIn(-0.42f, 0.42f)
             prefs[Keys.THEME_STYLE] = updated.themeStyle.name

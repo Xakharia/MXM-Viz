@@ -410,6 +410,42 @@ fun SettingsAndToolsScreen(
                     onSelectScheme = { scheme -> onUpdateConfig { it.copy(colorScheme = scheme) } }
                 )
 
+                val artVisibility = config.effectiveAlbumArtVisibility
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Artwork Visibility", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "${(artVisibility * 100f).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Slider(
+                            value = artVisibility,
+                            onValueChange = { v ->
+                                onUpdateConfig {
+                                    it.copy(
+                                        albumArtVisibility = v.coerceIn(0f, 1f),
+                                        showAlbumArtBg = v > 0.005f
+                                    )
+                                }
+                            },
+                            valueRange = 0f..1f,
+                            modifier = Modifier
+                                .fillMaxWidth(0.62f)
+                                .testTag("settings_artwork_visibility_slider")
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

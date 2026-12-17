@@ -116,6 +116,7 @@ fun TimedLyricBannerHost(
     wordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
+    charPreZoomEnabled: Boolean = true,
     activeLine: LyricLine? = null,
     allLines: List<LyricLine> = emptyList(),
     playback: PlaybackMetadata = PlaybackMetadata(),
@@ -150,6 +151,7 @@ fun TimedLyricBannerHost(
             wordMode = wordMode,
             wordZoomLevel = wordZoomLevel,
             wordGapScale = wordGapScale,
+            charPreZoomEnabled = charPreZoomEnabled,
             activeLine = lastVisibleLineObj,
             allLines = allLines,
             playback = playback,
@@ -182,6 +184,7 @@ fun AnimatedLyricLineBanner(
     wordMode: ModernLyricWordMode = ModernLyricWordMode.LINE_BY_LINE,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
+    charPreZoomEnabled: Boolean = true,
     activeLine: LyricLine? = null,
     allLines: List<LyricLine> = emptyList(),
     playback: PlaybackMetadata = PlaybackMetadata(),
@@ -413,6 +416,7 @@ fun AnimatedLyricLineBanner(
                                         shadowColor = appearance.shadowColor,
                                         wordZoomLevel = wordZoomLevel,
                                         wordGapScale = wordGapScale,
+                                        charPreZoomEnabled = charPreZoomEnabled,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 } else {
@@ -426,16 +430,29 @@ fun AnimatedLyricLineBanner(
                                             modifier = Modifier.wrapContentWidth()
                                         )
                                     }
-                                    Text(
-                                        text = currentLine,
-                                        style = lineStyle,
-                                        textAlign = TextAlign.Center,
-                                        color = appearance.textColor,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.wrapContentWidth()
-                                    )
+                                    if (charPreZoomEnabled && isSyncedLyrics && resolvedLine.text.isNotBlank()) {
+                                        LineByLinePreZoomText(
+                                            line = resolvedLine,
+                                            clockProvider = clockProvider,
+                                            style = lineStyle,
+                                            isSynced = true,
+                                            charPreZoomEnabled = true,
+                                            animationsEnabled = true,
+                                            textColorOverride = appearance.textColor,
+                                            modifier = Modifier.wrapContentWidth()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = currentLine,
+                                            style = lineStyle,
+                                            textAlign = TextAlign.Center,
+                                            color = appearance.textColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.wrapContentWidth()
+                                        )
+                                    }
                                 }
                             }
                         }

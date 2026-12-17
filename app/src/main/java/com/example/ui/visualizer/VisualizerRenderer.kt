@@ -429,6 +429,7 @@ internal fun DrawScope.renderVisualizerFrame(
 
     val baseIntensity = config.intensity.coerceIn(0.3f, 2.0f)
     val intensity = if (isGlowPass) (baseIntensity * (1.03f + glow * 0.07f)).coerceIn(0.3f, 2.15f) else baseIntensity
+    val artVisibility = config.effectiveAlbumArtVisibility
     val spec = frame.spectrum
 
     if (!isGlowPass) {
@@ -508,7 +509,8 @@ internal fun DrawScope.renderVisualizerFrame(
             gravityY = gravityY,
             stereo3dEnabled = config.stereo3dDepthEnabled,
             dtSec = dtSec,
-            ballistics = stereoBallistics
+            ballistics = stereoBallistics,
+            artVisibility = artVisibility
         )
         VisualizerStyle.GOLD_WATTS_VU -> drawGoldWattsStereoVu(
             frame = frame,
@@ -520,7 +522,8 @@ internal fun DrawScope.renderVisualizerFrame(
             gravityY = gravityY,
             stereo3dEnabled = config.stereo3dDepthEnabled,
             dtSec = dtSec,
-            ballistics = stereoBallistics
+            ballistics = stereoBallistics,
+            artVisibility = artVisibility
         )
         VisualizerStyle.STEREO_NEON_DOTS -> drawStereoNeonDots(
             frame = frame,
@@ -532,7 +535,8 @@ internal fun DrawScope.renderVisualizerFrame(
             gravityY = gravityY,
             stereo3dEnabled = config.stereo3dDepthEnabled,
             dtSec = dtSec,
-            ballistics = stereoBallistics
+            ballistics = stereoBallistics,
+            artVisibility = artVisibility
         )
         VisualizerStyle.STEREO_VFD_TAPE -> drawStereoVfdTapeDeck(
             frame = frame,
@@ -544,7 +548,8 @@ internal fun DrawScope.renderVisualizerFrame(
             gravityY = gravityY,
             stereo3dEnabled = config.stereo3dDepthEnabled,
             dtSec = dtSec,
-            ballistics = stereoBallistics
+            ballistics = stereoBallistics,
+            artVisibility = artVisibility
         )
         VisualizerStyle.STEREO_CONSOLE_GREEN -> drawStereoConsoleGreen(
             frame = frame,
@@ -556,7 +561,8 @@ internal fun DrawScope.renderVisualizerFrame(
             gravityY = gravityY,
             stereo3dEnabled = config.stereo3dDepthEnabled,
             dtSec = dtSec,
-            ballistics = stereoBallistics
+            ballistics = stereoBallistics,
+            artVisibility = artVisibility
         )
         VisualizerStyle.VIDEO_BACKGROUND -> Unit
         VisualizerStyle.DEPTH_STAGE -> Unit

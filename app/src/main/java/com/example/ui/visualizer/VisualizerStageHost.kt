@@ -216,21 +216,29 @@ fun VisualizerStageHost(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-            }
-
-            else -> {
-                if (config.showAlbumArtBg &&
-                    albumBitmap != null &&
-                    !config.useOledBlackBg &&
-                    config.activeStyle.supportsAlbumArtBackdrop
-                ) {
+                val artAlpha = config.effectiveAlbumArtVisibility
+                if (artAlpha > 0.005f && albumBitmap != null) {
                     Image(
                         bitmap = albumBitmap.asImageBitmap(),
                         contentDescription = "Album artwork backdrop",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
-                            .alpha(0.20f)
+                            .alpha(artAlpha)
+                    )
+                }
+            }
+
+            else -> {
+                val artAlpha = config.effectiveAlbumArtVisibility
+                if (artAlpha > 0.005f && albumBitmap != null) {
+                    Image(
+                        bitmap = albumBitmap.asImageBitmap(),
+                        contentDescription = "Album artwork backdrop",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(artAlpha)
                     )
                 }
 
@@ -406,6 +414,7 @@ fun StageLivePreviewBox(
                                 wordZoomEnabled = config.modernLyricWordZoomEnabled,
                                 wordZoomLevel = config.wordZoomLevel,
                                 wordGapScale = config.wordGapScale,
+                                charPreZoomEnabled = config.lyricCharPreZoomEnabled,
                                 neonStyle = config.modernLyricNeonStyle,
                                 intensity = config.modernLyricIntensity,
                                 speed = config.modernLyricSpeed,

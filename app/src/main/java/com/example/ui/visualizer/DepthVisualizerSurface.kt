@@ -83,6 +83,7 @@ internal data class DepthRenderState(
     val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
     val brightness: Float = 0.80f,
     val transparency: Float = 0.95f,
+    val artworkVisibility: Float = 0.40f,
     val bass: Float = 0f,
     val beatIntensity: Float = 0f,
     val kick: Float = 0f,
@@ -161,7 +162,8 @@ fun DepthVisualizerSurface(
             firePhysics = config.firePhysics,
             smokePhysics = config.smokePhysics,
             brightness = config.brightness.coerceIn(0.2f, 1.0f),
-            transparency = config.transparency.coerceIn(0.2f, 1.0f)
+            transparency = config.transparency.coerceIn(0.2f, 1.0f),
+            artworkVisibility = config.effectiveAlbumArtVisibility
         )
     )
     controller.frameProvider = { currentFrameProvider() }
@@ -581,6 +583,7 @@ private class DepthGlRenderThread(
     private var imgScaleLoc = -1
     private var imgTexLoc = -1
     private var imgBrightLoc = -1
+    private var imgArtAlphaLoc = -1
     private var imgAttrPos = -1
     private var imgAttrUv = -1
     private var imgAttrDepth = -1
@@ -916,6 +919,7 @@ private class DepthGlRenderThread(
             imgScaleLoc = GLES20.glGetUniformLocation(imageProgramId, "uPlaneScale")
             imgTexLoc = GLES20.glGetUniformLocation(imageProgramId, "uTexture")
             imgBrightLoc = GLES20.glGetUniformLocation(imageProgramId, "uBrightness")
+            imgArtAlphaLoc = GLES20.glGetUniformLocation(imageProgramId, "uArtAlpha")
             imgAttrPos = GLES20.glGetAttribLocation(imageProgramId, "aGridPos")
             imgAttrUv = GLES20.glGetAttribLocation(imageProgramId, "aTexCoord")
             imgAttrDepth = GLES20.glGetAttribLocation(imageProgramId, "aDepth")
@@ -1391,29 +1395,35 @@ private class DepthGlRenderThread(
         // LAYER 1 (BOTTOM): GAUSSIAN 3D SPLAT OR SHARP ALBUM-ART DEPTH MESH
         // =====================================================================
         val minDim = minOf(surfaceWidth, surfaceHeight).coerceAtLeast(200).toFloat()
+        val artVisibility = state.artworkVisibility.coerceIn(0f, 1f)
         if (state.isGaussianSplat && hasGaussianCloud) {
-            gaussianSplatRenderer.draw(
-                mvpMatrix = mvpMatrix,
-                planeScaleX = stageScaleX,
-                planeScaleY = stageScaleY,
-                depthStrength = effDepth,
-                densityFraction = state.gaussianSplatDensity,
-                brightness = state.brightness,
-                alpha = state.transparency,
-                bass = state.bass,
-                beat = state.beatIntensity,
-                hat = maxOf(state.hat, hatFlashEnv),
-                phase = phase,
-                tiltYaw = camYaw,
-                tiltPitch = camPitch,
-                minViewportDimPx = minDim
-            )
-        } else {
+            if (artVisibility > 0.005f) {
+                gaussianSplatRenderer.draw(
+                    mvpMatrix = mvpMatrix,
+                    planeScaleX = stageScaleX,
+                    planeScaleY = stageScaleY,
+                    depthStrength = effDepth,
+                    densityFraction = state.gaussianSplatDensity,
+                    brightness = state.brightness,
+                    alpha = (state.transparency * artVisibility).coerceIn(0f, 1f),
+                    bass = state.bass,
+                    beat = state.beatIntensity,
+                    hat = maxOf(state.hat, hatFlashEnv),
+                    phase = phase,
+                    tiltYaw = camYaw,
+                    tiltPitch = camPitch,
+                    minViewportDimPx = minDim
+                )
+            }
+        } else if (artVisibility > 0.005f) {
             GLES20.glUseProgram(imageProgramId)
             GLES20.glUniformMatrix4fv(imgMvpLoc, 1, false, mvpMatrix, 0)
             GLES20.glUniform1f(imgDepthLoc, effDepth)
             GLES20.glUniform2f(imgScaleLoc, stageScaleX, stageScaleY)
             GLES20.glUniform1f(imgBrightLoc, state.brightness)
+            if (imgArtAlphaLoc >= 0) {
+                GLES20.glUniform1f(imgArtAlphaLoc, artVisibility)
+            }
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, imageTextureId)

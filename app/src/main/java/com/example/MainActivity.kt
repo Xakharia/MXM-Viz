@@ -449,6 +449,8 @@ fun AAVisualizerRoot(
                             wordGapScale = config.wordGapScale,
                             onSelectWordZoomLevel = viewModel::setWordZoomLevel,
                             onSetWordGapScale = viewModel::setWordGapScale,
+                            charPreZoomEnabled = config.lyricCharPreZoomEnabled,
+                            onSetCharPreZoomEnabled = viewModel::setLyricCharPreZoomEnabled,
                             onSeekTo = viewModel::seekTo,
                             config = config,
                             albumBitmap = albumBitmap,

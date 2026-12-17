@@ -159,7 +159,7 @@ fun resolveBigLyricColors(
         else -> baseBg
     }
 
-    val sampledAlbumCenter = if (config.showAlbumArtBg && albumBitmap != null && !config.useOledBlackBg) {
+    val sampledAlbumCenter = if (config.effectiveAlbumArtVisibility > 0.005f && albumBitmap != null && !config.useOledBlackBg) {
         sampleCenterBitmapColor(albumBitmap)
     } else {
         null
@@ -241,6 +241,7 @@ fun BigVisualizerLyricsOverlay(
         config.backgroundHex,
         config.useOledBlackBg,
         config.showAlbumArtBg,
+        config.albumArtVisibility,
         config.styleIndex,
         albumBitmap,
         albumPrimary,
@@ -455,6 +456,7 @@ fun BigVisualizerLyricsOverlay(
                         resolvedLine = null,
                         clockProvider = clockProvider,
                         isSyncedLyrics = isSyncedLyrics,
+                        charPreZoomEnabled = false,
                         widthPx = widthPx,
                         heightPx = heightPx,
                         slotOffsetPx = slotOffsetPx,
@@ -486,6 +488,7 @@ fun BigVisualizerLyricsOverlay(
                     resolvedLine = resolvedActiveLine,
                     clockProvider = clockProvider,
                     isSyncedLyrics = isSyncedLyrics,
+                    charPreZoomEnabled = config.lyricCharPreZoomEnabled,
                     widthPx = widthPx,
                     heightPx = heightPx,
                     slotOffsetPx = slotOffsetPx,
@@ -519,6 +522,7 @@ private fun AnimatedBigLyricTextInstance(
     slotOffsetPx: Float,
     topAnchorY: Float,
     isPrimaryTag: Boolean,
+    charPreZoomEnabled: Boolean = true,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
     customTag: String? = null,
@@ -742,7 +746,21 @@ private fun AnimatedBigLyricTextInstance(
                     shadowColor = appearance.shadowColor,
                     wordZoomLevel = wordZoomLevel,
                     wordGapScale = wordGapScale,
+                    charPreZoomEnabled = charPreZoomEnabled,
                     onDoubleTapText = null,
+                    modifier = Modifier
+                        .wrapContentWidth()
+                        .then(tagMod)
+                )
+            } else if (isIncoming && isSyncedLyrics && charPreZoomEnabled && resolvedLine != null) {
+                LineByLinePreZoomText(
+                    line = resolvedLine,
+                    clockProvider = clockProvider,
+                    style = textStyle,
+                    isSynced = true,
+                    charPreZoomEnabled = true,
+                    animationsEnabled = true,
+                    textColorOverride = appearance.textColor,
                     modifier = Modifier
                         .wrapContentWidth()
                         .then(tagMod)

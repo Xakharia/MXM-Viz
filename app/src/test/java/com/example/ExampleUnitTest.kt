@@ -38,6 +38,8 @@ import com.example.model.VideoMotionFrame
 import com.example.ui.lyrics.FOUR_WORD_GROUP_SIZE
 import com.example.ui.lyrics.buildFourWordGroups
 import com.example.ui.lyrics.buildTimedWordsForLine
+import com.example.ui.lyrics.computeAverageWordDurationMs
+import com.example.ui.lyrics.computeCharPreZoomWeights
 import com.example.ui.lyrics.computeCinemaLineTransform
 import com.example.ui.lyrics.computeFittedFourWordFontSp
 import com.example.ui.lyrics.computeFittedSingleLineFontSp
@@ -119,9 +121,9 @@ class ExampleUnitTest {
         assertTrue(VisualizerStyle.STEREO_NEON_DOTS.isStereoMeter)
         assertTrue(VisualizerStyle.STEREO_VFD_TAPE.isStereoMeter)
         assertTrue(VisualizerStyle.STEREO_CONSOLE_GREEN.isStereoMeter)
-        assertFalse(VisualizerStyle.STEREO_NEON_DOTS.supportsAlbumArtBackdrop)
-        assertFalse(VisualizerStyle.STEREO_VFD_TAPE.supportsAlbumArtBackdrop)
-        assertFalse(VisualizerStyle.STEREO_CONSOLE_GREEN.supportsAlbumArtBackdrop)
+        assertTrue(VisualizerStyle.STEREO_NEON_DOTS.supportsAlbumArtBackdrop)
+        assertTrue(VisualizerStyle.STEREO_VFD_TAPE.supportsAlbumArtBackdrop)
+        assertTrue(VisualizerStyle.STEREO_CONSOLE_GREEN.supportsAlbumArtBackdrop)
         assertTrue(VisualizerStyle.VIDEO_BACKGROUND.isVideoBackground)
         assertTrue(VisualizerStyle.DEPTH_STAGE.isDepthStage)
         assertTrue(VisualizerStyle.GAUSSIAN_3D_SPLAT.isGaussianSplat)
@@ -1466,8 +1468,8 @@ class ExampleUnitTest {
         // Style capability flags drive clean contextual menus
         assertFalse(VisualizerStyle.DEPTH_STAGE.supportsGlowBlur)
         assertFalse(VisualizerStyle.GAUSSIAN_3D_SPLAT.supportsGlowBlur)
-        assertFalse(VisualizerStyle.VFD_STEREO_VU.supportsAlbumArtBackdrop)
-        assertFalse(VisualizerStyle.GOLD_WATTS_VU.supportsAlbumArtBackdrop)
+        assertTrue(VisualizerStyle.VFD_STEREO_VU.supportsAlbumArtBackdrop)
+        assertTrue(VisualizerStyle.GOLD_WATTS_VU.supportsAlbumArtBackdrop)
         assertTrue(VisualizerStyle.CLASSIC_BARS.supportsFrequencyTilt)
         assertFalse(VisualizerStyle.OSCILLOSCOPE.supportsFrequencyTilt)
         assertFalse(VisualizerStyle.GOLD_WATTS_VU.supportsAnimationSpeed)
@@ -1790,5 +1792,56 @@ class ExampleUnitTest {
         assertTrue(dt1 != null)
         assertEquals(null, dtDup)
         assertTrue(dtNext != null && dtNext in 0.014f..0.020f)
+    }
+
+    @Test
+    fun artworkVisibilityAndCharPreZoomConfigDefaultsWorkCorrectly() {
+        val defaults = VisualizerConfig()
+        assertEquals(0.40f, defaults.albumArtVisibility, 0.0001f)
+        assertTrue(defaults.lyricCharPreZoomEnabled)
+        assertEquals(0.40f, defaults.effectiveAlbumArtVisibility, 0.0001f)
+
+        val disabledArt = defaults.copy(showAlbumArtBg = false, albumArtVisibility = 0.85f)
+        assertEquals(0f, disabledArt.effectiveAlbumArtVisibility, 0.0001f)
+
+        val fullArt = defaults.copy(albumArtVisibility = 1.0f)
+        assertEquals(1.0f, fullArt.effectiveAlbumArtVisibility, 0.0001f)
+
+        // All 21 visualizers expose artwork backdrop control
+        assertTrue(VisualizerStyle.entries.all { it.supportsAlbumArtBackdrop })
+    }
+
+    @Test
+    fun averageWordDurationAndCharPreZoomWeightsWorkCorrectly() {
+        val line = LyricLine(timeMs = 1000L, text = "Hello World Shining", endTimeMs = 2800L)
+        val words = buildTimedWordsForLine(line, isSynced = true)
+        assertEquals(3, words.size)
+
+        val avgDur = computeAverageWordDurationMs(words)
+        assertTrue("Average word duration should lie in 220..900ms ($avgDur)", avgDur in 220L..900L)
+
+        val secondWordStart = words[1].timeMs // "World" (5 letters)
+        // Before lead window opens: all character pre-zoom weights are 0
+        val beforeLead = computeCharPreZoomWeights(secondWordStart, avgDur, 5, secondWordStart - avgDur - 50L)
+        assertTrue(beforeLead.all { it == 0f })
+
+        // Halfway through lead window: earlier letters lead later letters monotonically
+        val midLead = computeCharPreZoomWeights(secondWordStart, avgDur, 5, secondWordStart - avgDur / 2L)
+        assertTrue("First char should lead last char (${midLead[0]} > ${midLead[4]})", midLead[0] > midLead[4])
+        assertTrue("First char should be near full pre-zoom (${midLead[0]})", midLead[0] > 0.75f)
+
+        // On exact word timestamp: every character has zoomed to 1.0
+        val onBeat = computeCharPreZoomWeights(secondWordStart, avgDur, 5, secondWordStart)
+        assertTrue(onBeat.all { it == 1f })
+    }
+
+    @Test
+    fun stereoVuMaxLedWidenedMarginLightsCorrectly() {
+        val ballistics = StereoMeterBallistics()
+        // Left at 0.81f (inside widened >= 0.80 margin), Right at 0.65f (safe below threshold)
+        val nearMaxFrame = AudioAnalysisFrame(leftRmsLevel = 0.81f, rightRmsLevel = 0.65f, isTrueStereo = true)
+        repeat(24) { ballistics.stepRms(nearMaxFrame, intensity = 1.0f, dtSec = 1f / 60f) }
+        assertTrue("Widened VU max margin should light red LED at 0.81f (${ballistics.leftMaxLed})", ballistics.leftMaxLed > 0.85f)
+        assertTrue("Right channel at 0.65f stays unlit (${ballistics.rightMaxLed})", ballistics.rightMaxLed < 0.05f)
     }
 }

@@ -72,12 +72,13 @@ internal object DepthMaterialShaders {
         precision mediump float;
         uniform sampler2D uTexture;
         uniform float uBrightness;
+        uniform float uArtAlpha;
 
         varying vec2 vTexCoord;
 
         void main() {
             vec3 texel = texture2D(uTexture, vTexCoord).rgb;
-            gl_FragColor = vec4(clamp(texel * uBrightness, 0.0, 1.0), 1.0);
+            gl_FragColor = vec4(clamp(texel * uBrightness, 0.0, 1.0), clamp(uArtAlpha, 0.0, 1.0));
         }
     """.trimIndent()
 

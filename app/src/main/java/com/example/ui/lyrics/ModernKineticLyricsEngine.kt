@@ -73,6 +73,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -100,6 +102,8 @@ import com.example.model.WordZoomLevel
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 import kotlinx.coroutines.isActive
+import java.text.BreakIterator
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
@@ -108,6 +112,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val NeonWhite = Color(0xFFF8FAFF)
 private val NeonCyan = Color(0xFF38F2FF)
@@ -289,6 +294,76 @@ private fun resolvedWordSlotEndMs(words: List<LyricWord>, index: Int): Long {
     } else {
         max(start + 140L, words[index].endTimeMs)
     }
+}
+
+/**
+ * Calculates the average duration per word in milliseconds across [words], clamped to a natural
+ * lead-in window `[220ms .. 900ms]` so letter-by-letter pre-zoom completes cleanly on the word's beat.
+ */
+fun computeAverageWordDurationMs(words: List<LyricWord>): Long {
+    if (words.isEmpty()) return 420L
+    var sum = 0L
+    var count = 0
+    for (i in 0 until words.lastIndex) {
+        val gap = words[i + 1].timeMs - words[i].timeMs
+        if (gap > 0L) {
+            sum += gap.coerceAtMost(1400L)
+            count++
+        }
+    }
+    val lastDur = words.last().endTimeMs - words.last().timeMs
+    if (lastDur > 0L) {
+        sum += lastDur.coerceIn(180L, 1400L)
+        count++
+    }
+    if (count == 0) return 420L
+    return (sum / count).coerceIn(220L, 900L)
+}
+
+/**
+ * Computes staggered 0..1 pre-zoom weights for each character of an upcoming word during the
+ * average-word-duration lead window `[wordStartMs - avgWordDurMs, wordStartMs]`.
+ * At `nowMs >= wordStartMs`, every character reaches 1f so the word arrives already zoomed in letter by letter.
+ */
+fun computeCharPreZoomWeights(
+    wordStartMs: Long,
+    avgWordDurMs: Long,
+    charCount: Int,
+    nowMs: Long
+): FloatArray {
+    if (charCount <= 0) return FloatArray(0)
+    val leadMs = avgWordDurMs.coerceIn(180L, 1200L)
+    val leadStartMs = wordStartMs - leadMs
+    if (nowMs >= wordStartMs) return FloatArray(charCount) { 1f }
+    if (nowMs <= leadStartMs) return FloatArray(charCount) { 0f }
+
+    val progress = ((nowMs - leadStartMs).toFloat() / leadMs.toFloat()).coerceIn(0f, 1f)
+    if (charCount == 1) {
+        val s = progress * progress * (3f - 2f * progress)
+        return floatArrayOf(s)
+    }
+    val rampWidth = 0.45f
+    val maxStart = 1f - rampWidth
+    return FloatArray(charCount) { idx ->
+        val startFrac = (idx.toFloat() / (charCount - 1).toFloat()) * maxStart
+        val localT = ((progress - startFrac) / rampWidth).coerceIn(0f, 1f)
+        localT * localT * (3f - 2f * localT)
+    }
+}
+
+private fun splitGraphemesForPreZoom(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val iterator = BreakIterator.getCharacterInstance()
+    iterator.setText(text)
+    val result = ArrayList<String>(text.length)
+    var start = iterator.first()
+    var end = iterator.next()
+    while (end != BreakIterator.DONE) {
+        result.add(text.substring(start, end))
+        start = end
+        end = iterator.next()
+    }
+    return result
 }
 
 /**
@@ -875,6 +950,7 @@ fun ModernKineticLyricsStage(
     wordZoomEnabled: Boolean = true,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
+    charPreZoomEnabled: Boolean = true,
     neonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
     offsetXFrac: Float = 0f,
     offsetYFrac: Float = 0f,
@@ -1013,6 +1089,7 @@ fun ModernKineticLyricsStage(
                         wordZoomEnabled = wordZoomEnabled,
                         wordZoomLevel = wordZoomLevel,
                         wordGapScale = wordGapScale,
+                        charPreZoomEnabled = charPreZoomEnabled,
                         neonStyle = neonStyle,
                         intensity = intensity,
                         speed = speed,
@@ -1051,6 +1128,7 @@ fun ModernKineticLyricsOverlay(
     wordZoomEnabled: Boolean = true,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
+    charPreZoomEnabled: Boolean = true,
     neonStyle: ModernLyricNeonStyle = ModernLyricNeonStyle.SMOOTH,
     offsetXFrac: Float = 0f,
     offsetYFrac: Float = 0f,
@@ -1160,6 +1238,7 @@ fun ModernKineticLyricsOverlay(
                     wordZoomEnabled = wordZoomEnabled,
                     wordZoomLevel = wordZoomLevel,
                     wordGapScale = wordGapScale,
+                    charPreZoomEnabled = charPreZoomEnabled,
                     neonStyle = neonStyle,
                     intensity = intensity,
                     speed = speed,
@@ -1187,6 +1266,7 @@ private fun SmoothKineticScrollTrack(
     wordZoomEnabled: Boolean,
     wordZoomLevel: WordZoomLevel,
     wordGapScale: Float,
+    charPreZoomEnabled: Boolean,
     neonStyle: ModernLyricNeonStyle,
     intensity: Float,
     speed: Float,
@@ -1384,6 +1464,7 @@ private fun SmoothKineticScrollTrack(
                         wordZoomEnabled = wordZoomEnabled,
                         wordZoomLevel = wordZoomLevel,
                         wordGapScale = wordGapScale,
+                        charPreZoomEnabled = charPreZoomEnabled,
                         neonStyle = neonStyle,
                         intensity = effectiveIntensity,
                         speed = effectiveSpeed,
@@ -1396,6 +1477,35 @@ private fun SmoothKineticScrollTrack(
                         neonGlowColor = activeAccentGlow,
                         onDoubleTapText = onDoubleTapText,
                         modifier = Modifier.wrapContentWidth()
+                    )
+                } else if (charPreZoomEnabled && animationsEnabled && isSynced && timedWords.isNotEmpty()) {
+                    val lineStyle = remember(line.text, animationStyle, effectiveIntensity, animationsEnabled, fontSp) {
+                        resolveKineticSingleLineStyle(
+                            text = line.text,
+                            animationStyle = animationStyle,
+                            intensity = effectiveIntensity,
+                            animationsEnabled = animationsEnabled,
+                            fontSp = fontSp,
+                            isPrimary = true
+                        )
+                    }
+                    val currentTap by rememberUpdatedState(onDoubleTapText)
+                    val tapMod = if (onDoubleTapText != null) {
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures(onDoubleTap = { currentTap?.invoke() })
+                        }
+                    } else Modifier
+                    LineByLinePreZoomText(
+                        line = line,
+                        timedWords = timedWords,
+                        clockProvider = clockProvider,
+                        style = lineStyle,
+                        isSynced = true,
+                        charPreZoomEnabled = true,
+                        animationsEnabled = true,
+                        modifier = Modifier
+                            .wrapContentWidth()
+                            .then(tapMod)
                     )
                 } else {
                     KineticSingleLineText(
@@ -1457,6 +1567,7 @@ fun FourWordZoomLine(
     neonGlowColor: Color = NeonCyan,
     wordZoomLevel: WordZoomLevel = WordZoomLevel.ZOOM_2X,
     wordGapScale: Float = 1.0f,
+    charPreZoomEnabled: Boolean = true,
     onDoubleTapText: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1636,12 +1747,38 @@ fun FourWordZoomLine(
             val boundedWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.toFloat() else 0f
             val boundedHeightPx = if (constraints.hasBoundedHeight) constraints.maxHeight.toFloat() else 0f
 
+            val avgWordDurMs = remember(resolvedWords) { computeAverageWordDurationMs(resolvedWords) }
+            val preZoomWordWeights = if (charPreZoomEnabled && animationsEnabled) {
+                FloatArray(wordCount) { idx ->
+                    val w = resolvedWords[idx]
+                    if (frameNowMs >= w.timeMs) {
+                        0f
+                    } else {
+                        val chars = computeCharPreZoomWeights(
+                            wordStartMs = w.timeMs,
+                            avgWordDurMs = avgWordDurMs,
+                            charCount = w.text.length.coerceAtLeast(1),
+                            nowMs = frameNowMs
+                        )
+                        var sum = 0f
+                        for (c in chars) sum += c
+                        (sum / chars.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    }
+                }
+            } else {
+                FloatArray(wordCount)
+            }
+
             val windowCount = (targetWinEnd - targetWinStart + 1).coerceAtLeast(1)
             val windowWordWidths = FloatArray(windowCount) { localIdx ->
                 measuredTokens.first.getOrElse(targetWinStart + localIdx) { 0f }
             }
             val windowFocus = FloatArray(windowCount) { localIdx ->
-                activeWeights.getOrElse(targetWinStart + localIdx) { 0f }
+                val gIdx = targetWinStart + localIdx
+                max(
+                    activeWeights.getOrElse(gIdx) { 0f },
+                    preZoomWordWeights.getOrElse(gIdx) { 0f } * 0.85f
+                ).coerceIn(0f, 1f)
             }
             val windowPast = FloatArray(windowCount) { localIdx ->
                 pastWeights.getOrElse(targetWinStart + localIdx) { 0f }
@@ -1810,36 +1947,119 @@ fun FourWordZoomLine(
                                 )
                             }
 
+                            val preW = preZoomWordWeights.getOrElse(globalIdx) { 0f }
+                            val wordTiming = resolvedWords[globalIdx]
+                            val graphemes = remember(tokenText) { splitGraphemesForPreZoom(tokenText) }
+                            val charWeights = if (charPreZoomEnabled && animationsEnabled && graphemes.isNotEmpty() && frameNowMs < wordTiming.timeMs + 160L) {
+                                computeCharPreZoomWeights(
+                                    wordStartMs = wordTiming.timeMs,
+                                    avgWordDurMs = avgWordDurMs,
+                                    charCount = graphemes.size,
+                                    nowMs = frameNowMs
+                                )
+                            } else {
+                                null
+                            }
+                            val inCharLead = charWeights != null && charWeights.any { it in 0.004f..0.996f }
+                            val inPostSettle = charWeights != null &&
+                                frameNowMs >= wordTiming.timeMs &&
+                                frameNowMs < wordTiming.timeMs + 160L &&
+                                !isRtl
+                            val postSettle = if (frameNowMs >= wordTiming.timeMs) {
+                                ((frameNowMs - wordTiming.timeMs).toFloat() / 160f).coerceIn(0f, 1f)
+                            } else 0f
+                            val effectiveWordProminence = max(combinedActiveW, preW).coerceIn(0f, 1f)
+                            val effectiveWordAlpha = if (!animationsEnabled) {
+                                1.0f
+                            } else {
+                                ((0.58f + 0.42f * effectiveWordProminence).coerceIn(0.55f, 1.0f) * edgeVisibility).coerceIn(0f, 1f)
+                            }
+
                             Box(
                                 modifier = Modifier
-                                    .zIndex(1f + combinedActiveW * 3f)
+                                    .zIndex(1f + effectiveWordProminence * 3f)
                                     .testTag("kinetic_word_$globalIdx")
+                                    .clearAndSetSemantics {
+                                        this.text = AnnotatedString(tokenText)
+                                    }
                                     .graphicsLayer {
-                                        alpha = wordAlpha
+                                        alpha = effectiveWordAlpha
                                         scaleX = wordZoomScale
                                         scaleY = wordZoomScale
                                         transformOrigin = TransformOrigin(0.5f, 0.5f)
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = tokenText,
-                                    style = normalStyle,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.graphicsLayer {
-                                        alpha = (1f - boldMorph * 0.85f).coerceIn(0f, 1f)
+                                if ((inCharLead || inPostSettle) && !isRtl && graphemes.size > 1 && charWeights != null) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        graphemes.forEachIndexed { cIdx, glyph ->
+                                            val cw = charWeights.getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
+                                            val charProm = max(combinedActiveW, cw).coerceIn(0f, 1f)
+                                            val floatArcY = -sin(cw * PI).toFloat() * (fontSp * 0.22f * density) * (1f - postSettle)
+                                            val charScale = 1f + cw * 0.16f * (1f - postSettle)
+                                            val charAlpha = (0.62f + 0.38f * charProm).coerceIn(0f, 1f)
+                                            Box(
+                                                modifier = Modifier.graphicsLayer {
+                                                    alpha = charAlpha
+                                                    translationY = floatArcY
+                                                    scaleX = charScale
+                                                    scaleY = charScale
+                                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                                },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = glyph,
+                                                    style = normalStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.graphicsLayer {
+                                                        alpha = (1f - charProm * 0.85f).coerceIn(0f, 1f)
+                                                    }
+                                                )
+                                                Text(
+                                                    text = glyph,
+                                                    style = boldStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.graphicsLayer {
+                                                        alpha = charProm.coerceIn(0f, 1f)
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
-                                )
-                                Text(
-                                    text = tokenText,
-                                    style = boldStyle,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.graphicsLayer {
-                                        alpha = boldMorph.coerceIn(0f, 1f)
+                                } else {
+                                    val rtlFloatY = if (isRtl && preW > 0f && frameNowMs < wordTiming.timeMs + 160L) {
+                                        -sin(preW * PI).toFloat() * (fontSp * 0.18f * density) * (1f - postSettle)
+                                    } else 0f
+                                    val renderMorph = if (!animationsEnabled) 0.90f else effectiveWordProminence
+                                    Box(
+                                        modifier = Modifier.graphicsLayer {
+                                            translationY = rtlFloatY
+                                        },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = tokenText,
+                                            style = normalStyle,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.graphicsLayer {
+                                                alpha = (1f - renderMorph * 0.85f).coerceIn(0f, 1f)
+                                            }
+                                        )
+                                        Text(
+                                            text = tokenText,
+                                            style = boldStyle,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.graphicsLayer {
+                                                alpha = renderMorph.coerceIn(0f, 1f)
+                                            }
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
                     }
@@ -1878,36 +2098,26 @@ fun FourWordZoomLine(
     }
 }
 
-@Composable
-private fun KineticSingleLineText(
+private fun resolveKineticSingleLineStyle(
     text: String,
     animationStyle: ModernLyricAnimationStyle,
     intensity: Float,
     animationsEnabled: Boolean,
     fontSp: Float,
-    isPrimary: Boolean,
-    onDoubleTapText: (() -> Unit)? = null
-) {
-    val currentDoubleTapText by rememberUpdatedState(onDoubleTapText)
-    val textTapMod = if (isPrimary && onDoubleTapText != null) {
-        Modifier.pointerInput(Unit) {
-            detectTapGestures(onDoubleTap = { currentDoubleTapText?.invoke() })
-        }
-    } else Modifier
-    val isRtl = remember(text) { containsRtlScript(text) }
-    val brush = remember(animationStyle) {
-        when (animationStyle) {
-            ModernLyricAnimationStyle.FLOW -> Brush.linearGradient(
-                colors = listOf(NeonCyan, NeonWhite, NeonViolet, NeonMagenta)
-            )
-            ModernLyricAnimationStyle.CINEMATIC -> Brush.linearGradient(
-                colors = listOf(NeonWhite, Color(0xFFD8F7FF), Color(0xFFE7DBFF), NeonWhite)
-            )
-            ModernLyricAnimationStyle.PIXELATE,
-            ModernLyricAnimationStyle.MINIMAL -> Brush.linearGradient(
-                colors = listOf(NeonWhite, NeonWhite)
-            )
-        }
+    isPrimary: Boolean
+): TextStyle {
+    val isRtl = containsRtlScript(text)
+    val brush = when (animationStyle) {
+        ModernLyricAnimationStyle.FLOW -> Brush.linearGradient(
+            colors = listOf(NeonCyan, NeonWhite, NeonViolet, NeonMagenta)
+        )
+        ModernLyricAnimationStyle.CINEMATIC -> Brush.linearGradient(
+            colors = listOf(NeonWhite, Color(0xFFD8F7FF), Color(0xFFE7DBFF), NeonWhite)
+        )
+        ModernLyricAnimationStyle.PIXELATE,
+        ModernLyricAnimationStyle.MINIMAL -> Brush.linearGradient(
+            colors = listOf(NeonWhite, NeonWhite)
+        )
     }
 
     val shadow = when {
@@ -1929,7 +2139,7 @@ private fun KineticSingleLineText(
         )
     }
 
-    val style = if (isPrimary && animationsEnabled && animationStyle != ModernLyricAnimationStyle.MINIMAL) {
+    return if (isPrimary && animationsEnabled && animationStyle != ModernLyricAnimationStyle.MINIMAL) {
         TextStyle(
             brush = brush,
             fontFamily = OutfitFontFamily,
@@ -1950,6 +2160,174 @@ private fun KineticSingleLineText(
             textAlign = TextAlign.Center,
             textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
             shadow = shadow
+        )
+    }
+}
+
+/**
+ * Floating letter-by-letter pre-zoom renderer for LINE_BY_LINE mode across Modern Kinetic and Classic styles.
+ * Calculates the average word duration and smoothly zooms + floats each upcoming word's characters
+ * one by one ahead of the word's timestamp so it arrives already zoomed in on its beat.
+ * RTL scripts (Arabic/Persian/Hebrew) preserve cursive ligatures by animating whole words cleanly.
+ */
+@Composable
+fun LineByLinePreZoomText(
+    line: LyricLine,
+    clockProvider: () -> Long,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    timedWords: List<LyricWord> = remember(line) { buildTimedWordsForLine(line, isSynced = true) },
+    isSynced: Boolean = true,
+    charPreZoomEnabled: Boolean = true,
+    animationsEnabled: Boolean = true,
+    textColorOverride: Color? = null
+) {
+    val isRtl = remember(line.text) { containsRtlScript(line.text) }
+    val resolvedStyle = remember(style, textColorOverride, isRtl) {
+        val base = if (textColorOverride != null) style.copy(color = textColorOverride) else style
+        base.copy(textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content)
+    }
+
+    if (!charPreZoomEnabled || !animationsEnabled || !isSynced || timedWords.isEmpty() || line.text.isBlank()) {
+        CompositionLocalProvider(
+            LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+        ) {
+            Text(
+                text = line.text,
+                style = resolvedStyle,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = modifier
+            )
+        }
+        return
+    }
+
+    val avgWordDurMs = remember(timedWords) { computeAverageWordDurationMs(timedWords) }
+    val density = LocalDensity.current.density
+    val fontSp = resolvedStyle.fontSize.value.takeIf { it > 0f } ?: 22f
+    var frameNowMs by remember(line, timedWords) { mutableLongStateOf(clockProvider()) }
+
+    LaunchedEffect(line, timedWords) {
+        frameNowMs = clockProvider()
+        while (isActive) {
+            withFrameNanos {
+                val nextNow = clockProvider()
+                if (nextNow != frameNowMs) frameNowMs = nextNow
+            }
+        }
+    }
+
+    val wordGraphemes = remember(timedWords) {
+        timedWords.map { splitGraphemesForPreZoom(it.text) }
+    }
+
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
+        Row(
+            modifier = modifier.clearAndSetSemantics {
+                this.text = AnnotatedString(line.text)
+            },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            timedWords.forEachIndexed { wIdx, word ->
+                val glyphs = wordGraphemes[wIdx]
+                val postSettle = if (frameNowMs >= word.timeMs) {
+                    ((frameNowMs - word.timeMs).toFloat() / 180f).coerceIn(0f, 1f)
+                } else 0f
+
+                if (isRtl || glyphs.size <= 1) {
+                    val w = computeCharPreZoomWeights(
+                        wordStartMs = word.timeMs,
+                        avgWordDurMs = avgWordDurMs,
+                        charCount = 1,
+                        nowMs = frameNowMs
+                    ).firstOrNull() ?: 1f
+                    val charScale = 0.90f + 0.16f * w - 0.06f * w * postSettle
+                    val floatY = -sin(w * PI).toFloat() * (fontSp * 0.20f * density) * (1f - postSettle)
+                    val charAlpha = (0.64f + 0.36f * w).coerceIn(0f, 1f)
+                    Text(
+                        text = word.text,
+                        style = resolvedStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = charAlpha
+                            translationY = floatY
+                            scaleX = charScale
+                            scaleY = charScale
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        }
+                    )
+                } else {
+                    val charWeights = computeCharPreZoomWeights(
+                        wordStartMs = word.timeMs,
+                        avgWordDurMs = avgWordDurMs,
+                        charCount = glyphs.size,
+                        nowMs = frameNowMs
+                    )
+                    glyphs.forEachIndexed { cIdx, glyph ->
+                        val cw = charWeights.getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
+                        val charScale = 0.90f + 0.16f * cw - 0.06f * cw * postSettle
+                        val floatY = -sin(cw * PI).toFloat() * (fontSp * 0.20f * density) * (1f - postSettle)
+                        val charAlpha = (0.64f + 0.36f * cw).coerceIn(0f, 1f)
+                        Text(
+                            text = glyph,
+                            style = resolvedStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = charAlpha
+                                translationY = floatY
+                                scaleX = charScale
+                                scaleY = charScale
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            }
+                        )
+                    }
+                }
+                if (wIdx < timedWords.lastIndex) {
+                    Text(
+                        text = " ",
+                        style = resolvedStyle.copy(shadow = null),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KineticSingleLineText(
+    text: String,
+    animationStyle: ModernLyricAnimationStyle,
+    intensity: Float,
+    animationsEnabled: Boolean,
+    fontSp: Float,
+    isPrimary: Boolean,
+    onDoubleTapText: (() -> Unit)? = null
+) {
+    val currentDoubleTapText by rememberUpdatedState(onDoubleTapText)
+    val textTapMod = if (isPrimary && onDoubleTapText != null) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { currentDoubleTapText?.invoke() })
+        }
+    } else Modifier
+    val isRtl = remember(text) { containsRtlScript(text) }
+    val style = remember(text, animationStyle, intensity, animationsEnabled, fontSp, isPrimary) {
+        resolveKineticSingleLineStyle(
+            text = text,
+            animationStyle = animationStyle,
+            intensity = intensity,
+            animationsEnabled = animationsEnabled,
+            fontSp = fontSp,
+            isPrimary = isPrimary
         )
     }
 
