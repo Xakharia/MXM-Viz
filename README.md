@@ -1,46 +1,53 @@
 # MXM Vis
 
-A real-time music visualizer, video stage, and synchronized lyrics experience for Android, built with Kotlin and Jetpack Compose (Material 3).
+A real-time music visualizer, 3D depth stage, stereo hardware meter deck, video stage, and synchronized lyrics experience for Android — built with Kotlin, Jetpack Compose (Material 3), and OpenGL ES.
 
 ## Features
 
-### Visualizers & Video Backgrounds
-- **20 Visualizer Styles** across 8 categories (`Spectrum`, `Radial & Halo`, `Waveform`, `Particles`, `Geometric`, `Psychedelic`, `Retro 2000s`, and `Video`):
-  - **Spectrum & Waveform:** Classic Spectrum, Mirror Horizon, Liquid Contour, Neon Oscilloscope, Harmonic Ribbons
-  - **Radial & Particles:** Circular Ring, Dual Counter-Ring, Auto Horizon, Constellation
-  - **Geometric & Psychedelic:** Prism Kaleidoscope, Hexagon Matrix, Chroma Plasma
-  - **Retro & Stereo Meters:** 2000s Peak Meter, CRT Phosphor XY, Dot Matrix VU, Stereo LED (Vertical & Horizontal), Cyan VFD Stereo VU, Warm Watts Stereo VU (true L/R stereo dB peak & RMS meters when using Internal Audio Capture)
-  - **Video Background:** Seamless looping built-in or user-imported videos with automatic portrait/landscape rotation and full-bleed scaling
-- **Visual Styles Grid & Favorites:**
-  - 3-column static thumbnail preview grid with one-tap favorite stars on each tile
-  - Filter by category or lock visualizer cycling to favorites only
-- **Fluid Motion & Frame Rates:**
-  - Frame-rate-independent smoothing, Bezier contours, and configurable intensity, sensitivity, frequency tilt, and glow softness (while stereo LED/VU meters remain crisp for instant transient response)
-  - Selectable refresh rates: **30, 60, or 90 FPS**
+### 21 Visualizer Styles Across 8 Categories
+- **Spectrum (`Spectrum`):** `Classic Spectrum` (64-band segmented LED bars with peak hold), `Mirror Horizon`, `Liquid Contour` (smooth cubic-bezier frequency curve)
+- **Waveform (`Waveform`):** `Neon Oscilloscope` (multi-trace time-domain scope), `Harmonic Ribbons`
+- **Radial & Particles (`Radial & Halo`, `Particles`):** `Auto Horizon` (low-distraction automotive pulse), `Constellation` (beat-reactive connected node field)
+- **Psychedelic (`Psychedelic`):** `Chroma Plasma`
+- **Retro 2000s & True Stereo Meters (`Retro 2000s`):**
+  - `2000s Peak Meter`, `CRT Phosphor XY`, `Dot Matrix VU`
+  - `Stereo LED (Vertical)` & `Stereo LED (Horizontal)`
+  - `Cyan VFD Stereo VU`, `Warm Watts Stereo VU`
+  - `Neon Dots Stereo` (vertical tapered Cyan Left / Amber Right neon dot bars), `Tape Deck VFD` (-40 to +10 dB fluorescent twin peak meter), and `Studio Console Bars` (angled mixing console green micro-slat bars with dB scale)
+  - **Hardware Meter Physics:** Silky spring-damper analog needle swing with subtle motion trail, rapid magnetic downward pull on volume drops, textured LED/VFD diffuser cells, per-channel pulsing red Max-VU peak indicator LEDs, 3D tilt depth shadows, and aspect-locked portrait (stacked) & landscape (side-by-side) layouts
+- **Video (`Video`):** `Video Background` with seamless built-in loops (`Blue Storm Loop`, `Magma Plasma Loop`) or user-imported videos, auto portrait/landscape rotation, and full-bleed scaling
+- **3D Depth & Volumetric (`Depth`):**
+  - `Depth Stage`: OpenGL ES 3D depth-mapped stage with selectable interactive atmospheric physics (`Sand`, `Fire`, `Smoke`, or `None`), gravity sensor tilt, and two-finger tilt/pinch gestures
+  - `Gaussian 3D Splat`: OpenGL volumetric 3D Gaussian splatting generated from album artwork depth
+
+### Dual Render Engines & Artwork Backdrop Control
+- **Render Engines:** Choose between **OpenGL ES** (GPU-accelerated bloom, 3D shaders, and smooth stereo meters — default) or **Standard Canvas** (Compose 2D Canvas)
+- **Artwork Visibility (`0%–100%`, default `40%`):** Adjust album artwork backdrop opacity across all 21 visualizers from both Settings and the Visualizer quick-customization sheet
+- **Default Artwork Fallback:** Automatically uses the transparent unclipped **MXM Vis** emblem as the backdrop when a playing track has no embedded album artwork
+- **Tuning & Refresh Rates:** Adjustable glow & blur softness (`0.19` default), brightness (`0.80` default), intensity, sensitivity, drum sensitivity, frequency tilt, animation speed, and **30 / 60 / 90 FPS** targets
 
 ### Three Lyric Engine Styles
-- **Synchronized LRCLIB & Enhanced LRC:** Automatic time-synced lyrics via [LRCLIB](https://lrclib.net) with playback sync offset controls (`-0.5s` / `+0.5s`), manual search, and automatic RTL (Farsi/Arabic/Hebrew) bidirectional layout support.
+- **Synchronized LRCLIB & Enhanced LRC:** Automatic time-synced lyrics via [LRCLIB](https://lrclib.net) with sync offset controls (`-0.5s` / `+0.5s`), manual search, and automatic RTL (Farsi/Arabic/Hebrew) bidirectional layout support
+- **Clean Single-Line Transitions:** Outgoing lines perform a crisp, fast in-place fade-out without color shifts or cluttered stacked previous/next text
+- **Floating Letter-by-Letter Pre-Zoom (Modern & Classic):** Calculates average word duration ahead of each word's cue and smoothly floats and zooms upcoming characters one by one so each word arrives already zoomed on beat (works in both **Word by Word** and **Line by Line** modes, with a dedicated toggle in Lyric Customization)
 - **1. Modern Kinetic (Default):**
-  - Smooth vertical line-to-line scrolling with **80% transparent previous** and **60% transparent next** context lines
-  - **4 Style Presets:** `Cinematic` (3D depth tilt), `Flow` (lateral wave-glide), `Pixelate` (outgoing line shrinks, pixelates, and disappears), and `Minimal`
-  - **3-Word Sliding Focus:** Upcoming word morphs into heavy bold, active word zooms in smoothly with `Smooth Neon` or `Flickering Neon` glow, and passed word zooms out back through bold to normal
-  - **Configurable Zoom & Gap:** Choose `2x` (default), `3x`, or `4x` word zoom strength and adjust **Words Gap** (`50%–250%`) in the customization menu; if zoomed words would exceed screen width, neighboring words smoothly zoom out so the entire line always fits without clipping
-  - **Interactive Stage:** Drag & drop lyric positioning, double-tap lyrics to switch kinetic styles, and Fullscreen stage mode
+  - **4 Style Presets:** `Cinematic` (3D depth tilt), `Flow` (lateral wave-glide), `Pixelate` (pixelated shrink exit), and `Minimal`
+  - **4-Word Sliding Marquee:** Displays 4 words at a time, smoothly scrolling earlier words out as words 3, 4, 5+ arrive while keeping zoomed sung words illuminated
+  - **Customizable Focus:** `2x` (default), `3x`, or `4x` word zoom strength, `Words Gap` (`50%–250%`), `Smooth Neon` or `Flickering Neon` active glow, draggable positioning, and double-tap style cycling
 - **2. Classic:**
-  - Works in **Word by Word** (with the same 3-word smooth bold morph, `2x`/`3x`/`4x` zoom strength, `Words Gap` control, and dynamic fit) or **Line by Line** mode across all Classic views
-  - **5 Fonts & 3 Sizes:** Default (`Plus Jakarta Sans`), `Roboto`, `Modern Antiqua`, `Outfit`, and `Pixel` (`Pixelify Sans`), plus pre-fitted `Normal`, `Big`, and `Very Big` sizing
-  - **Transitions & Atmospheric FX:** `Normal`, `Scroll Up`, `Slide Right-to-Left`, and `Flow` transitions alongside `Fire`, `Water Drop`, `Frozen`, `Smoke`, and `Mist` aura effects with live preview
-  - **Big Visualizer Lyrics:** Full-stage overlay with 6 animations (`Scroll Up`, `Top & Zoom`, `Fly In & Out`, `Rotate`, `Distortion`, `Bounce`), adjustable transparency, draggable position, and automatic album-contrast text colors
+  - Supports both **Word by Word** (4-word sliding marquee + letter-by-letter pre-zoom) and **Line by Line** (with letter-by-letter pre-zoom)
+  - **5 Fonts & 3 Sizes:** `Default` (`Plus Jakarta Sans`), `Roboto`, `Modern Antiqua`, `Outfit`, and `Pixel` (`Pixelify Sans`), in `Normal`, `Big`, or `Very Big`
+  - **Transitions & Atmospheric FX:** `Normal`, `Scroll Up`, `Slide Right-to-Left`, and `Flow` transitions alongside `Fire`, `Water Drop`, `Frozen`, `Smoke`, and `Mist` aura effects
+  - **Big Visualizer Overlay:** 6 animations (`Scroll Up`, `Top & Zoom`, `Fly In & Out`, `Rotate`, `Distortion`, `Bounce`), adjustable transparency, draggable position, and automatic high-contrast album colors
 - **3. Kinetic (MXM Cinema):**
-  - Editorial condensed uppercase kinetic typography anchored directly to song & beat timestamps
-  - Multi-layer composition (`Primary`, `Secondary`, and `Background` fragments) with 6 alternating motion presets (`Oversized Crop`, `Cross Slide`, `Layered Drift`, `Word Impact`, `Wide Sweep`, `Echo Dissolve`)
-  - **Match Video Motion:** Optical-flow motion estimation tracks looped video backgrounds and synchronizes lyric drift with onscreen camera/texture movement
-  - Configurable Motion Intensity, Animation Speed, Typography Scale, Layer Spacing, and Text Opacity
+  - Editorial condensed uppercase typography anchored to song & beat timestamps across 6 alternating presets (`Oversized Crop`, `Cross Slide`, `Layered Drift`, `Word Impact`, `Wide Sweep`, `Echo Dissolve`)
+  - **Color Modes:** `Artwork Neon`, `White`, and `Slow RGB`
+  - **Match Video Motion:** Tracks movement in looped video backgrounds and synchronizes kinetic drift
 
-### Color Palettes, Themes & Audio Sources
-- **Color Palettes & Themes:** **Song Artwork** palette extraction alongside curated neon palettes (`Cyber Cyan`, `Neon Violet`, `Sunset Ember`, `Emerald Matrix`, `Rainbow Prism`, `Monochrome Ice`), plus 5 app themes (`Dark Studio`, `Pure Black OLED`, `Glassmorphic`, `Hardware Rack`, `Flat Contrast`)
+### Palettes, Themes & Audio Sources
+- **Color Palettes & App Themes:** `Song Artwork` dynamic palette extraction plus curated palettes (`Cyber Cyan`, `Neon Violet`, `Sunset Ember`, `Emerald Matrix`, `Rainbow Prism`, `Monochrome Ice`), and 5 app themes (`Dark Studio`, `Pure Black OLED`, `Apple Glass`, `Hardware Rack`, `Flat Contrast`)
 - **Multiple Audio Input Sources:**
-  - External Player Session (`AudioEffect` / `Visualizer` session hook)
+  - External Player Session (`AudioEffect` / `Visualizer`)
   - Internal Audio Capture (Android 10+ `AudioPlaybackCapture` via `MediaProjection` for true L/R stereo analysis)
   - Microphone Input
   - Local Audio File playback
@@ -48,26 +55,26 @@ A real-time music visualizer, video stage, and synchronized lyrics experience fo
 ### Touch & Gesture Controls (Viz Stage)
 - **Swipe Left / Right:** Switch visualizer style
 - **Swipe Up / Down:** Adjust media volume
-- **Tap:** Toggle HUD controls (auto-hides top controls after 3 seconds)
-- **Double-Tap:** Cycle visualizer color palette (or cycle Big Lyrics animation / Modern Kinetic style when double-tapping lyrics)
-- **Long-Press Lyric Box / Stage Center:** Toggle Big Lyrics overlay on or off in Classic mode
+- **Tap:** Toggle HUD controls
+- **Double-Tap:** Cycle visualizer color palette (or cycle lyric animation / kinetic style when double-tapping lyrics)
+- **Two-Finger Drag / Pinch:** Interactive 3D tilt & zoom on Depth / Stereo 3D stages
 
 ## Navigation
 
-- **Viz:** Fullscreen-capable visualizer & video stage, gesture controls, synced lyric overlays, expandable seek bar, and playback transport controls
-- **Styles:** 3-column style selector, video background library/importer, category filters, favorites lock, and visualizer tuning sliders
-- **Lyrics:** Dedicated synced lyrics stage, LRCLIB search/offset controls, quick engine & reveal toggles, Fullscreen mode, and the full customization sheet (`Word Zoom Strength`, `Words Gap`, animations, fonts, and effects)
-- **Engine:** Frame rate (`30`/`60`/`90` FPS), palettes, app themes, audio input sources, and system permission shortcuts
+- **Viz:** Fullscreen visualizer & video stage, Car Dashboard layout support, gesture controls, synced lyric overlays, expandable seek bar, and transport controls
+- **Styles:** 3-column preview grid, video background library/importer, category filters, favorites-only lock, and visualizer/artwork tuning sliders
+- **Lyrics:** Synced lyrics stage, LRCLIB search & sync offset controls, quick reveal/motion/zoom toggles, fullscreen mode, and the full customization sheet
+- **Engine:** Render engine (`OpenGL ES` / `Standard Canvas`), target FPS (`30`/`60`/`90`), artwork visibility default, palettes, app themes, audio sources, and system permission shortcuts
 
 ## Requirements
 
-- **Android:** 7.0 (API 24) or higher (`targetSdk` 36, `compileSdk` 36)
+- **Android:** 7.0 (API 24) or higher (`minSdk` 24, `compileSdk` 36, `targetSdk` 36)
 - **Permissions (requested as needed):**
   - **Notification Access:** Mirrors track title, artist, album art, playback position, and state from active music players
   - **Audio Capture (`RECORD_AUDIO`):** Required for visualizer sessions, internal playback capture, or microphone input
   - **Notifications (`POST_NOTIFICATIONS`):** Foreground audio-engine service status on Android 13+
   - **Bluetooth Connect (`BLUETOOTH_CONNECT`):** Displays active Bluetooth audio output device on Android 12+
-  - **Media Picker:** Uses Android's zero-permission Photo Picker for importing video backgrounds and local audio picker for audio files
+  - **Media Picker:** Uses Android's zero-permission Photo Picker for video backgrounds and local audio picker for audio files
 
 ## Building the APK
 
@@ -85,7 +92,7 @@ Open the project in Android Studio or run:
 ./gradlew assembleDebug
 ```
 
-Run unit tests with:
+Run unit & Robolectric tests with:
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -95,6 +102,7 @@ Run unit tests with:
 
 - **Language:** Kotlin
 - **UI:** Jetpack Compose, Material 3, Navigation Compose
-- **Audio & Video:** Android `Visualizer`, `AudioRecord`, `MediaProjection` (`AudioPlaybackCapture`), `NotificationListenerService`, custom FFT & stereo peak/RMS processor, `MediaPlayer` + `TextureView` optical-flow motion tracking
+- **Graphics & Physics:** OpenGL ES 2.0/3.x shaders, Gaussian 3D Splatting, 2D Stable Fluids (`Fire`/`Smoke`), PBD granular `Sand`, Compose `Canvas`
+- **Audio & Video:** Android `Visualizer`, `AudioRecord`, `MediaProjection` (`AudioPlaybackCapture`), `NotificationListenerService`, custom FFT & stereo peak/RMS ballistics, `MediaPlayer` + `TextureView` optical-flow motion tracking
 - **Networking & Persistence:** OkHttp, DataStore Preferences, Kotlinx Serialization, Coil
 - **Lyrics API:** [LRCLIB](https://lrclib.net)
