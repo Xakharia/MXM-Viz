@@ -511,12 +511,17 @@ internal object DepthFieldProcessor {
     fun buildImageGeometry(
         luma: FloatArray,
         gridSide: Int = IMAGE_MESH_SIDE,
-        artworkAspect: Float = 1.0f
+        artworkAspect: Float = 1.0f,
+        smoothForGaussian: Boolean = false
     ): DepthImageGeometry {
         val side = gridSide.coerceIn(24, 160)
         val total = side * side
         val safeLuma = if (luma.size == total) luma else FloatArray(total) { idx -> luma.getOrElse(idx) { 0.5f } }
-        val depth = estimateDepthFromLumaWithCenterBias(safeLuma, side, blurRadius = 2)
+        val depth = if (smoothForGaussian) {
+            GaussianSplatGenerator.estimateSmoothGaussianDepth(safeLuma, side)
+        } else {
+            estimateDepthFromLumaWithCenterBias(safeLuma, side, blurRadius = 2)
+        }
         val (sandHeight, sandCavity) = buildSandCollisionAndCavityMaps(safeLuma, depth, side)
         val vertices = FloatArray(total * IMAGE_FLOATS_PER_VERTEX)
         var ptr = 0
@@ -579,7 +584,8 @@ internal object DepthFieldProcessor {
         albumBitmap: Bitmap?,
         primaryRgb: FloatArray,
         secondaryRgb: FloatArray,
-        gridSide: Int = IMAGE_MESH_SIDE
+        gridSide: Int = IMAGE_MESH_SIDE,
+        smoothForGaussian: Boolean = false
     ): DepthImageMesh {
         val side = gridSide.coerceIn(24, 160)
         val total = side * side
@@ -609,10 +615,11 @@ internal object DepthFieldProcessor {
             }
             for (i in 0 until total) {
                 val px = pixels[i]
-                val r = AndroidColor.red(px) / 255f
-                val g = AndroidColor.green(px) / 255f
-                val b = AndroidColor.blue(px) / 255f
-                luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
+                val a = AndroidColor.alpha(px) / 255f
+                val r = (AndroidColor.red(px) / 255f) * a
+                val g = (AndroidColor.green(px) / 255f) * a
+                val b = (AndroidColor.blue(px) / 255f) * a
+                luma[i] = (0.299f * r + 0.587f * g + 0.114f * b) * a
             }
         } else {
             artworkAspect = 1.0f
@@ -630,7 +637,12 @@ internal object DepthFieldProcessor {
             gradientLuma.copyInto(luma)
         }
 
-        val geom = buildImageGeometry(luma = luma, gridSide = side, artworkAspect = artworkAspect)
+        val geom = buildImageGeometry(
+            luma = luma,
+            gridSide = side,
+            artworkAspect = artworkAspect,
+            smoothForGaussian = smoothForGaussian
+        )
         val vb = ByteBuffer.allocateDirect(geom.vertices.size * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()

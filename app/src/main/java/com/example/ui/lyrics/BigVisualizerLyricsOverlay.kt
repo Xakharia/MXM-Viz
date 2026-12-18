@@ -349,10 +349,10 @@ fun BigVisualizerLyricsOverlay(
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val availLineWidthPx = (widthPx - with(density) { 48.dp.toPx() }).coerceAtLeast(24f)
-        val availLineHeightPx = (heightPx * 0.45f).coerceAtLeast(24f)
+        val availLineHeightPx = (heightPx * 0.58f).coerceAtLeast(36f)
 
         val fittedFontSp = if (config.classicWordMode == ModernLyricWordMode.WORD_BY_WORD && isSyncedLyrics) {
-            rememberFittedFourWordFontSp(
+            rememberFittedMultiLineWordFontSp(
                 allLines = allLines,
                 fallbackText = lyricText,
                 maxWidthPx = availLineWidthPx,
@@ -361,10 +361,11 @@ fun BigVisualizerLyricsOverlay(
                 fontFamily = config.lyricFontFamily.toComposeFontFamily(),
                 wordZoomEnabled = true,
                 wordZoomLevel = config.wordZoomLevel,
-                wordGapScale = config.wordGapScale
+                wordGapScale = config.wordGapScale,
+                minSp = 14f
             )
         } else {
-            rememberFittedSingleLineFontSp(
+            rememberFittedMultiLineFontSp(
                 allLines = allLines,
                 fallbackText = lyricText,
                 maxWidthPx = availLineWidthPx,
@@ -372,7 +373,7 @@ fun BigVisualizerLyricsOverlay(
                 targetBaseSp = targetFontSp,
                 fontFamily = config.lyricFontFamily.toComposeFontFamily(),
                 fontWeight = FontWeight.ExtraBold,
-                zoomHeadroom = 1.04f
+                minSp = 13f
             )
         }
 
@@ -676,8 +677,8 @@ private fun AnimatedBigLyricTextInstance(
                     style = textStyle,
                     textAlign = TextAlign.Center,
                     color = Color(0xFF00E5FF),
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = 6,
+                    softWrap = true,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .wrapContentWidth()
@@ -698,8 +699,8 @@ private fun AnimatedBigLyricTextInstance(
                     style = textStyle,
                     textAlign = TextAlign.Center,
                     color = Color(0xFFFF2A85),
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = 6,
+                    softWrap = true,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .wrapContentWidth()
@@ -723,10 +724,13 @@ private fun AnimatedBigLyricTextInstance(
                     style = textStyle,
                     effect = visualEffect,
                     appearance = appearance,
-                    maxLines = 1,
+                    maxLines = 6,
                     modifier = Modifier.wrapContentWidth()
                 )
             }
+
+            val availViewportWidthPx = (widthPx - with(LocalDensity.current) { 48.dp.toPx() }).coerceAtLeast(24f)
+            val availViewportHeightPx = (heightPx * 0.60f).coerceAtLeast(48f)
 
             if (useWordFocus) {
                 FourWordZoomLine(
@@ -748,6 +752,8 @@ private fun AnimatedBigLyricTextInstance(
                     wordGapScale = wordGapScale,
                     charPreZoomEnabled = charPreZoomEnabled,
                     onDoubleTapText = null,
+                    maxViewportWidthPx = availViewportWidthPx,
+                    maxViewportHeightPx = availViewportHeightPx,
                     modifier = Modifier
                         .wrapContentWidth()
                         .then(tagMod)
@@ -762,7 +768,7 @@ private fun AnimatedBigLyricTextInstance(
                     animationsEnabled = true,
                     textColorOverride = appearance.textColor,
                     modifier = Modifier
-                        .wrapContentWidth()
+                        .fillMaxWidth()
                         .then(tagMod)
                 )
             } else {
@@ -771,8 +777,8 @@ private fun AnimatedBigLyricTextInstance(
                     style = textStyle,
                     textAlign = TextAlign.Center,
                     color = appearance.textColor,
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = 6,
+                    softWrap = true,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .wrapContentWidth()

@@ -42,6 +42,8 @@ import com.example.ui.lyrics.computeAverageWordDurationMs
 import com.example.ui.lyrics.computeCharPreZoomWeights
 import com.example.ui.lyrics.computeCinemaLineTransform
 import com.example.ui.lyrics.computeFittedFourWordFontSp
+import com.example.ui.lyrics.computeFittedMultiLineTextFontSp
+import com.example.ui.lyrics.computeFittedMultiLineWordFontSp
 import com.example.ui.lyrics.computeFittedSingleLineFontSp
 import com.example.ui.lyrics.computeFourWordFocusState
 import com.example.ui.lyrics.computeFourWordFocusWeightsForGroup
@@ -50,6 +52,8 @@ import com.example.ui.lyrics.computeFourWordGroupScalesAndGaps
 import com.example.ui.lyrics.computeFourWordPastWeightsForGroup
 import com.example.ui.lyrics.computeSlidingFourWordWindowBounds
 import com.example.ui.lyrics.computeSlowRandomRgbColors
+import com.example.ui.lyrics.computeWrappedLyricsTargetScrollY
+import com.example.ui.lyrics.computeWrappedWordGridPlan
 import com.example.ui.lyrics.findActiveWordIndex
 import com.example.model.MaterialPhysicsConfig
 import com.example.model.RefillAudioDriver
@@ -98,6 +102,7 @@ import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.max
 import kotlin.math.sin
 
 class ExampleUnitTest {
@@ -1569,9 +1574,11 @@ class ExampleUnitTest {
         val directBuf = GaussianSplatGenerator.toDirectFloatBuffer(cloud)
         assertEquals(cloud.floats.size, directBuf.remaining())
 
-        // Outer border pixels attenuate 3D extrusion depth smoothly toward zero
+        // Outer border pixels attenuate 3D extrusion depth smoothly relative to center without harsh zero-pinch distortion
         var edgeDepthSum = 0f
         var edgeCount = 0
+        var centerDepthSum = 0f
+        var centerCount = 0
         for (i in 0 until cloud.splatCount) {
             val nx = cloud.floats[i * stride]
             val ny = cloud.floats[i * stride + 1]
@@ -1579,10 +1586,15 @@ class ExampleUnitTest {
             if (kotlin.math.abs(nx) > 0.96f || kotlin.math.abs(ny) > 0.96f) {
                 edgeDepthSum += d
                 edgeCount++
+            } else if (kotlin.math.abs(nx) < 0.25f && kotlin.math.abs(ny) < 0.25f) {
+                centerDepthSum += d
+                centerCount++
             }
         }
-        assertTrue(edgeCount > 100)
-        assertTrue("Edge 3D depth should taper smoothly toward zero (avg=${edgeDepthSum / edgeCount})", edgeDepthSum / edgeCount < 0.06f)
+        assertTrue(edgeCount > 100 && centerCount > 100)
+        val edgeAvg = edgeDepthSum / edgeCount
+        val centerAvg = centerDepthSum / centerCount
+        assertTrue("Edge 3D depth ($edgeAvg) should taper smoothly below center ($centerAvg)", edgeAvg < centerAvg * 0.85f)
     }
 
     @Test
@@ -1971,5 +1983,135 @@ class ExampleUnitTest {
             )
         )
         assertTrue("Manual mode applies user manual green color", manualOverride.primary.green > 0.85f && manualOverride.primary.red < 0.1f)
+    }
+
+    @Test
+    fun wrappedWordByWordRemovesFourWordCapKeepsZoomAndScrollsSmoothly() {
+        val eightWords = FloatArray(8) { 92f }
+        val eightHeights = FloatArray(8) { 32f }
+        val focus = floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f)
+        val past = floatArrayOf(1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f)
+
+        val plan = computeWrappedWordGridPlan(
+            wordWidthsPx = eightWords,
+            wordHeightsPx = eightHeights,
+            focusWeights = focus,
+            pastWeights = past,
+            maxWidthPx = 420f,
+            maxSingleRowHeightPx = 300f,
+            fontSp = 24f,
+            density = 1f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_2X,
+            wordGapScale = 1.0f,
+            isRtl = false,
+            animationsEnabled = true
+        )
+
+        // All 8 words placed (no 4-word cutoff) across multiple rows
+        assertEquals(8, plan.placements.size)
+        assertTrue("Long sentence wraps onto multiple rows (${plan.rowHeightsPx.size})", plan.rowHeightsPx.size >= 2)
+        // Previously sung words 0..2 remain zoomed in alongside active word 3
+        for (i in 0..3) {
+            assertEquals(WordZoomLevel.ZOOM_2X.activeScale, plan.scales[i], 0.02f)
+        }
+        for (i in 4..7) {
+            assertEquals(WordZoomLevel.ZOOM_2X.inactiveScale, plan.scales[i], 0.02f)
+        }
+
+        // RTL wrapping places first Arabic/Persian word on the right edge of its row (positive offsetFromCenter)
+        val rtlPlan = computeWrappedWordGridPlan(
+            wordWidthsPx = eightWords,
+            wordHeightsPx = eightHeights,
+            focusWeights = focus,
+            pastWeights = past,
+            maxWidthPx = 420f,
+            maxSingleRowHeightPx = 300f,
+            fontSp = 24f,
+            density = 1f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_2X,
+            wordGapScale = 1.0f,
+            isRtl = true,
+            animationsEnabled = true
+        )
+        assertTrue("RTL first word starts right of center", rtlPlan.placements[0].offsetFromCenterXPx > 0f)
+
+        // Vertical scroll: row 0 keeps scrollY == 0; deep active row scrolls upward smoothly to stay in viewport
+        val scrollAtTop = computeWrappedLyricsTargetScrollY(
+            rowTopsPx = plan.rowTopsPx,
+            rowHeightsPx = plan.rowHeightsPx,
+            totalContentHeightPx = plan.totalContentHeightPx,
+            viewportHeightPx = plan.rowHeightsPx[0] * 1.15f,
+            activeRowIndex = 0
+        )
+        assertEquals(0f, scrollAtTop, 0.5f)
+
+        val lastRow = plan.rowTopsPx.lastIndex
+        val scrollAtBottom = computeWrappedLyricsTargetScrollY(
+            rowTopsPx = plan.rowTopsPx,
+            rowHeightsPx = plan.rowHeightsPx,
+            totalContentHeightPx = plan.totalContentHeightPx,
+            viewportHeightPx = plan.rowHeightsPx[0] * 1.15f,
+            activeRowIndex = lastRow
+        )
+        assertTrue("Overflowing bottom row scrolls earlier rows upward ($scrollAtBottom)", scrollAtBottom > 0f)
+
+        // Multi-line word fitter keeps comfortable font size on generous viewport instead of crushing into 1 row
+        val multiWordSp = computeFittedMultiLineWordFontSp(
+            allTexts = listOf("One Two Three Four Five Six Seven Eight Nine Ten"),
+            maxWidthPx = 420f,
+            maxHeightPx = 280f,
+            targetBaseSp = 30f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_2X,
+            wordGapScale = 1.0f,
+            density = 1f
+        ) { word, sp -> (word.length * sp * 0.58f) to (sp * 1.2f) }
+        assertTrue("Multi-line fitter preserves readable font sp >= 18 ($multiWordSp)", multiWordSp >= 18f)
+
+        // Multi-line text fitter allows wrapping to avoid single-line tiny 9sp cramping
+        val multiLineTextSp = computeFittedMultiLineTextFontSp(
+            allTexts = listOf("Dancing through the endless neon city lights tonight with you forevermore"),
+            maxWidthPx = 380f,
+            maxHeightPx = 220f,
+            targetBaseSp = 28f,
+            minSp = 13f,
+            measureWrappedLine = { text, sp, maxW ->
+                val lineLen = max(1, (maxW / (sp * 0.58f)).toInt())
+                val linesNeeded = ((text.length + lineLen - 1) / lineLen).coerceAtLeast(1)
+                linesNeeded to (linesNeeded * sp * 1.24f)
+            },
+            measureWordWidth = { w, sp -> w.length * sp * 0.58f }
+        )
+        assertTrue("Multi-line text fitter stays readable >= 20sp ($multiLineTextSp)", multiLineTextSp >= 20f)
+    }
+
+    @Test
+    fun gaussianSmoothDepthRemovesStepCliffsWhilePreservingRelief() {
+        val side = 48
+        // Sharp synthetic step edge in luma (0 vs 1): smooth depth estimator must avoid harsh vertical cliffs
+        val luma = FloatArray(side * side) { idx ->
+            val x = idx % side
+            val y = idx / side
+            if (x in 16..31 && y in 16..31) 1.0f else 0.0f
+        }
+        val smoothDepth = GaussianSplatGenerator.estimateSmoothGaussianDepth(luma, side)
+        assertEquals(side * side, smoothDepth.size)
+
+        var maxAdjacentDelta = 0f
+        for (y in 1 until side - 1) {
+            for (x in 1 until side - 1) {
+                val c = smoothDepth[y * side + x]
+                val right = smoothDepth[y * side + (x + 1)]
+                val down = smoothDepth[(y + 1) * side + x]
+                maxAdjacentDelta = max(maxAdjacentDelta, kotlin.math.abs(c - right))
+                maxAdjacentDelta = max(maxAdjacentDelta, kotlin.math.abs(c - down))
+            }
+        }
+        assertTrue("Smooth Gaussian depth prevents sharp Z tearing cliffs ($maxAdjacentDelta)", maxAdjacentDelta < 0.14f)
+        val centerDepth = smoothDepth[(side / 2) * side + (side / 2)]
+        val outerDepth = smoothDepth[2 * side + 2]
+        assertTrue("Center foreground relief remains ahead of dark outer background ($centerDepth > $outerDepth)", centerDepth > outerDepth + 0.10f)
     }
 }

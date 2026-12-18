@@ -181,8 +181,9 @@ fun DepthVisualizerSurface(
     controller.onGlFailed = { msg -> currentGlFailed?.invoke(msg) }
     controller.setExternalPaused(paused)
 
-    // Build sharp bottom album-art textured mesh asynchronously whenever artwork or fallback colors change
+    // Build sharp bottom album-art textured mesh asynchronously whenever artwork, style, or fallback colors change
     LaunchedEffect(
+        config.activeStyle.isGaussianSplat,
         albumBitmap,
         palette.primary.red,
         palette.primary.green,
@@ -193,12 +194,14 @@ fun DepthVisualizerSurface(
     ) {
         val primaryArr = floatArrayOf(palette.primary.red, palette.primary.green, palette.primary.blue)
         val secondaryArr = floatArrayOf(palette.secondary.red, palette.secondary.green, palette.secondary.blue)
+        val smoothGaussian = config.activeStyle.isGaussianSplat
         val mesh = withContext(Dispatchers.Default) {
             DepthFieldProcessor.buildImageMesh(
                 albumBitmap = albumBitmap,
                 primaryRgb = primaryArr,
                 secondaryRgb = secondaryArr,
-                gridSide = DepthFieldProcessor.IMAGE_MESH_SIDE
+                gridSide = DepthFieldProcessor.IMAGE_MESH_SIDE,
+                smoothForGaussian = smoothGaussian
             )
         }
         controller.updateImageMesh(mesh)
@@ -1392,37 +1395,23 @@ private class DepthGlRenderThread(
         Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         // =====================================================================
-        // LAYER 1 (BOTTOM): GAUSSIAN 3D SPLAT OR SHARP ALBUM-ART DEPTH MESH
+        // LAYER 1 (BOTTOM): SHARP CONTINUOUS DEPTH MESH + VOLUMETRIC GAUSSIAN SPLATS
         // =====================================================================
         val minDim = minOf(surfaceWidth, surfaceHeight).coerceAtLeast(200).toFloat()
         val artVisibility = state.artworkVisibility.coerceIn(0f, 1f)
-        if (state.isGaussianSplat && hasGaussianCloud) {
-            if (artVisibility > 0.005f) {
-                gaussianSplatRenderer.draw(
-                    mvpMatrix = mvpMatrix,
-                    planeScaleX = stageScaleX,
-                    planeScaleY = stageScaleY,
-                    depthStrength = effDepth,
-                    densityFraction = state.gaussianSplatDensity,
-                    brightness = state.brightness,
-                    alpha = (state.transparency * artVisibility).coerceIn(0f, 1f),
-                    bass = state.bass,
-                    beat = state.beatIntensity,
-                    hat = maxOf(state.hat, hatFlashEnv),
-                    phase = phase,
-                    tiltYaw = camYaw,
-                    tiltPitch = camPitch,
-                    minViewportDimPx = minDim
-                )
+        if (artVisibility > 0.005f) {
+            val baseArtAlpha = if (state.isGaussianSplat) {
+                (state.transparency * artVisibility).coerceIn(0f, 1f)
+            } else {
+                artVisibility
             }
-        } else if (artVisibility > 0.005f) {
             GLES20.glUseProgram(imageProgramId)
             GLES20.glUniformMatrix4fv(imgMvpLoc, 1, false, mvpMatrix, 0)
             GLES20.glUniform1f(imgDepthLoc, effDepth)
             GLES20.glUniform2f(imgScaleLoc, stageScaleX, stageScaleY)
             GLES20.glUniform1f(imgBrightLoc, state.brightness)
             if (imgArtAlphaLoc >= 0) {
-                GLES20.glUniform1f(imgArtAlphaLoc, artVisibility)
+                GLES20.glUniform1f(imgArtAlphaLoc, baseArtAlpha)
             }
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -1447,6 +1436,25 @@ private class DepthGlRenderThread(
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
             GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+
+            if (state.isGaussianSplat && hasGaussianCloud) {
+                gaussianSplatRenderer.draw(
+                    mvpMatrix = mvpMatrix,
+                    planeScaleX = stageScaleX,
+                    planeScaleY = stageScaleY,
+                    depthStrength = effDepth,
+                    densityFraction = state.gaussianSplatDensity,
+                    brightness = state.brightness,
+                    alpha = (state.transparency * artVisibility * 0.65f).coerceIn(0f, 1f),
+                    bass = state.bass,
+                    beat = state.beatIntensity,
+                    hat = maxOf(state.hat, hatFlashEnv),
+                    phase = phase,
+                    tiltYaw = camYaw,
+                    tiltPitch = camPitch,
+                    minViewportDimPx = minDim
+                )
+            }
         }
 
         // =====================================================================

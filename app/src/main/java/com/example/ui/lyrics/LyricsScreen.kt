@@ -1311,7 +1311,7 @@ private fun LyricsListContent(
             }
         }
         isFullscreen -> {
-            // Classic Fullscreen stage: ONLY the active line on 1 fitted line (no previous or next lines)
+            // Classic Fullscreen stage: renders full wrapped multi-line lyrics with smooth scrolling when long
             val lines = lyricsState.lyrics.lines
             val activeLine = lines.getOrNull(lyricsState.activeLineIndex)
             val isSynced = lyricsState.lyrics.isSynced
@@ -1325,10 +1325,10 @@ private fun LyricsListContent(
                 val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                 val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 val availWidthPx = (widthPx - with(density) { 32.dp.toPx() }).coerceAtLeast(24f)
-                val availHeightPx = (heightPx * 0.48f).coerceAtLeast(24f)
+                val availHeightPx = (heightPx * 0.62f).coerceAtLeast(36f)
 
                 val fittedFullscreenSp = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD && isSynced) {
-                    rememberFittedFourWordFontSp(
+                    rememberFittedMultiLineWordFontSp(
                         allLines = lines,
                         maxWidthPx = availWidthPx,
                         maxHeightPx = availHeightPx,
@@ -1336,17 +1336,18 @@ private fun LyricsListContent(
                         fontFamily = composeFont,
                         wordZoomEnabled = true,
                         wordZoomLevel = wordZoomLevel,
-                        wordGapScale = wordGapScale
+                        wordGapScale = wordGapScale,
+                        minSp = 14f
                     )
                 } else {
-                    rememberFittedSingleLineFontSp(
+                    rememberFittedMultiLineFontSp(
                         allLines = lines,
                         maxWidthPx = availWidthPx,
                         maxHeightPx = availHeightPx,
                         targetBaseSp = lyricFontSize.fullscreenActiveSp,
                         fontFamily = composeFont,
                         fontWeight = FontWeight.ExtraBold,
-                        zoomHeadroom = 1.04f
+                        minSp = 13f
                     )
                 }
 
@@ -1440,6 +1441,8 @@ private fun LyricsListContent(
                                         wordZoomLevel = wordZoomLevel,
                                         wordGapScale = wordGapScale,
                                         charPreZoomEnabled = charPreZoomEnabled,
+                                        maxViewportWidthPx = availWidthPx,
+                                        maxViewportHeightPx = availHeightPx,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 } else if (isSynced && charPreZoomEnabled && currentLine.text.isNotBlank()) {
@@ -1459,8 +1462,8 @@ private fun LyricsListContent(
                                         style = lineStyle,
                                         color = primaryTint,
                                         textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        softWrap = false,
+                                        maxLines = 8,
+                                        softWrap = true,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -1481,15 +1484,31 @@ private fun LyricsListContent(
                 val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                 val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 val rowPadPx = with(density) { 128.dp.toPx() }
-                val fittedListActiveSp = rememberFittedSingleLineFontSp(
-                    allLines = lines,
-                    maxWidthPx = (widthPx - rowPadPx).coerceAtLeast(24f),
-                    maxHeightPx = (heightPx * 0.35f).coerceAtLeast(24f),
-                    targetBaseSp = lyricFontSize.listActiveSp,
-                    fontFamily = composeFont,
-                    fontWeight = FontWeight.Bold,
-                    zoomHeadroom = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD) 1.08f else 1.04f
-                )
+                val availListWidthPx = (widthPx - rowPadPx).coerceAtLeast(24f)
+                val availListHeightPx = (heightPx * 0.42f).coerceAtLeast(36f)
+                val fittedListActiveSp = if (classicWordMode == ModernLyricWordMode.WORD_BY_WORD && isSynced) {
+                    rememberFittedMultiLineWordFontSp(
+                        allLines = lines,
+                        maxWidthPx = availListWidthPx,
+                        maxHeightPx = availListHeightPx,
+                        targetBaseSp = lyricFontSize.listActiveSp,
+                        fontFamily = composeFont,
+                        wordZoomEnabled = true,
+                        wordZoomLevel = wordZoomLevel,
+                        wordGapScale = wordGapScale,
+                        minSp = 12f
+                    )
+                } else {
+                    rememberFittedMultiLineFontSp(
+                        allLines = lines,
+                        maxWidthPx = availListWidthPx,
+                        maxHeightPx = availListHeightPx,
+                        targetBaseSp = lyricFontSize.listActiveSp,
+                        fontFamily = composeFont,
+                        fontWeight = FontWeight.Bold,
+                        minSp = 12f
+                    )
+                }
 
                 LazyColumn(
                     state = listState,
@@ -1677,6 +1696,8 @@ private fun LyricsListContent(
                                             wordZoomLevel = wordZoomLevel,
                                             wordGapScale = wordGapScale,
                                             charPreZoomEnabled = charPreZoomEnabled,
+                                            maxViewportWidthPx = availListWidthPx,
+                                            maxViewportHeightPx = availListHeightPx,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 44.dp)
@@ -1694,7 +1715,7 @@ private fun LyricsListContent(
                                                 style = rowTextStyle,
                                                 effect = lyricVisualEffect,
                                                 appearance = activeFxAppearance,
-                                                maxLines = 1,
+                                                maxLines = 6,
                                                 modifier = Modifier.padding(horizontal = 44.dp)
                                             )
                                         }
@@ -1716,8 +1737,8 @@ private fun LyricsListContent(
                                                 style = rowTextStyle,
                                                 textAlign = TextAlign.Center,
                                                 color = animatedColor,
-                                                maxLines = 1,
-                                                softWrap = false,
+                                                maxLines = 6,
+                                                softWrap = true,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 44.dp)
                                             )

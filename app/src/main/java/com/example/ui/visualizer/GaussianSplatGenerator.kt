@@ -63,13 +63,14 @@ internal object GaussianSplatGenerator {
             }
             for (i in 0 until pixelTotal) {
                 val px = pixels[i]
-                val r = AndroidColor.red(px) / 255f
-                val g = AndroidColor.green(px) / 255f
-                val b = AndroidColor.blue(px) / 255f
+                val a = AndroidColor.alpha(px) / 255f
+                val r = (AndroidColor.red(px) / 255f) * a
+                val g = (AndroidColor.green(px) / 255f) * a
+                val b = (AndroidColor.blue(px) / 255f) * a
                 rgb[i * 3] = r
                 rgb[i * 3 + 1] = g
                 rgb[i * 3 + 2] = b
-                luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
+                luma[i] = (0.299f * r + 0.587f * g + 0.114f * b) * a
             }
         } else {
             artworkAspect = 1.0f
@@ -96,6 +97,36 @@ internal object GaussianSplatGenerator {
         )
     }
 
+    /**
+     * Smooth, distortion-free depth relief shared between the continuous textured mesh and
+     * the 3D Gaussian splats so straight lines, faces, and borders never crack, bend, or tear.
+     */
+    internal fun estimateSmoothGaussianDepth(luma: FloatArray, side: Int): FloatArray {
+        val totalPixels = side * side
+        val macroDepth = DepthFieldProcessor.estimateDepthFromLumaWithCenterBias(
+            luma = luma,
+            side = side,
+            blurRadius = 10
+        )
+        val smoothDepth = DepthFieldProcessor.separableBoxBlur2Pass(macroDepth, side, radius = 6)
+        val depth = FloatArray(totalPixels)
+        val denom = (side - 1).coerceAtLeast(1).toFloat()
+        for (y in 0 until side) {
+            val v = y / denom
+            val edgeY = smoothstep01(0.0f, 0.08f, min(v, 1f - v))
+            val row = y * side
+            for (x in 0 until side) {
+                val u = x / denom
+                val edgeX = smoothstep01(0.0f, 0.08f, min(u, 1f - u))
+                // Gentle border softening without pinching corners/edges to zero
+                val edgeMask = 0.55f + 0.45f * (edgeX * edgeY)
+                val idx = row + x
+                depth[idx] = (smoothDepth[idx] * edgeMask).coerceIn(0f, 1f)
+            }
+        }
+        return depth
+    }
+
     fun generateFromField(
         rgb: FloatArray,
         luma: FloatArray,
@@ -111,16 +142,9 @@ internal object GaussianSplatGenerator {
         }
         val safeRgb = if (rgb.size >= totalPixels * 3) rgb else FloatArray(totalPixels * 3) { 0.5f }
 
-        // Smooth macro 3D relief + local plateau so surfaces glide smoothly without distortion
-        val macroDepth = DepthFieldProcessor.estimateDepthFromLumaWithCenterBias(
-            luma = safeLuma,
-            side = side,
-            blurRadius = 6
-        )
-        val plateauDepth = DepthFieldProcessor.separableBoxBlur2Pass(macroDepth, side, radius = 8)
         val localLumaAvg = DepthFieldProcessor.separableBoxBlur2Pass(safeLuma, side, radius = 4)
 
-        // Identify sharp high-contrast glyph/text strokes vs smooth image body
+        // Detect subtle detail edges solely for gentle sheen highlight (never jagged depth cliffs)
         val strokeRaw = FloatArray(totalPixels)
         for (y in 0 until side) {
             val row = y * side
@@ -134,39 +158,18 @@ internal object GaussianSplatGenerator {
                 val gy = safeLuma[yPrev * side + x] - safeLuma[yNext * side + x]
                 val grad = sqrt(gx * gx + gy * gy)
                 val contrast = abs(safeLuma[idx] - localLumaAvg[idx])
-                strokeRaw[idx] = ((contrast * 2.9f + grad * 1.35f - 0.14f) * 3.1f).coerceIn(0f, 1f)
+                strokeRaw[idx] = ((contrast * 2.4f + grad * 1.15f - 0.16f) * 2.6f).coerceIn(0f, 1f)
             }
         }
         val strokeCenter = DepthFieldProcessor.separableBoxBlur2Pass(strokeRaw, side, radius = 1)
-        val bevelSkirt = DepthFieldProcessor.separableBoxBlur2Pass(strokeCenter, side, radius = 3)
-
-        // Compose final depth: smooth 3D volume + flat-topped beveled relief for sharp text + edge falloff
-        val depth = FloatArray(totalPixels)
-        for (y in 0 until side) {
-            val v = y / (side - 1).coerceAtLeast(1).toFloat()
-            val edgeY = smoothstep01(0.0f, 0.18f, min(v, 1f - v))
-            val row = y * side
-            for (x in 0 until side) {
-                val u = x / (side - 1).coerceAtLeast(1).toFloat()
-                val edgeX = smoothstep01(0.0f, 0.18f, min(u, 1f - u))
-                // Near artwork borders, attenuate 3D extrusion smoothly to prevent edge warping
-                val edge3dMask = edgeX * edgeY
-                val idx = row + x
-                val stroke = strokeCenter[idx]
-                val skirt = bevelSkirt[idx]
-                val bevelPresence = max(stroke, skirt).coerceIn(0f, 1f)
-                val baseSurface = macroDepth[idx] * (1f - bevelPresence * 0.85f) + plateauDepth[idx] * (bevelPresence * 0.85f)
-                val bevelRelief = stroke * 0.11f + skirt * 0.055f
-                depth[idx] = ((baseSurface + bevelRelief) * edge3dMask).coerceIn(0f, 1f)
-            }
-        }
+        val depth = estimateSmoothGaussianDepth(safeLuma, side)
 
         val rawFloats = FloatArray(count * FLOATS_PER_SPLAT)
         val depthBuckets = 128
         val bucketCounts = IntArray(depthBuckets)
         val splatBuckets = IntArray(count)
 
-        val baseSize = (2.22f / sqrt(DEFAULT_SPLAT_COUNT.toFloat())) * 1.48f
+        val baseSize = (2.22f / sqrt(DEFAULT_SPLAT_COUNT.toFloat())) * 1.62f
         val maxIdx = side - 1
 
         var ptr = 0
@@ -205,37 +208,19 @@ internal object GaussianSplatGenerator {
 
             val centerIdx = iy * side + ix
             val strokeWeight = strokeCenter[centerIdx].coerceIn(0f, 1f)
-            val bevelWeight = max(strokeWeight, bevelSkirt[centerIdx] * 0.65f).coerceIn(0f, 1f)
+            val bevelWeight = (strokeWeight * 0.55f).coerceIn(0f, 1f)
 
-            // Gentle smooth contour orientation only; keep crisp text/strokes un-sheared and circular
-            val ixPrev = max(ix - 1, 0)
-            val iyPrev = max(iy - 1, 0)
-            val gx = localLumaAvg[iy * side + ix1] - localLumaAvg[iy * side + ixPrev]
-            val gy = localLumaAvg[iyPrev * side + ix] - localLumaAvg[iy1 * side + ix]
-            val gradMag = sqrt(gx * gx + gy * gy).coerceIn(0f, 1f)
-            val rotRad = if (strokeWeight < 0.25f && gradMag > 0.02f) {
-                atan2(gy.toDouble(), gx.toDouble()).toFloat() + (PI.toFloat() * 0.5f)
-            } else {
-                0f
-            }
-
-            // Smooth near-isotropic Gaussians in body (zero streaking distortion); crisp tight circular splats on text
-            val anisotropy = if (strokeWeight > 0.25f) 1.0f else (1.0f + (gradMag * 0.45f).coerceIn(0f, 0.16f))
-            val scaleFactor = if (strokeWeight > 0.25f) {
-                0.80f + seedSub * 0.10f
-            } else {
-                1.08f + seedSub * 0.12f
-            }
-            val scaleX = (baseSize * scaleFactor * anisotropy).coerceIn(0.0045f, 0.042f)
-            val scaleY = (baseSize * scaleFactor / anisotropy).coerceIn(0.0045f, 0.040f)
-            val opacity = (0.86f + strokeWeight * 0.11f + d01 * 0.03f).coerceIn(0.82f, 0.98f)
+            // Pure isotropic circular splats (no anisotropic shear/streaking distortion)
+            val scaleFactor = 1.14f + seedSub * 0.10f
+            val splatRadius = (baseSize * scaleFactor).coerceIn(0.0065f, 0.045f)
+            val opacity = (0.86f + strokeWeight * 0.08f + d01 * 0.04f).coerceIn(0.82f, 0.98f)
 
             rawFloats[ptr++] = nx
             rawFloats[ptr++] = ny
             rawFloats[ptr++] = d01
-            rawFloats[ptr++] = rotRad
-            rawFloats[ptr++] = scaleX
-            rawFloats[ptr++] = scaleY
+            rawFloats[ptr++] = 0f
+            rawFloats[ptr++] = splatRadius
+            rawFloats[ptr++] = splatRadius
             rawFloats[ptr++] = opacity
             rawFloats[ptr++] = bevelWeight
             rawFloats[ptr++] = r

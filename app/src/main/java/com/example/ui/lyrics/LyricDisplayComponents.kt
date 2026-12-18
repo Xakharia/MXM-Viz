@@ -258,28 +258,30 @@ fun AnimatedLyricLineBanner(
             val density = LocalDensity.current
             val extraPadDp = if (visualEffect != LyricVisualEffect.NONE) 24.dp else 0.dp
             val availWidthPx = (with(density) { (maxWidth - extraPadDp).toPx() }).coerceAtLeast(24f)
+            val availBannerHeightPx = with(density) { 108.dp.toPx() }
             val fittedOverlaySp = if (wordMode == ModernLyricWordMode.WORD_BY_WORD && isSyncedLyrics) {
-                rememberFittedFourWordFontSp(
+                rememberFittedMultiLineWordFontSp(
                     allLines = allLines,
                     fallbackText = lyricText,
                     maxWidthPx = availWidthPx,
-                    maxHeightPx = with(density) { 80.dp.toPx() },
+                    maxHeightPx = availBannerHeightPx,
                     targetBaseSp = fontSize.overlaySp,
                     fontFamily = composeFont,
                     wordZoomEnabled = true,
                     wordZoomLevel = wordZoomLevel,
-                    wordGapScale = wordGapScale
+                    wordGapScale = wordGapScale,
+                    minSp = 11f
                 )
             } else {
-                rememberFittedSingleLineFontSp(
+                rememberFittedMultiLineFontSp(
                     allLines = allLines,
                     fallbackText = lyricText,
                     maxWidthPx = availWidthPx,
-                    maxHeightPx = with(density) { 80.dp.toPx() },
+                    maxHeightPx = availBannerHeightPx,
                     targetBaseSp = fontSize.overlaySp,
                     fontFamily = composeFont,
                     fontWeight = FontWeight.Bold,
-                    zoomHeadroom = 1.04f
+                    minSp = 11f
                 )
             }
 
@@ -417,6 +419,8 @@ fun AnimatedLyricLineBanner(
                                         wordZoomLevel = wordZoomLevel,
                                         wordGapScale = wordGapScale,
                                         charPreZoomEnabled = charPreZoomEnabled,
+                                        maxViewportWidthPx = availWidthPx,
+                                        maxViewportHeightPx = availBannerHeightPx,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 } else {
@@ -426,7 +430,7 @@ fun AnimatedLyricLineBanner(
                                             style = lineStyle,
                                             effect = visualEffect,
                                             appearance = appearance,
-                                            maxLines = 1,
+                                            maxLines = 4,
                                             modifier = Modifier.wrapContentWidth()
                                         )
                                     }
@@ -439,7 +443,7 @@ fun AnimatedLyricLineBanner(
                                             charPreZoomEnabled = true,
                                             animationsEnabled = true,
                                             textColorOverride = appearance.textColor,
-                                            modifier = Modifier.wrapContentWidth()
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     } else {
                                         Text(
@@ -447,8 +451,8 @@ fun AnimatedLyricLineBanner(
                                             style = lineStyle,
                                             textAlign = TextAlign.Center,
                                             color = appearance.textColor,
-                                            maxLines = 1,
-                                            softWrap = false,
+                                            maxLines = 4,
+                                            softWrap = true,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.wrapContentWidth()
                                         )

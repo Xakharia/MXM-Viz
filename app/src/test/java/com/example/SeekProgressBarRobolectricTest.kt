@@ -1461,7 +1461,7 @@ class SeekProgressBarRobolectricTest {
 
     @Test
     @Config(qualifiers = "w480dp-h800dp")
-    fun `modern word by word slides 4-word window on 3rd and 4th word and hides previous sentence`() {
+    fun `modern word by word shows all wrapped words without 4-word cutoff and hides previous sentence`() {
         composeRule.mainClock.autoAdvance = false
         var posMs by mutableStateOf(1500L)
         var activeLineIdx by mutableStateOf(0)
@@ -1523,24 +1523,17 @@ class SeekProgressBarRobolectricTest {
         }
         settle(250)
 
-        // Word 2 (index 1, Beta): words 0..3 shown, word 4 (Epsilon) hidden
-        composeRule.onNodeWithTag("kinetic_word_0").assertExists()
-        composeRule.onNodeWithTag("kinetic_word_3").assertExists()
-        composeRule.onNodeWithTag("kinetic_word_4").assertDoesNotExist()
+        // All 7 words render together across wrapped lines without a 4-word cutoff
+        for (idx in timedTokens.indices) {
+            composeRule.onNodeWithTag("kinetic_word_$idx").assertExists()
+        }
 
-        // Word 3 (index 2, Gamma @ 2500ms): scrolls word 0 out and reveals word 4 (5th word)
-        posMs = 2500L
+        // Advancing through word 4..6 keeps all words in the sentence available without hiding earlier zoomed words
+        posMs = 4500L
         settle(420)
-        composeRule.onNodeWithTag("kinetic_word_1").assertExists()
-        composeRule.onNodeWithTag("kinetic_word_4").assertExists()
-        composeRule.onNodeWithTag("kinetic_word_0").assertDoesNotExist()
-
-        // Word 4 (index 3, Delta @ 3500ms): scrolls word 1 out and reveals word 5 (6th word)
-        posMs = 3500L
-        settle(420)
-        composeRule.onNodeWithTag("kinetic_word_2").assertExists()
-        composeRule.onNodeWithTag("kinetic_word_5").assertExists()
-        composeRule.onNodeWithTag("kinetic_word_1").assertDoesNotExist()
+        for (idx in timedTokens.indices) {
+            composeRule.onNodeWithTag("kinetic_word_$idx").assertExists()
+        }
 
         // Switch to sentence 2: fast fade-out completes cleanly with NO previous sentence displayed
         activeLineIdx = 1

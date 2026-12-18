@@ -529,7 +529,7 @@ fun LyricsCustomizationSheet(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Shows 4 words per group; smoothly zooms in the active word while overlapping the transition with ease-in-out",
+                            text = "Wraps the full sentence cleanly; smoothly zooms in active & sung words with ease-in-out and scrolls long lines smoothly",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -891,7 +891,7 @@ fun LyricsCustomizationSheet(
                 }
             }
             Text(
-                text = "Choose 4-word groups with smooth ease-in-out zoom & bold morph, or full line transitions across Classic styles.",
+                text = "Choose wrapped Word-by-Word focus with smooth ease-in-out zoom & bold morph, or full line transitions across Classic styles.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

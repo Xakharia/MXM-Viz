@@ -185,8 +185,8 @@ internal class GaussianSplatRenderer {
         val cloudMaxDensity = (uploadedSplatCount.toFloat() / GaussianSplatGenerator.DEFAULT_SPLAT_COUNT.toFloat())
             .coerceAtLeast(1.0f)
         val densityCutoff = (safeDensity / cloudMaxDensity).coerceIn(0.40f, 1.0f)
-        // Compensate Gaussian footprint gently across 60%..140% density so coverage remains seamless without smearing
-        val densityScaleBoost = (1f / sqrt(safeDensity)).coerceIn(0.84f, 1.32f)
+        // Compensate Gaussian footprint across 60%..140% density so coverage remains 100% seamless with zero holes
+        val densityScaleBoost = (1.12f / sqrt(safeDensity)).coerceIn(0.95f, 1.48f)
 
         GLES20.glDepthMask(false)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
@@ -302,7 +302,7 @@ internal class GaussianSplatRenderer {
 
                 float depth01 = aPosDepthRot.z;
                 float bevelWeight = aSizeOpacityEdge.w;
-                float worldZ = depth01 * uDepthStrength * 0.56;
+                float worldZ = depth01 * uDepthStrength * 0.58;
 
                 // Rotate local 2D Gaussian footprint smoothly in XY artwork plane with zero jitter
                 float cs = cos(aPosDepthRot.w);
@@ -320,14 +320,14 @@ internal class GaussianSplatRenderer {
                 );
 
                 gl_Position = uMvp * vec4(centerWorld, 1.0);
-                vQuad = aQuadCorner * 1.28;
+                vQuad = aQuadCorner * 1.05;
                 vColor = aColorSeed.rgb;
                 vOpacity = aSizeOpacityEdge.z;
                 vEdgeWeight = bevelWeight;
 
                 // Soft tilt-responsive bevel rim highlight strictly on beveled strokes (no audio flash/distortion)
                 float tiltCatch = clamp((uTiltDir.x * 0.35 + uTiltDir.y * 0.25) + 0.30, 0.0, 0.65);
-                vBevelHighlight = clamp(bevelWeight * tiltCatch * 0.16 * clamp(uDepthStrength, 0.0, 1.5), 0.0, 0.18);
+                vBevelHighlight = clamp(bevelWeight * tiltCatch * 0.14 * clamp(uDepthStrength, 0.0, 1.5), 0.0, 0.16);
             }
         """
 
@@ -350,9 +350,9 @@ internal class GaussianSplatRenderer {
                 float r2 = dot(vQuad, vQuad);
                 if (r2 > 2.15) discard;
 
-                // Smooth velvety Gaussian kernel on image body; tight sharp falloff on crisp beveled text strokes
-                float falloffK = mix(2.45, 4.10, vEdgeWeight);
-                float gaussian = exp(-r2 * falloffK) * smoothstep(2.15, 0.55, r2);
+                // Smooth seamless Gaussian kernel with zero pinhole gaps
+                float falloffK = mix(1.85, 2.35, vEdgeWeight);
+                float gaussian = exp(-r2 * falloffK) * smoothstep(2.15, 0.65, r2);
                 float alpha = clamp(gaussian * vOpacity * uAlpha, 0.0, 1.0);
                 if (alpha < 0.008) discard;
 
@@ -387,11 +387,11 @@ internal class GaussianSplatRenderer {
                     vEdgeWeight = 0.0;
                     return;
                 }
-                float z = aPosDepthRot.z * uDepthStrength * 0.56;
+                float z = aPosDepthRot.z * uDepthStrength * 0.58;
                 vec3 worldPos = vec3(aPosDepthRot.x * uPlaneScale.x, aPosDepthRot.y * uPlaneScale.y, z);
                 gl_Position = uMvp * vec4(worldPos, 1.0);
                 float avgSize = (aSizeOpacityEdge.x + aSizeOpacityEdge.y) * 0.5;
-                gl_PointSize = clamp((avgSize * uPointScale) / max(0.35, gl_Position.w), 1.5, 22.0);
+                gl_PointSize = clamp((avgSize * uPointScale) / max(0.35, gl_Position.w), 2.0, 24.0);
                 vColor = aColorSeed.rgb;
                 vOpacity = aSizeOpacityEdge.z;
                 vEdgeWeight = aSizeOpacityEdge.w;
@@ -408,10 +408,10 @@ internal class GaussianSplatRenderer {
 
             void main() {
                 if (vOpacity <= 0.01) discard;
-                vec2 p = (gl_PointCoord - vec2(0.5)) * 2.15;
+                vec2 p = (gl_PointCoord - vec2(0.5)) * 1.95;
                 float r2 = dot(p, p);
                 if (r2 > 2.15) discard;
-                float k = mix(2.45, 4.10, vEdgeWeight);
+                float k = mix(1.85, 2.35, vEdgeWeight);
                 float g = exp(-r2 * k);
                 float a = clamp(g * vOpacity * uAlpha, 0.0, 1.0);
                 if (a < 0.01) discard;
