@@ -112,7 +112,7 @@ fun UnifiedGlVisualizerSurface(
         config.useOledBlackBg || config.activeStyle.isVideoBackground -> Color.Black
         else -> Color(config.backgroundHex)
     }
-    val palette = resolveVisualizerPalette(config, albumColors.first, albumColors.second)
+    val palette = resolveEffectiveVisualizerPalette(config, albumColors.first, albumColors.second)
 
     controller.updateSnapshot(
         UnifiedGlRenderSnapshot(
@@ -427,6 +427,7 @@ private class UnifiedGlRenderThread(
     private var stTertiaryLoc = -1
     private var stHighlightLoc = -1
     private var stRainbowLoc = -1
+    private var stStemLevelsLoc = -1
 
     // 3D Analog Stereo Dial + Needle + Dynamic Tilting Shadow Shaders (styles 17..18)
     private var stereoDialTexId = 0
@@ -682,6 +683,7 @@ private class UnifiedGlRenderThread(
         stTertiaryLoc = GLES20.glGetUniformLocation(stageProgramId, "uTertiary")
         stHighlightLoc = GLES20.glGetUniformLocation(stageProgramId, "uHighlight")
         stRainbowLoc = GLES20.glGetUniformLocation(stageProgramId, "uRainbowPrism")
+        stStemLevelsLoc = GLES20.glGetUniformLocation(stageProgramId, "uStemLevels")
 
         stereoDialProgramId = if (useEs3) {
             GlUtils.createProgram(UnifiedGlShaders.STEREO_3D_QUAD_VERTEX_SHADER_ES3, UnifiedGlShaders.STEREO_DIAL_FRAGMENT_SHADER_ES3)
@@ -900,8 +902,12 @@ private class UnifiedGlRenderThread(
             GLES20.glUniform3f(stHighlightLoc, snap.highlightRed, snap.highlightGreen, snap.highlightBlue)
             GLES20.glUniform1i(
                 stRainbowLoc,
-                if (snap.config.colorScheme == VisualizerColorScheme.RAINBOW_PRISM) 1 else 0
+                if (snap.config.colorScheme == VisualizerColorScheme.RAINBOW_PRISM && !style.isReactiveStemStyle) 1 else 0
             )
+            if (stStemLevelsLoc >= 0) {
+                val stems = computeReactiveStemLevels(audioFrame, snap.config)
+                GLES20.glUniform4f(stStemLevelsLoc, stems.bass, stems.snare, stems.hiHat, stems.vocal)
+            }
             GlUtils.drawTexturedQuad(quadVboId, stPosLoc, quadVaoId)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
 

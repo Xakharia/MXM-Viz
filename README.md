@@ -4,25 +4,30 @@ A real-time music visualizer, 3D depth stage, stereo hardware meter deck, video 
 
 ## Features
 
-### 21 Visualizer Styles Across 8 Categories
+### 23 Visualizer Styles Across 8 Categories
 - **Spectrum (`Spectrum`):** `Classic Spectrum` (64-band segmented LED bars with peak hold), `Mirror Horizon`, `Liquid Contour` (smooth cubic-bezier frequency curve)
 - **Waveform (`Waveform`):** `Neon Oscilloscope` (multi-trace time-domain scope), `Harmonic Ribbons`
-- **Radial & Particles (`Radial & Halo`, `Particles`):** `Auto Horizon` (low-distraction automotive pulse), `Constellation` (beat-reactive connected node field)
-- **Psychedelic (`Psychedelic`):** `Chroma Plasma`
+- **Radial & Halo (`Radial & Halo`):**
+  - `Auto Horizon` (low-distraction automotive pulse)
+  - `Sapphire Wisp`: Symmetrical 4-quadrant sapphire/ice-blue fractal energy portal & bursting core with selectable per-stem triggers (**Bass**, **Snare**, **Hi-Hat**, and **Vocals** `[300 Hz–3 kHz]`) and color modes (`Video Original`, `Album Art`, `Manual`)
+- **Particles (`Particles`):** `Constellation` (beat-reactive connected node field)
+- **Psychedelic (`Psychedelic`):**
+  - `Chroma Plasma`
+  - `Radial Fume`: Volumetric cymatic fume ripples on pure black with selectable per-stem triggers (**Bass**, **Snare**, **Hi-Hat**, and **Vocals** `[300 Hz–3 kHz]`) and color modes (`Video Original`, `Album Art`, `Manual`)
 - **Retro 2000s & True Stereo Meters (`Retro 2000s`):**
   - `2000s Peak Meter`, `CRT Phosphor XY`, `Dot Matrix VU`
   - `Stereo LED (Vertical)` & `Stereo LED (Horizontal)`
   - `Cyan VFD Stereo VU`, `Warm Watts Stereo VU`
   - `Neon Dots Stereo` (vertical tapered Cyan Left / Amber Right neon dot bars), `Tape Deck VFD` (-40 to +10 dB fluorescent twin peak meter), and `Studio Console Bars` (angled mixing console green micro-slat bars with dB scale)
   - **Hardware Meter Physics:** Silky spring-damper analog needle swing with subtle motion trail, rapid magnetic downward pull on volume drops, textured LED/VFD diffuser cells, per-channel pulsing red Max-VU peak indicator LEDs, 3D tilt depth shadows, and aspect-locked portrait (stacked) & landscape (side-by-side) layouts
-- **Video (`Video`):** `Video Background` with seamless built-in loops (`Blue Storm Loop`, `Magma Plasma Loop`) or user-imported videos, auto portrait/landscape rotation, and full-bleed scaling
+- **Video (`Video`):** `Video Background` with seamless built-in loops (`Blue Storm Loop`, `Magma Plasma Loop`, `Radial Fume`, `Sapphire Wisp`) or user-imported videos, auto portrait/landscape rotation, full-bleed scaling, **Video Brightness (`20%–100%`, default `80%`)**, and **Bass-Hit Brightness Boost** with adjustable **Boost Intensity**
 - **3D Depth & Volumetric (`Depth`):**
   - `Depth Stage`: OpenGL ES 3D depth-mapped stage with selectable interactive atmospheric physics (`Sand`, `Fire`, `Smoke`, or `None`), gravity sensor tilt, and two-finger tilt/pinch gestures
   - `Gaussian 3D Splat`: OpenGL volumetric 3D Gaussian splatting generated from album artwork depth
 
 ### Dual Render Engines & Artwork Backdrop Control
 - **Render Engines:** Choose between **OpenGL ES** (GPU-accelerated bloom, 3D shaders, and smooth stereo meters — default) or **Standard Canvas** (Compose 2D Canvas)
-- **Artwork Visibility (`0%–100%`, default `40%`):** Adjust album artwork backdrop opacity across all 21 visualizers from both Settings and the Visualizer quick-customization sheet
+- **Artwork Visibility (`0%–100%`, default `40%`):** Adjust album artwork backdrop opacity across all 23 visualizers from both Settings and the Visualizer quick-customization sheet
 - **Default Artwork Fallback:** Automatically uses the transparent unclipped **MXM Vis** emblem as the backdrop when a playing track has no embedded album artwork
 - **Tuning & Refresh Rates:** Adjustable glow & blur softness (`0.19` default), brightness (`0.80` default), intensity, sensitivity, drum sensitivity, frequency tilt, animation speed, and **30 / 60 / 90 FPS** targets
 

@@ -689,4 +689,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun setVideoBrightness(brightness: Float) {
+        val clamped = brightness.coerceIn(0.20f, 1.00f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(videoBrightness = clamped) }
+        }
+    }
+
+    fun setVideoBassBoostEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(videoBassBoostEnabled = enabled) }
+        }
+    }
+
+    fun setVideoBassBoostIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        viewModelScope.launch {
+            repo.updateVisualizerConfig { it.copy(videoBassBoostIntensity = clamped) }
+        }
+    }
 }

@@ -255,6 +255,7 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         val bass = averageRange(outSpectrum, 0, 12)
         val mid = averageRange(outSpectrum, 12, 40)
         val treble = averageRange(outSpectrum, 40, 64)
+        val vocal = computeBandEnergyNormalized(magnitudes, half, binHz, 300f, 3000f, sensitivity, gain = 14f)
 
         return AudioAnalysisFrame(
             spectrum = outSpectrum,
@@ -279,6 +280,7 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             kick = state.kickEnv,
             snare = state.snareEnv,
             hat = state.hatEnv,
+            vocal = vocal,
             kickCount = state.kickCount,
             snareCount = state.snareCount,
             hatCount = state.hatCount,
@@ -400,6 +402,8 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
         val monoPeakLvl = dbToMeterLevel(monoPeakDb)
         val monoRmsLvl = dbToMeterLevel(monoRmsDb)
 
+        val vocal = computeBandEnergyNormalized(magnitudes, half, binHz, 300f, 3000f, sensitivity, gain = 12f)
+
         return AudioAnalysisFrame(
             spectrum = outSpectrum,
             waveform = waveform,
@@ -423,6 +427,7 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
             kick = state.kickEnv,
             snare = state.snareEnv,
             hat = state.hatEnv,
+            vocal = vocal,
             kickCount = state.kickCount,
             snareCount = state.snareCount,
             hatCount = state.hatCount,
@@ -549,6 +554,31 @@ class FftProcessor(private val fftSize: Int = 1024, private val sampleRate: Int 
     }
 
     private fun dbToMeterLevel(db: Float): Float = ((db + 48f) / 48f).coerceIn(0f, 1f)
+
+    private fun computeBandEnergyNormalized(
+        magnitudes: FloatArray,
+        half: Int,
+        binHz: Float,
+        minHz: Float,
+        maxHz: Float,
+        sensitivity: Float,
+        gain: Float
+    ): Float {
+        if (binHz <= 0f || half <= 2) return 0f
+        val startBin = (minHz / binHz).toInt().coerceIn(1, half - 1)
+        val endBin = (maxHz / binHz).toInt().coerceIn(startBin, half - 1)
+        var peakMag = 0f
+        var sumSq = 0f
+        for (k in startBin..endBin) {
+            val m = magnitudes[k]
+            if (m > peakMag) peakMag = m
+            sumSq += m * m
+        }
+        val count = (endBin - startBin + 1).coerceAtLeast(1)
+        val rmsBand = sqrt(sumSq / count)
+        val combined = peakMag * 0.55f + rmsBand * 0.90f
+        return (ln(1f + combined * gain * sensitivity) / ln(1f + gain)).coerceIn(0f, 1f)
+    }
 
     private fun averageRange(arr: FloatArray, start: Int, end: Int): Float {
         var sum = 0f

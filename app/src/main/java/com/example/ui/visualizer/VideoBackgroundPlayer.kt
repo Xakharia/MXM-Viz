@@ -20,10 +20,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
@@ -31,6 +36,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.model.AudioAnalysisFrame
 import com.example.model.VideoMotionFrame
 import com.example.model.VisualizerVideoItem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -47,6 +54,47 @@ data class VideoTransformSpec(
     val scaleY: Float,
     val rotationDegrees: Float
 )
+
+data class VideoBrightnessEffect(
+    val dimAlpha: Float,
+    val flashAlpha: Float,
+    val effectiveScale: Float
+)
+
+/**
+ * Computes video dimming scrim alpha (from 20%..100% brightness) and the extra luminance
+ * lift/flash triggered by bass hits when [bassBoostEnabled] is active.
+ */
+fun computeVideoBrightnessAndFlash(
+    baseBrightness: Float,
+    bassEnergy: Float,
+    kickEnergy: Float,
+    isBeat: Boolean,
+    bassBoostEnabled: Boolean,
+    boostIntensity: Float
+): VideoBrightnessEffect {
+    val base = baseBrightness.coerceIn(0.20f, 1.00f)
+    val bassDrive = if (bassBoostEnabled) {
+        val strength = boostIntensity.coerceIn(0f, 1f)
+        val rawHit = maxOf(
+            kickEnergy.coerceIn(0f, 1f),
+            bassEnergy.coerceIn(0f, 1f) * 0.92f,
+            if (isBeat) 0.72f else 0f
+        )
+        (rawHit * strength).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val liftedBrightness = (base + bassDrive * (1.0f - base * 0.65f) * 0.68f).coerceIn(0.20f, 1.35f)
+    val dimAlpha = (1.0f - liftedBrightness.coerceAtMost(1.0f)).coerceIn(0f, 0.80f)
+    val flashAlpha = (bassDrive * (0.24f + 0.14f * base)).coerceIn(0f, 0.42f)
+    val effectiveScale = 1.0f + bassDrive * 0.025f
+    return VideoBrightnessEffect(
+        dimAlpha = dimAlpha,
+        flashAlpha = flashAlpha,
+        effectiveScale = effectiveScale
+    )
+}
 
 /**
  * Computes a center-crop TextureView transform matrix specification so that:
@@ -238,6 +286,8 @@ object VideoLibraryManager {
     fun resolveRawResId(rawResName: String?): Int? = when (rawResName) {
         "video_storm_blue" -> R.raw.video_storm_blue
         "video_plasma_red" -> R.raw.video_plasma_red
+        "video_radial_fume" -> R.raw.video_radial_fume
+        "video_sapphire_wisp" -> R.raw.video_sapphire_wisp
         else -> null
     }
 
@@ -488,18 +538,50 @@ private fun bindAndPrepareVideo(
 fun LoopedVideoBackgroundSurface(
     video: VisualizerVideoItem,
     modifier: Modifier = Modifier,
-    trackMotion: Boolean = false
+    trackMotion: Boolean = false,
+    brightness: Float = 0.80f,
+    bassBoostEnabled: Boolean = true,
+    bassBoostIntensity: Float = 0.55f,
+    audioFrameProvider: () -> AudioAnalysisFrame = { AudioAnalysisFrame() }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentVideo by rememberUpdatedState(video)
     val currentTrackMotion by rememberUpdatedState(trackMotion)
+    val currentFrameProvider by rememberUpdatedState(audioFrameProvider)
     val holder = remember { VideoPlayerHolder() }
+    var bassEnvelope by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(trackMotion) {
         if (!trackMotion) {
             holder.prevLuma = null
             VideoMotionBus.reset()
+        }
+    }
+
+    LaunchedEffect(bassBoostEnabled) {
+        if (!bassBoostEnabled) {
+            bassEnvelope = 0f
+            return@LaunchedEffect
+        }
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { nowNs ->
+                val dt = if (lastNs == 0L) 0.016f else ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                lastNs = nowNs
+                val af = currentFrameProvider()
+                val instant = maxOf(
+                    af.kick.coerceIn(0f, 1f),
+                    af.bass.coerceIn(0f, 1f) * 0.90f,
+                    if (af.isBeat) 0.72f else 0f
+                )
+                val next = if (instant >= bassEnvelope) {
+                    bassEnvelope + (instant - bassEnvelope) * (1f - exp(-28f * dt))
+                } else {
+                    bassEnvelope * exp(-11.5f * dt)
+                }
+                bassEnvelope = if (next < 0.005f) 0f else next.coerceIn(0f, 1f)
+            }
         }
     }
 
@@ -519,6 +601,15 @@ fun LoopedVideoBackgroundSurface(
         }
     }
 
+    val brightnessEffect = computeVideoBrightnessAndFlash(
+        baseBrightness = brightness,
+        bassEnergy = bassEnvelope,
+        kickEnergy = bassEnvelope,
+        isBeat = false,
+        bassBoostEnabled = bassBoostEnabled,
+        boostIntensity = bassBoostIntensity
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -526,7 +617,12 @@ fun LoopedVideoBackgroundSurface(
             .testTag("looped_video_background_surface")
     ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = brightnessEffect.effectiveScale,
+                    scaleY = brightnessEffect.effectiveScale
+                ),
             factory = { ctx ->
                 TextureView(ctx).apply {
                     isOpaque = true
@@ -596,5 +692,28 @@ fun LoopedVideoBackgroundSurface(
                 }
             }
         )
+
+        if (brightnessEffect.dimAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = brightnessEffect.dimAlpha))
+            )
+        }
+
+        if (brightnessEffect.flashAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = brightnessEffect.flashAlpha),
+                                Color.White.copy(alpha = brightnessEffect.flashAlpha * 0.42f)
+                            )
+                        )
+                    )
+            )
+        }
     }
 }

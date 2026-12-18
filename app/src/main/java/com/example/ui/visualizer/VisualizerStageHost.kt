@@ -213,6 +213,10 @@ fun VisualizerStageHost(
                     LoopedVideoBackgroundSurface(
                         video = config.activeVideo(),
                         trackMotion = trackVideoMotion,
+                        brightness = config.videoBrightness,
+                        bassBoostEnabled = config.videoBassBoostEnabled,
+                        bassBoostIntensity = config.videoBassBoostIntensity,
+                        audioFrameProvider = frameProvider,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

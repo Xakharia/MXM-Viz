@@ -105,7 +105,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("play_pause_button").assertDoesNotExist()
         composeRule.onNodeWithTag("visualizer_cast_tv_button").assertDoesNotExist()
-        composeRule.onNodeWithText("Visualizer Styles (21)").assertIsDisplayed()
+        composeRule.onNodeWithText("Visualizer Styles (23)").assertIsDisplayed()
         composeRule.onNodeWithTag("favorites_only_chip")
             .scrollToWithClock(composeRule)
             .assertIsDisplayed()
@@ -115,6 +115,44 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("favorite_star_0")
             .scrollToWithClock(composeRule)
             .assertIsDisplayed()
+
+        // Select Radial Fume (index 21) -> stem trigger & color options appear
+        composeRule.onNodeWithTag("visualizer_style_21")
+            .scrollToWithClock(composeRule)
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("reactive_bass_chip").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reactive_bass_chip").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("reactive_snare_chip").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("reactive_hat_chip").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("reactive_vocals_chip").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("reactive_color_video_original").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("reactive_color_album_art").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("reactive_color_manual").scrollToWithClock(composeRule).assertIsDisplayed()
+
+        // Select Video Background (index 15) -> bundled videos + brightness & bass boost controls appear
+        composeRule.onNodeWithTag("visualizer_style_15")
+            .scrollToWithClock(composeRule)
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("video_brightness_slider").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("video_brightness_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("video_bass_boost_switch").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithTag("video_bass_boost_slider").scrollToWithClock(composeRule).assertIsDisplayed()
+        composeRule.onNodeWithText("Boost Intensity").scrollToWithClock(composeRule).assertIsDisplayed()
+
+        // Restore Classic Bars before Settings checks (Settings checks Depth/Stereo cards hidden for Classic Bars)
+        composeRule.onNodeWithTag("visualizer_style_0")
+            .scrollToWithClock(composeRule)
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            composeRule.mainClock.advanceTimeBy(60)
+            composeRule.onAllNodesWithTag("video_brightness_slider").fetchSemanticsNodes().isEmpty()
+        }
 
         // Navigate to Lyrics: defaults to Modern Kinetic; switch to Classic to verify font family quick chip
         composeRule.onNodeWithTag("nav_lyrics").performClick()

@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.example.model.AudioAnalysisFrame
+import com.example.model.ReactiveVisualizerColorMode
 import com.example.model.VisualizerColorScheme
 import com.example.model.VisualizerConfig
 import com.example.model.VisualizerStyle
@@ -266,6 +267,94 @@ fun resolveVisualizerPalette(
     )
 }
 
+data class ReactiveStemLevels(
+    val bass: Float,
+    val snare: Float,
+    val hiHat: Float,
+    val vocal: Float
+)
+
+fun computeReactiveStemLevels(
+    frame: AudioAnalysisFrame,
+    config: VisualizerConfig
+): ReactiveStemLevels {
+    val sensBoost = (0.65f + config.sensitivity * 0.45f).coerceIn(0.4f, 1.9f)
+    val bass = if (config.reactiveBassEnabled) {
+        (maxOf(frame.kick, frame.bass * 0.95f) * sensBoost).coerceIn(0f, 1f)
+    } else 0f
+    val snare = if (config.reactiveSnareEnabled) {
+        (maxOf(frame.snare, frame.beatIntensity * 0.55f) * sensBoost).coerceIn(0f, 1f)
+    } else 0f
+    val hiHat = if (config.reactiveHiHatEnabled) {
+        (maxOf(frame.hat, frame.treble * 0.78f) * sensBoost).coerceIn(0f, 1f)
+    } else 0f
+    val vocal = if (config.reactiveVocalsEnabled) {
+        (maxOf(frame.vocal, frame.mid * 0.85f) * sensBoost).coerceIn(0f, 1f)
+    } else 0f
+    return ReactiveStemLevels(bass = bass, snare = snare, hiHat = hiHat, vocal = vocal)
+}
+
+fun resolveEffectiveVisualizerPalette(
+    config: VisualizerConfig,
+    albumPrimary: Color? = null,
+    albumSecondary: Color? = null
+): VisualizerPalette {
+    if (!config.activeStyle.isReactiveStemStyle) {
+        return resolveVisualizerPalette(config, albumPrimary, albumSecondary)
+    }
+    val base = when (config.reactiveColorMode) {
+        ReactiveVisualizerColorMode.VIDEO_ORIGINAL -> {
+            if (config.activeStyle == VisualizerStyle.RADIAL_FUME) {
+                VisualizerPalette(
+                    primary = Color(0xFF5D99AA),
+                    secondary = Color(0xFF2B5463),
+                    tertiary = Color(0xFF8EC8D6),
+                    highlight = Color(0xFFE0F6FA)
+                )
+            } else {
+                VisualizerPalette(
+                    primary = Color(0xFF1E88FF),
+                    secondary = Color(0xFF0B3FA3),
+                    tertiary = Color(0xFF66C8FF),
+                    highlight = Color(0xFFDDF5FF)
+                )
+            }
+        }
+        ReactiveVisualizerColorMode.ALBUM_ART -> {
+            val defaultPrimary = if (config.activeStyle == VisualizerStyle.RADIAL_FUME) {
+                Color(0xFF5D99AA)
+            } else {
+                Color(0xFF1E88FF)
+            }
+            val defaultSecondary = if (config.activeStyle == VisualizerStyle.RADIAL_FUME) {
+                Color(0xFF2B5463)
+            } else {
+                Color(0xFF0B3FA3)
+            }
+            val primary = albumPrimary ?: defaultPrimary
+            val secondary = albumSecondary ?: lerp(primary, defaultSecondary, 0.55f)
+            val tertiary = lerp(primary, secondary, 0.45f)
+            val highlight = lerp(primary, Color.White, 0.72f)
+            VisualizerPalette(primary, secondary, tertiary, highlight)
+        }
+        ReactiveVisualizerColorMode.MANUAL -> {
+            val manual = Color(config.reactiveManualColorHex)
+            val secondary = lerp(manual, Color(0xFF0B1424), 0.52f)
+            val tertiary = lerp(manual, Color.White, 0.34f)
+            val highlight = lerp(manual, Color.White, 0.76f)
+            VisualizerPalette(manual, secondary, tertiary, highlight)
+        }
+    }
+    val b = config.brightness.coerceIn(0.2f, 1.0f)
+    val a = config.transparency.coerceIn(0.2f, 1.0f)
+    return VisualizerPalette(
+        primary = base.primary.copy(alpha = a) * b,
+        secondary = base.secondary.copy(alpha = a) * b,
+        tertiary = base.tertiary.copy(alpha = a) * b,
+        highlight = base.highlight.copy(alpha = a) * b
+    )
+}
+
 fun extractAlbumArtPalette(bmp: Bitmap?): Pair<Color?, Color?> {
     if (bmp == null || bmp.width <= 0 || bmp.height <= 0) return null to null
 
@@ -404,7 +493,7 @@ internal fun DrawScope.renderVisualizerFrame(
     dtSec: Float = 1f / 60f,
     stereoBallistics: StereoMeterBallistics? = null
 ) {
-    val rawPalette = resolveVisualizerPalette(config, albumPrimary, albumSecondary)
+    val rawPalette = resolveEffectiveVisualizerPalette(config, albumPrimary, albumSecondary)
     val glow = config.glowBlur.coerceIn(0f, 1f)
     val palette = if (isGlowPass) {
         val boost = (0.65f + glow * 0.35f).coerceIn(0f, 1f)
@@ -563,6 +652,18 @@ internal fun DrawScope.renderVisualizerFrame(
             dtSec = dtSec,
             ballistics = stereoBallistics,
             artVisibility = artVisibility
+        )
+        VisualizerStyle.RADIAL_FUME -> drawRadialFume(
+            stems = computeReactiveStemLevels(frame, config),
+            palette = palette,
+            intensity = intensity,
+            phase = phase
+        )
+        VisualizerStyle.SAPPHIRE_WISP -> drawSapphireWisp(
+            stems = computeReactiveStemLevels(frame, config),
+            palette = palette,
+            intensity = intensity,
+            phase = phase
         )
         VisualizerStyle.VIDEO_BACKGROUND -> Unit
         VisualizerStyle.DEPTH_STAGE -> Unit
@@ -828,4 +929,184 @@ private fun DrawScope.drawParticleConstellation(
             center = pts[i]
         )
     }
+}
+
+private fun DrawScope.drawRadialFume(
+    stems: ReactiveStemLevels,
+    palette: VisualizerPalette,
+    intensity: Float,
+    phase: Float
+) {
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    val maxR = min(size.width, size.height) * 0.44f
+    val center = Offset(cx, cy)
+
+    // Layered concentric turbulent cymatic fume rings
+    val ringCount = 5
+    for (ring in 0 until ringCount) {
+        val norm = ring / (ringCount - 1f)
+        val bassExpand = 1f + stems.bass * (0.14f + norm * 0.22f) * intensity
+        val baseR = maxR * (0.20f + norm * 0.72f) * bassExpand
+        val path = Path()
+        val steps = 72
+        for (i in 0..steps) {
+            val a = (i.toFloat() / steps) * 2f * PI.toFloat()
+            val ridge = sin(a * (9f + ring * 2f) + phase * (0.9f + ring * 0.2f)) * (0.07f + stems.snare * 0.08f) +
+                cos(a * 5f - phase * 0.6f) * (0.05f + stems.bass * 0.06f)
+            val r = baseR * (1f + ridge)
+            val px = cx + cos(a) * r
+            val py = cy + sin(a) * r * 0.88f
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        val ringColor = when (ring) {
+            0 -> lerp(palette.tertiary, palette.highlight, (0.25f + stems.vocal * 0.55f).coerceIn(0f, 1f))
+            1, 2 -> palette.primary
+            else -> palette.secondary
+        }
+        val strokeW = (maxR * (0.11f - norm * 0.03f)).coerceAtLeast(3f)
+        drawPath(
+            path = path,
+            color = ringColor.copy(alpha = (0.78f - norm * 0.28f + stems.snare * 0.16f).coerceIn(0.18f, 0.95f)),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+
+    // Radiating cymatic spoke ribs
+    val spokes = 22
+    for (s in 0 until spokes) {
+        val ang = (s.toFloat() / spokes) * 2f * PI.toFloat() + sin(phase * 0.4f + s) * 0.05f
+        val r0 = maxR * 0.12f
+        val r1 = maxR * (0.48f + 0.18f * stems.bass + 0.14f * stems.snare)
+        val p0 = Offset(cx + cos(ang) * r0, cy + sin(ang) * r0 * 0.88f)
+        val p1 = Offset(cx + cos(ang) * r1, cy + sin(ang) * r1 * 0.88f)
+        drawLine(
+            color = palette.tertiary.copy(alpha = (0.35f + stems.vocal * 0.35f).coerceIn(0.15f, 0.85f)),
+            start = p0,
+            end = p1,
+            strokeWidth = (maxR * 0.025f).coerceAtLeast(2f),
+            cap = StrokeCap.Round
+        )
+    }
+
+    // Hi-hat edge mist speckles
+    val sparkAlpha = (0.25f + stems.hiHat * 0.70f).coerceIn(0.1f, 0.95f)
+    for (i in 0 until 24) {
+        val a = (i / 24f) * 2f * PI.toFloat() + phase * 0.35f
+        val rr = maxR * (0.82f + 0.14f * sin(i * 3.1f + phase) + stems.bass * 0.12f)
+        drawCircle(
+            color = palette.highlight.copy(alpha = sparkAlpha * 0.65f),
+            radius = (2.5f + stems.hiHat * 4.5f).coerceAtLeast(2f),
+            center = Offset(cx + cos(a) * rr, cy + sin(a) * rr * 0.88f)
+        )
+    }
+
+    // Central cymatic eye
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(
+                palette.highlight.copy(alpha = (0.45f + stems.vocal * 0.48f).coerceIn(0.2f, 0.95f)),
+                palette.primary.copy(alpha = 0.28f),
+                Color.Transparent
+            ),
+            center = center,
+            radius = (maxR * (0.22f + stems.vocal * 0.10f)).coerceAtLeast(8f)
+        ),
+        radius = (maxR * (0.22f + stems.vocal * 0.10f)).coerceAtLeast(8f),
+        center = center
+    )
+}
+
+private fun DrawScope.drawSapphireWisp(
+    stems: ReactiveStemLevels,
+    palette: VisualizerPalette,
+    intensity: Float,
+    phase: Float
+) {
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    val center = Offset(cx, cy)
+    val scale = min(size.width, size.height) * 0.45f
+
+    // 4-quadrant symmetric glowing wisp tendrils
+    val outerGlowR = (scale * (0.85f + stems.bass * 0.25f)).coerceAtLeast(16f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(
+                palette.primary.copy(alpha = (0.38f + stems.bass * 0.44f).coerceIn(0.15f, 0.9f)),
+                palette.secondary.copy(alpha = 0.22f),
+                Color.Transparent
+            ),
+            center = center,
+            radius = outerGlowR
+        ),
+        radius = outerGlowR,
+        center = center
+    )
+
+    // Symmetric horizontal crescent energy arcs driven by Snare + Vocals
+    val arcSpread = scale * (0.34f + stems.snare * 0.18f * intensity)
+    val arcHeight = scale * (0.38f + stems.vocal * 0.16f)
+    for (side in listOf(-1f, 1f)) {
+        val path = Path().apply {
+            moveTo(cx + side * arcSpread * 0.42f, cy - arcHeight)
+            quadraticTo(
+                cx + side * (arcSpread * (1.18f + stems.snare * 0.24f)),
+                cy,
+                cx + side * arcSpread * 0.42f,
+                cy + arcHeight
+            )
+        }
+        drawPath(
+            path = path,
+            color = palette.primary.copy(alpha = (0.50f + stems.snare * 0.45f).coerceIn(0.25f, 1f)),
+            style = Stroke(width = (scale * (0.06f + stems.snare * 0.04f)).coerceAtLeast(3f), cap = StrokeCap.Round)
+        )
+        drawPath(
+            path = path,
+            color = palette.highlight.copy(alpha = (0.45f + stems.snare * 0.50f).coerceIn(0.2f, 1f)),
+            style = Stroke(width = (scale * 0.022f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
+        )
+    }
+
+    // Winged corner wisp filaments driven by Hi-Hat + phase
+    for (qY in listOf(-1f, 1f)) {
+        for (qX in listOf(-1f, 1f)) {
+            for (layer in 0 until 3) {
+                val frac = (layer + 1) / 3f
+                val wispPath = Path().apply {
+                    moveTo(cx + qX * scale * 0.15f, cy + qY * scale * (0.28f + frac * 0.16f))
+                    quadraticTo(
+                        cx + qX * scale * (0.55f + frac * 0.22f),
+                        cy + qY * scale * (0.42f + 0.08f * sin(phase + layer)),
+                        cx + qX * scale * (0.85f + stems.hiHat * 0.14f),
+                        cy + qY * scale * (0.64f + frac * 0.18f)
+                    )
+                }
+                drawPath(
+                    path = wispPath,
+                    color = palette.tertiary.copy(alpha = (0.24f + stems.hiHat * 0.48f).coerceIn(0.12f, 0.85f)),
+                    style = Stroke(width = (scale * 0.018f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
+                )
+            }
+        }
+    }
+
+    // Central luminous diamond/lens core bursting on Bass & Vocals
+    val coreRadius = (scale * (0.20f + stems.bass * 0.24f * intensity + stems.vocal * 0.08f)).coerceAtLeast(10f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(
+                palette.highlight.copy(alpha = (0.70f + stems.bass * 0.30f).coerceIn(0.4f, 1f)),
+                palette.tertiary.copy(alpha = (0.55f + stems.vocal * 0.35f).coerceIn(0.25f, 0.92f)),
+                palette.primary.copy(alpha = 0.20f),
+                Color.Transparent
+            ),
+            center = center,
+            radius = coreRadius
+        ),
+        radius = coreRadius,
+        center = center
+    )
 }

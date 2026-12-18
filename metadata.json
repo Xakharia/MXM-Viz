@@ -1,6 +1,6 @@
 {
   "name": "MXM Vis",
-  "description": "Real-time 21-style music visualizer with OpenGL 3D depth stages, stereo VU & LED meters, artwork visibility control, and synchronized Modern, Classic, and Kinetic LRCLIB lyrics.",
+  "description": "Real-time 23-style music visualizer with audio-reactive Radial Fume & Sapphire Wisp, OpenGL 3D depth stages, stereo VU & LED meters, video brightness/bass-boost effects, artwork visibility control, and synchronized Modern, Classic, and Kinetic LRCLIB lyrics.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

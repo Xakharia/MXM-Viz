@@ -115,6 +115,7 @@ import com.example.model.LyricDoubleTapAdvance
 import com.example.model.LyricEngineStyle
 import com.example.model.LyricsUiState
 import com.example.model.PlaybackMetadata
+import com.example.model.ReactiveVisualizerColorMode
 import com.example.model.RenderEngineMode
 import com.example.model.VisualizerCategory
 import com.example.model.VisualizerColorScheme
@@ -124,6 +125,7 @@ import com.example.model.VisualizerVideoItem
 import com.example.ui.lyrics.BigVisualizerLyricsOverlay
 import com.example.ui.lyrics.CinemaKineticLyricsOverlay
 import com.example.ui.lyrics.ModernKineticLyricsOverlay
+import com.example.ui.theme.AccentPaletteOptions
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -341,6 +343,8 @@ fun VisualizerScreen(
                         VideoBackgroundLibraryCard(
                             videos = config.allAvailableVideos(),
                             selectedVideoId = config.selectedVideoId,
+                            config = config,
+                            onUpdateConfig = onUpdateConfig,
                             onSelectVideo = { id ->
                                 onSelectStyle(VisualizerStyle.VIDEO_BACKGROUND.index)
                                 onSelectVideo(id)
@@ -352,6 +356,13 @@ fun VisualizerScreen(
                                 )
                             },
                             onDeleteVideo = onDeleteVideo
+                        )
+                    }
+                    if (config.activeStyle.isReactiveStemStyle) {
+                        ReactiveStemControlsCard(
+                            config = config,
+                            albumColors = albumColors,
+                            onUpdateConfig = onUpdateConfig
                         )
                     }
                     StyleSelectorSection(
@@ -442,6 +453,8 @@ fun VisualizerScreen(
                     VideoBackgroundLibraryCard(
                         videos = config.allAvailableVideos(),
                         selectedVideoId = config.selectedVideoId,
+                        config = config,
+                        onUpdateConfig = onUpdateConfig,
                         onSelectVideo = { id ->
                             onSelectStyle(VisualizerStyle.VIDEO_BACKGROUND.index)
                             onSelectVideo(id)
@@ -453,6 +466,13 @@ fun VisualizerScreen(
                             )
                         },
                         onDeleteVideo = onDeleteVideo
+                    )
+                }
+                if (config.activeStyle.isReactiveStemStyle) {
+                    ReactiveStemControlsCard(
+                        config = config,
+                        albumColors = albumColors,
+                        onUpdateConfig = onUpdateConfig
                     )
                 }
 
@@ -1112,7 +1132,14 @@ private fun VisualizerCustomizationSheet(
             testTag = "visualizer_sheet_live_preview"
         )
 
-        if (!style.isVideoBackground && !style.isGaussianSplat) {
+        if (style.isReactiveStemStyle) {
+            ReactiveStemControlsSection(
+                config = config,
+                albumColors = albumColors,
+                onUpdateConfig = onUpdateConfig,
+                tagPrefix = "sheet_"
+            )
+        } else if (!style.isVideoBackground && !style.isGaussianSplat) {
             Text("Color Palette", style = MaterialTheme.typography.labelLarge)
             VisualizerColorPaletteSelector(
                 selectedScheme = config.colorScheme,
@@ -1120,6 +1147,14 @@ private fun VisualizerCustomizationSheet(
                 albumColors = albumColors,
                 onSelectScheme = { scheme -> onUpdateConfig { it.copy(colorScheme = scheme) } },
                 testTagPrefix = "sheet_color_scheme_"
+            )
+        }
+
+        if (style.isVideoBackground) {
+            VideoPlaybackEffectsSection(
+                config = config,
+                onUpdateConfig = onUpdateConfig,
+                tagPrefix = "sheet_"
             )
         }
 
@@ -1295,10 +1330,216 @@ private fun SliderParam(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReactiveStemControlsCard(
+    config: VisualizerConfig,
+    albumColors: Pair<Color?, Color?>,
+    onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("reactive_stem_controls_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "${config.activeStyle.title} Controls",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            ReactiveStemControlsSection(
+                config = config,
+                albumColors = albumColors,
+                onUpdateConfig = onUpdateConfig
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReactiveStemControlsSection(
+    config: VisualizerConfig,
+    albumColors: Pair<Color?, Color?>,
+    onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
+    tagPrefix: String = ""
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Audio Reactions", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = config.reactiveBassEnabled,
+                onClick = { onUpdateConfig { it.copy(reactiveBassEnabled = !it.reactiveBassEnabled) } },
+                label = { Text("Bass") },
+                modifier = Modifier.testTag("${tagPrefix}reactive_bass_chip")
+            )
+            FilterChip(
+                selected = config.reactiveSnareEnabled,
+                onClick = { onUpdateConfig { it.copy(reactiveSnareEnabled = !it.reactiveSnareEnabled) } },
+                label = { Text("Snare") },
+                modifier = Modifier.testTag("${tagPrefix}reactive_snare_chip")
+            )
+            FilterChip(
+                selected = config.reactiveHiHatEnabled,
+                onClick = { onUpdateConfig { it.copy(reactiveHiHatEnabled = !it.reactiveHiHatEnabled) } },
+                label = { Text("Hi-Hat") },
+                modifier = Modifier.testTag("${tagPrefix}reactive_hat_chip")
+            )
+            FilterChip(
+                selected = config.reactiveVocalsEnabled,
+                onClick = { onUpdateConfig { it.copy(reactiveVocalsEnabled = !it.reactiveVocalsEnabled) } },
+                label = { Text("Vocals") },
+                modifier = Modifier.testTag("${tagPrefix}reactive_vocals_chip")
+            )
+        }
+        Text(
+            text = "Mix any combination. Vocals track the vocal mid-frequency band (300 Hz–3 kHz).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Text("Colors", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ReactiveVisualizerColorMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = config.reactiveColorMode == mode,
+                    onClick = { onUpdateConfig { it.copy(reactiveColorMode = mode) } },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("${tagPrefix}reactive_color_${mode.name.lowercase()}")
+                )
+            }
+        }
+
+        if (config.reactiveColorMode == ReactiveVisualizerColorMode.ALBUM_ART &&
+            (albumColors.first != null || albumColors.second != null)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Album Art Palette:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                albumColors.first?.let { c ->
+                    Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(c))
+                }
+                albumColors.second?.let { c ->
+                    Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(c))
+                }
+            }
+        }
+
+        if (config.reactiveColorMode == ReactiveVisualizerColorMode.MANUAL) {
+            val manualOptions = remember {
+                listOf(
+                    "Sapphire Blue" to 0xFF1E88FF,
+                    "Slate Teal" to 0xFF5D99AA
+                ) + AccentPaletteOptions
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(manualOptions) { (name, hex) ->
+                    val isSelected = config.reactiveManualColorHex == hex
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { onUpdateConfig { it.copy(reactiveManualColorHex = hex) } }
+                            .semantics { contentDescription = "Manual color $name" }
+                            .testTag("${tagPrefix}manual_color_${hex.toString(16)}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    shape = CircleShape
+                                )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoPlaybackEffectsSection(
+    config: VisualizerConfig,
+    onUpdateConfig: ((VisualizerConfig) -> VisualizerConfig) -> Unit,
+    tagPrefix: String = ""
+) {
+    val baseBrightness = config.videoBrightness.coerceIn(0.20f, 1.00f)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SliderParam(
+            label = "Video Brightness",
+            value = baseBrightness,
+            range = 0.20f..1.00f,
+            sliderModifier = Modifier.testTag("${tagPrefix}video_brightness_slider"),
+            valueText = "${(baseBrightness * 100f).toInt()}%"
+        ) { v ->
+            onUpdateConfig { it.copy(videoBrightness = v.coerceIn(0.20f, 1.00f)) }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text("Bass-Hit Brightness Boost", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = "Pulses video brightness higher on bass & kick hits",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = config.videoBassBoostEnabled,
+                onCheckedChange = { checked -> onUpdateConfig { it.copy(videoBassBoostEnabled = checked) } },
+                modifier = Modifier.testTag("${tagPrefix}video_bass_boost_switch")
+            )
+        }
+
+        if (config.videoBassBoostEnabled) {
+            val boostPct = (config.videoBassBoostIntensity.coerceIn(0f, 1f) * 100f).toInt()
+            SliderParam(
+                label = "Boost Intensity",
+                value = config.videoBassBoostIntensity.coerceIn(0f, 1f),
+                range = 0f..1f,
+                sliderModifier = Modifier.testTag("${tagPrefix}video_bass_boost_slider"),
+                valueText = "${boostPct}%"
+            ) { v ->
+                onUpdateConfig { it.copy(videoBassBoostIntensity = v.coerceIn(0f, 1f)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun VideoBackgroundLibraryCard(
     videos: List<VisualizerVideoItem>,
     selectedVideoId: String,
+    config: VisualizerConfig = VisualizerConfig(),
+    onUpdateConfig: (((VisualizerConfig) -> VisualizerConfig) -> Unit)? = null,
     onSelectVideo: (String) -> Unit,
     onAddVideo: () -> Unit,
     onDeleteVideo: (String) -> Unit
@@ -1351,6 +1592,13 @@ private fun VideoBackgroundLibraryCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (onUpdateConfig != null) {
+                VideoPlaybackEffectsSection(
+                    config = config,
+                    onUpdateConfig = onUpdateConfig
+                )
+            }
 
             videos.forEach { item ->
                 val isSelected = item.id == selectedVideoId

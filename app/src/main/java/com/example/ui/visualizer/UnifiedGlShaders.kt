@@ -330,9 +330,38 @@ internal object UnifiedGlShaders {
             uniform vec3 uTertiary;
             uniform vec3 uHighlight;
             uniform int uRainbowPrism;
+            uniform vec4 uStemLevels; // x = bass, y = snare, z = hiHat, w = vocal
 
             const float PI = 3.14159265;
             const float TAU = 6.28318530;
+
+            float hash21(vec2 p) {
+                p = fract(p * vec2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return fract(p.x * p.y);
+            }
+
+            float vnoise2(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                vec2 u = f * f * (3.0 - 2.0 * f);
+                float a = hash21(i);
+                float b = hash21(i + vec2(1.0, 0.0));
+                float c = hash21(i + vec2(0.0, 1.0));
+                float d = hash21(i + vec2(1.0, 1.0));
+                return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+            }
+
+            float fbm3(vec2 p) {
+                float v = 0.0;
+                float a = 0.5;
+                for (int i = 0; i < 3; i++) {
+                    v += a * vnoise2(p);
+                    p = vec2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80) * 2.05 + vec2(1.7, 9.2);
+                    a *= 0.5;
+                }
+                return v;
+            }
 
             float sdBox(vec2 p, vec2 b, float r) {
                 vec2 q = abs(p) - b + vec2(r);
@@ -844,6 +873,96 @@ internal object UnifiedGlShaders {
                     float edgeVignette = smoothstep(0.24, 0.50, abs(uv.x - 0.5));
                     col *= (1.0 - edgeVignette * 0.62);
                     alpha = clamp(alpha, 0.0, 1.0);
+                } else if (uStyleIndex == 21) {
+                    // 21: Radial Fume (sculpted concentric coral-smoke cymatic ring on pure black)
+                    float sBass = uStemLevels.x;
+                    float sSnare = uStemLevels.y;
+                    float sHat = uStemLevels.z;
+                    float sVocal = uStemLevels.w;
+
+                    vec2 p = centered;
+                    p.y *= 1.12;
+                    float t = uPhase * 0.85;
+                    float rRaw = length(p);
+                    float ang = atan(p.y, p.x);
+
+                    // Radial curl / domain warp driven by bass expansion & snare shockwaves
+                    float bassExpand = 1.0 + sBass * 0.16 * uIntensity;
+                    float r = rRaw / bassExpand;
+                    vec2 warp = vec2(
+                        fbm3(p * 6.5 + vec2(t * 0.35, -t * 0.22)),
+                        fbm3(p * 6.5 + vec2(-t * 0.28, t * 0.31) + 5.3)
+                    ) - 0.5;
+                    float flowR = r + (warp.x * 0.095 + warp.y * 0.045) * (1.0 + sBass * 0.45);
+
+                    // Heightfield: concentric cymatic circles + radiating ridges + billowing outer corona
+                    float rings = sin(flowR * 36.0 - t * 2.2 - sBass * 3.0) * 0.5 + 0.5;
+                    float spokes = pow(0.5 + 0.5 * cos(ang * 14.0 + warp.x * 5.2 + sin(flowR * 12.0)), 1.6);
+                    float outerCurl = fbm3(vec2(ang * 2.8, flowR * 9.0 - t * 0.65) + warp * 2.4);
+                    float relief = mix(rings, spokes, smoothstep(0.08, 0.28, flowR) * (1.0 - smoothstep(0.28, 0.44, flowR) * 0.55));
+                    relief = relief * 0.62 + outerCurl * 0.58 + sSnare * 0.22 * sin(flowR * 48.0 - t * 5.0);
+
+                    // Emboss directional lighting matching overhead 3D relief in reference video
+                    vec2 lOff = vec2(0.008, 0.012);
+                    float r2 = length((p + lOff) / bassExpand) + (warp.x * 0.085);
+                    float rings2 = sin(r2 * 36.0 - t * 2.2 - sBass * 3.0) * 0.5 + 0.5;
+                    float bevel = clamp((relief - rings2 * 0.62) * 2.4 + 0.45, 0.05, 1.35);
+
+                    // Circular outer smoke boundary & central concentric core cavity
+                    float outerMask = 1.0 - smoothstep(0.32 + sBass * 0.08, 0.48 + sBass * 0.10 + outerCurl * 0.12, r);
+                    float coreRing = exp(-pow((r - (0.08 + sVocal * 0.025)) * 18.0, 2.0)) * (0.55 + sVocal * 0.75);
+                    float ridgeMask = smoothstep(0.32, 0.92, relief) * outerMask;
+
+                    // Hi-hat crisp turquoise mist sparkles around outer billows
+                    float mistGrains = smoothstep(0.76 - sHat * 0.22, 0.95, hash21(floor(uv * 240.0 + t * 8.0)) * outerCurl);
+                    float hatSpark = mistGrains * outerMask * (0.20 + sHat * 1.10);
+
+                    vec3 bodyCol = mix(uSecondary, uPrimary, clamp(relief, 0.0, 1.0)) * bevel;
+                    bodyCol = mix(bodyCol, uTertiary, clamp(bevel * 0.45 + sSnare * 0.25, 0.0, 0.75));
+                    col = bodyCol * ridgeMask + uHighlight * (coreRing * 0.55 + hatSpark * 0.65);
+                    alpha = clamp(max(ridgeMask * 0.96, max(coreRing * 0.7, hatSpark)), 0.0, 1.0);
+                } else if (uStyleIndex == 22) {
+                    // 22: Sapphire Wisp (mirrored 4-quadrant glowing fractal portal & bursting lens core)
+                    float sBass = uStemLevels.x;
+                    float sSnare = uStemLevels.y;
+                    float sHat = uStemLevels.z;
+                    float sVocal = uStemLevels.w;
+
+                    // Mirror coordinates into upper-right quadrant just like reference video frames
+                    vec2 q = abs(centered);
+                    float t = uPhase * 0.95;
+                    float dCenter = length(q * vec2(0.88, 1.08));
+
+                    // Warped wispy plasma lattice
+                    vec2 nUv = q * vec2(4.2, 5.4) + vec2(-t * 0.42, t * 0.24);
+                    float w1 = fbm3(nUv);
+                    float w2 = fbm3(nUv * 1.9 + vec2(w1 * 1.8, -w1 * 1.4));
+                    float filaments = pow(clamp(1.0 - abs(w2 - 0.5) * 3.8, 0.0, 1.0), 1.7);
+
+                    // Concentric portal shell + Snare horizontal crescent energy arcs
+                    float portalEllipse = length(vec2(q.x * 1.15, q.y * 1.45));
+                    float portalShell = exp(-pow((portalEllipse - (0.31 + sSnare * 0.05)) * 12.0, 2.0));
+                    float snareCrescent = exp(-pow((q.x - (0.20 + sSnare * 0.07)) * 15.0, 2.0)) *
+                        exp(-q.y * q.y * (10.5 - sSnare * 3.5)) * (0.42 + sSnare * 1.15);
+
+                    // Winged corner wisp tendrils (Hi-Hat shimmer)
+                    float cornerWing = smoothstep(0.18, 0.62, portalEllipse) * (1.0 - smoothstep(0.62, 0.92, portalEllipse));
+                    float wingWisps = cornerWing * filaments * (0.55 + sHat * 1.15 + sSnare * 0.35);
+
+                    // Central diamond/lens burst core (Bass + Vocals)
+                    float lensDist = length(vec2(q.x * (1.15 - sBass * 0.25), q.y * 1.55));
+                    float coreSize = 0.07 + sBass * 0.14 * uIntensity + sVocal * 0.04;
+                    float coreBurst = exp(-lensDist * lensDist / max(0.002, coreSize * coreSize * 1.8)) * (0.55 + sBass * 0.95 + sVocal * 0.40);
+                    float diamondShell = exp(-pow((q.x + q.y * 1.35 - (0.14 + sBass * 0.08)) * 22.0, 2.0)) * (0.30 + sVocal * 0.65);
+
+                    float baseAura = portalShell * (0.38 + filaments * 0.65 + sVocal * 0.35);
+                    float totalGlow = baseAura + snareCrescent + wingWisps * 0.72 + coreBurst + diamondShell * 0.55;
+
+                    col = uSecondary * (wingWisps * 0.85) +
+                        uPrimary * (baseAura * 1.15 + snareCrescent * 0.95 + diamondShell * 0.75) +
+                        uTertiary * (snareCrescent * 0.55 + coreBurst * 0.70) +
+                        uHighlight * clamp(coreBurst * 0.85 + snareCrescent * 0.42 + diamondShell * 0.35, 0.0, 1.35);
+                    alpha = clamp(totalGlow, 0.0, 1.0);
                 }
 
                 FRAG_OUT = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 1.0));

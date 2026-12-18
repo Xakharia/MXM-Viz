@@ -284,6 +284,8 @@ fun VisualizerStyleThumbnail(
         style.index,
         config.colorScheme,
         config.customAccentHex,
+        config.reactiveColorMode,
+        config.reactiveManualColorHex,
         config.useOledBlackBg,
         config.backgroundHex,
         albumColors.first,

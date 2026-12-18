@@ -42,7 +42,9 @@ enum class VisualizerStyle(
     GAUSSIAN_3D_SPLAT(17, "Gaussian 3D Splat", VisualizerCategory.DEPTH, "OpenGL 3D volumetric Gaussian splatting from album art depth"),
     STEREO_NEON_DOTS(18, "Neon Dots Stereo", VisualizerCategory.RETRO, "Vertical tapered neon dot bars (Cyan Left, Amber Right)"),
     STEREO_VFD_TAPE(19, "Tape Deck VFD", VisualizerCategory.RETRO, "Fluorescent ice-cyan & red -40 to +10 dB twin horizontal peak meter"),
-    STEREO_CONSOLE_GREEN(20, "Studio Console Bars", VisualizerCategory.RETRO, "Angled mixing console twin green micro-slat bars with dB scale");
+    STEREO_CONSOLE_GREEN(20, "Studio Console Bars", VisualizerCategory.RETRO, "Angled mixing console twin green micro-slat bars with dB scale"),
+    RADIAL_FUME(21, "Radial Fume", VisualizerCategory.PSYCHEDELIC, "Radial cymatic fume ripples reacting to bass, snare, hi-hat & vocals"),
+    SAPPHIRE_WISP(22, "Sapphire Wisp", VisualizerCategory.RADIAL, "Symmetrical sapphire wisp energy portal reacting to bass, snare, hi-hat & vocals");
 
     val isStereoMeter: Boolean
         get() = this == STEREO_LED_VERTICAL ||
@@ -65,11 +67,14 @@ enum class VisualizerStyle(
     val isDepthFamily: Boolean
         get() = this == DEPTH_STAGE || this == GAUSSIAN_3D_SPLAT
 
+    val isReactiveStemStyle: Boolean
+        get() = this == RADIAL_FUME || this == SAPPHIRE_WISP
+
     val supportsGlowBlur: Boolean
         get() = !isVideoBackground && !isDepthStage && !isGaussianSplat
 
     val supportsFrequencyTilt: Boolean
-        get() = !isVideoBackground && !isDepthStage && !isGaussianSplat && !isStereoMeter &&
+        get() = !isVideoBackground && !isDepthStage && !isGaussianSplat && !isStereoMeter && !isReactiveStemStyle &&
             this != OSCILLOSCOPE && this != CRT_PHOSPHOR && this != PSYCHEDELIC_PLASMA
 
     val supportsAnimationSpeed: Boolean
@@ -103,6 +108,20 @@ val BUNDLED_VISUALIZER_VIDEOS: List<VisualizerVideoItem> = listOf(
         isBundled = true,
         rawResName = "video_plasma_red",
         durationMs = 6000L
+    ),
+    VisualizerVideoItem(
+        id = "bundled_radial_fume",
+        title = "Radial Fume",
+        isBundled = true,
+        rawResName = "video_radial_fume",
+        durationMs = 8000L
+    ),
+    VisualizerVideoItem(
+        id = "bundled_sapphire_wisp",
+        title = "Sapphire Wisp",
+        isBundled = true,
+        rawResName = "video_sapphire_wisp",
+        durationMs = 8000L
     )
 )
 
@@ -145,6 +164,12 @@ enum class VisualizerColorScheme(val label: String) {
     EMERALD_MATRIX("Emerald Matrix"),
     RAINBOW_PRISM("Rainbow Prism"),
     MONOCHROME_ICE("Monochrome Ice")
+}
+
+enum class ReactiveVisualizerColorMode(val label: String) {
+    VIDEO_ORIGINAL("Video Original"),
+    ALBUM_ART("Album Art"),
+    MANUAL("Manual")
 }
 
 enum class AppThemeStyle(val label: String, val subtitle: String) {
@@ -415,7 +440,16 @@ data class VisualizerConfig(
     val favoriteStyleIndices: Set<Int> = emptySet(),
     val favoritesOnlyMode: Boolean = false,
     val selectedVideoId: String = "bundled_storm_blue",
-    val userVideos: List<VisualizerVideoItem> = emptyList()
+    val userVideos: List<VisualizerVideoItem> = emptyList(),
+    val videoBrightness: Float = 0.80f,
+    val videoBassBoostEnabled: Boolean = true,
+    val videoBassBoostIntensity: Float = 0.55f,
+    val reactiveBassEnabled: Boolean = true,
+    val reactiveSnareEnabled: Boolean = true,
+    val reactiveHiHatEnabled: Boolean = true,
+    val reactiveVocalsEnabled: Boolean = true,
+    val reactiveColorMode: ReactiveVisualizerColorMode = ReactiveVisualizerColorMode.VIDEO_ORIGINAL,
+    val reactiveManualColorHex: Long = 0xFF38F2FF
 ) {
     val activeStyle: VisualizerStyle
         get() = VisualizerStyle.entries.getOrElse(styleIndex) { VisualizerStyle.CLASSIC_BARS }

@@ -28,6 +28,7 @@ import com.example.model.MaterialPhysicsConfig
 import com.example.model.ModernLyricAnimationStyle
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
+import com.example.model.ReactiveVisualizerColorMode
 import com.example.model.RefillAudioDriver
 import com.example.model.RenderEngineMode
 import com.example.model.VisualizerColorScheme
@@ -134,6 +135,15 @@ class UserPreferencesRepository(private val context: Context) {
         val WORD_ZOOM_LEVEL = stringPreferencesKey("word_zoom_level")
         val WORD_GAP_SCALE = floatPreferencesKey("word_gap_scale")
         val LYRIC_CHAR_PRE_ZOOM_ENABLED = booleanPreferencesKey("lyric_char_pre_zoom_enabled")
+        val VIDEO_BRIGHTNESS = floatPreferencesKey("video_brightness")
+        val VIDEO_BASS_BOOST_ENABLED = booleanPreferencesKey("video_bass_boost_enabled")
+        val VIDEO_BASS_BOOST_INTENSITY = floatPreferencesKey("video_bass_boost_intensity")
+        val REACTIVE_BASS_ENABLED = booleanPreferencesKey("reactive_bass_enabled")
+        val REACTIVE_SNARE_ENABLED = booleanPreferencesKey("reactive_snare_enabled")
+        val REACTIVE_HIHAT_ENABLED = booleanPreferencesKey("reactive_hihat_enabled")
+        val REACTIVE_VOCALS_ENABLED = booleanPreferencesKey("reactive_vocals_enabled")
+        val REACTIVE_COLOR_MODE = stringPreferencesKey("reactive_color_mode")
+        val REACTIVE_MANUAL_COLOR_HEX = longPreferencesKey("reactive_manual_color_hex")
     }
 
     val visualizerConfig: Flow<VisualizerConfig> = context.dataStore.data.map { prefs ->
@@ -302,7 +312,18 @@ class UserPreferencesRepository(private val context: Context) {
             favoriteStyleIndices = favSet,
             favoritesOnlyMode = prefs[Keys.FAVORITES_ONLY] ?: false,
             selectedVideoId = prefs[Keys.SELECTED_VIDEO_ID]?.takeIf { it.isNotBlank() } ?: "bundled_storm_blue",
-            userVideos = decodeUserVideoItems(prefs[Keys.USER_VIDEOS_SERIALIZED])
+            userVideos = decodeUserVideoItems(prefs[Keys.USER_VIDEOS_SERIALIZED]),
+            videoBrightness = (prefs[Keys.VIDEO_BRIGHTNESS] ?: 0.80f).coerceIn(0.20f, 1.00f),
+            videoBassBoostEnabled = prefs[Keys.VIDEO_BASS_BOOST_ENABLED] ?: true,
+            videoBassBoostIntensity = (prefs[Keys.VIDEO_BASS_BOOST_INTENSITY] ?: 0.55f).coerceIn(0f, 1f),
+            reactiveBassEnabled = prefs[Keys.REACTIVE_BASS_ENABLED] ?: true,
+            reactiveSnareEnabled = prefs[Keys.REACTIVE_SNARE_ENABLED] ?: true,
+            reactiveHiHatEnabled = prefs[Keys.REACTIVE_HIHAT_ENABLED] ?: true,
+            reactiveVocalsEnabled = prefs[Keys.REACTIVE_VOCALS_ENABLED] ?: true,
+            reactiveColorMode = prefs[Keys.REACTIVE_COLOR_MODE]?.let {
+                runCatching { ReactiveVisualizerColorMode.valueOf(it) }.getOrNull()
+            } ?: ReactiveVisualizerColorMode.VIDEO_ORIGINAL,
+            reactiveManualColorHex = prefs[Keys.REACTIVE_MANUAL_COLOR_HEX] ?: 0xFF38F2FF
         )
     }
 
@@ -399,6 +420,15 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.FAVORITES_ONLY] = updated.favoritesOnlyMode
             prefs[Keys.SELECTED_VIDEO_ID] = updated.selectedVideoId
             prefs[Keys.USER_VIDEOS_SERIALIZED] = encodeUserVideoItems(updated.userVideos)
+            prefs[Keys.VIDEO_BRIGHTNESS] = updated.videoBrightness.coerceIn(0.20f, 1.00f)
+            prefs[Keys.VIDEO_BASS_BOOST_ENABLED] = updated.videoBassBoostEnabled
+            prefs[Keys.VIDEO_BASS_BOOST_INTENSITY] = updated.videoBassBoostIntensity.coerceIn(0f, 1f)
+            prefs[Keys.REACTIVE_BASS_ENABLED] = updated.reactiveBassEnabled
+            prefs[Keys.REACTIVE_SNARE_ENABLED] = updated.reactiveSnareEnabled
+            prefs[Keys.REACTIVE_HIHAT_ENABLED] = updated.reactiveHiHatEnabled
+            prefs[Keys.REACTIVE_VOCALS_ENABLED] = updated.reactiveVocalsEnabled
+            prefs[Keys.REACTIVE_COLOR_MODE] = updated.reactiveColorMode.name
+            prefs[Keys.REACTIVE_MANUAL_COLOR_HEX] = updated.reactiveManualColorHex
         }
     }
 

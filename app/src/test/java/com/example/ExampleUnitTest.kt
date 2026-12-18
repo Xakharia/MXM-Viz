@@ -77,12 +77,16 @@ import com.example.ui.visualizer.GravityCalibrator
 import com.example.ui.visualizer.SandPbdSimulation
 import com.example.ui.visualizer.SandPhysicsParams
 import com.example.ui.visualizer.StableFluidSolver2D
+import com.example.model.ReactiveVisualizerColorMode
 import com.example.ui.visualizer.StagePreviewArbitrator
 import com.example.ui.visualizer.StereoMeterBallistics
 import com.example.ui.visualizer.StereoTiltMath
 import com.example.ui.visualizer.computeAudioModulatedRefillSpeed
+import com.example.ui.visualizer.computeReactiveStemLevels
+import com.example.ui.visualizer.computeVideoBrightnessAndFlash
 import com.example.ui.visualizer.computeVideoFillTransform
 import com.example.ui.visualizer.computeVideoMotionEstimate
+import com.example.ui.visualizer.resolveEffectiveVisualizerPalette
 import com.example.ui.visualizer.smoothAudioFrame
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -99,10 +103,10 @@ import kotlin.math.sin
 class ExampleUnitTest {
 
     @Test
-    fun visualizerCollectionHas21UniqueStylesAndFavoritesFilteringWorks() {
+    fun visualizerCollectionHas23UniqueStylesAndFavoritesFilteringWorks() {
         val styles = VisualizerStyle.entries
-        assertEquals(21, styles.size)
-        assertEquals(21, styles.map { it.index }.distinct().size)
+        assertEquals(23, styles.size)
+        assertEquals(23, styles.map { it.index }.distinct().size)
         assertEquals(VisualizerStyle.STEREO_LED_VERTICAL, styles[11])
         assertEquals(VisualizerStyle.STEREO_LED_HORIZONTAL, styles[12])
         assertEquals(VisualizerStyle.VFD_STEREO_VU, styles[13])
@@ -113,11 +117,17 @@ class ExampleUnitTest {
         assertEquals(VisualizerStyle.STEREO_NEON_DOTS, styles[18])
         assertEquals(VisualizerStyle.STEREO_VFD_TAPE, styles[19])
         assertEquals(VisualizerStyle.STEREO_CONSOLE_GREEN, styles[20])
+        assertEquals(VisualizerStyle.RADIAL_FUME, styles[21])
+        assertEquals(VisualizerStyle.SAPPHIRE_WISP, styles[22])
         assertEquals(VisualizerCategory.VIDEO, VisualizerStyle.VIDEO_BACKGROUND.category)
         assertEquals(VisualizerCategory.DEPTH, VisualizerStyle.DEPTH_STAGE.category)
         assertEquals(VisualizerCategory.RETRO, VisualizerStyle.STEREO_NEON_DOTS.category)
         assertEquals(VisualizerCategory.RETRO, VisualizerStyle.STEREO_VFD_TAPE.category)
         assertEquals(VisualizerCategory.RETRO, VisualizerStyle.STEREO_CONSOLE_GREEN.category)
+        assertEquals(VisualizerCategory.PSYCHEDELIC, VisualizerStyle.RADIAL_FUME.category)
+        assertEquals(VisualizerCategory.RADIAL, VisualizerStyle.SAPPHIRE_WISP.category)
+        assertTrue(VisualizerStyle.RADIAL_FUME.isReactiveStemStyle)
+        assertTrue(VisualizerStyle.SAPPHIRE_WISP.isReactiveStemStyle)
         assertTrue(VisualizerStyle.STEREO_NEON_DOTS.isStereoMeter)
         assertTrue(VisualizerStyle.STEREO_VFD_TAPE.isStereoMeter)
         assertTrue(VisualizerStyle.STEREO_CONSOLE_GREEN.isStereoMeter)
@@ -149,13 +159,13 @@ class ExampleUnitTest {
         assertTrue(styles.none { it.name in removedNames })
 
         val cfgAll = VisualizerConfig(favoriteStyleIndices = setOf(2, 5, 14, 16), favoritesOnlyMode = false)
-        assertEquals(21, cfgAll.displayableStyles().size)
+        assertEquals(23, cfgAll.displayableStyles().size)
 
         val cfgFavOnly = cfgAll.copy(favoritesOnlyMode = true)
         assertEquals(listOf(2, 5, 14, 16), cfgFavOnly.displayableStyles().map { it.index })
 
         val cfgEmptyFavFallback = VisualizerConfig(favoriteStyleIndices = emptySet(), favoritesOnlyMode = true)
-        assertEquals(21, cfgEmptyFavFallback.displayableStyles().size)
+        assertEquals(23, cfgEmptyFavFallback.displayableStyles().size)
     }
 
     @Test
@@ -192,7 +202,9 @@ class ExampleUnitTest {
 
     @Test
     fun bundledAndUserVideoItemsSerializeAndResolveProperly() {
-        assertEquals(2, BUNDLED_VISUALIZER_VIDEOS.size)
+        assertEquals(4, BUNDLED_VISUALIZER_VIDEOS.size)
+        assertTrue(BUNDLED_VISUALIZER_VIDEOS.any { it.id == "bundled_radial_fume" && it.title == "Radial Fume" })
+        assertTrue(BUNDLED_VISUALIZER_VIDEOS.any { it.id == "bundled_sapphire_wisp" && it.title == "Sapphire Wisp" })
         val userItems = listOf(
             VisualizerVideoItem(
                 id = "user_1",
@@ -206,7 +218,7 @@ class ExampleUnitTest {
         assertEquals(userItems, decoded)
 
         val cfg = VisualizerConfig(userVideos = decoded, selectedVideoId = "user_1")
-        assertEquals(3, cfg.allAvailableVideos().size)
+        assertEquals(5, cfg.allAvailableVideos().size)
         assertEquals("My Neon Loop", cfg.activeVideo().title)
 
         val fallbackCfg = cfg.copy(selectedVideoId = "missing_id")
@@ -1843,5 +1855,121 @@ class ExampleUnitTest {
         repeat(24) { ballistics.stepRms(nearMaxFrame, intensity = 1.0f, dtSec = 1f / 60f) }
         assertTrue("Widened VU max margin should light red LED at 0.81f (${ballistics.leftMaxLed})", ballistics.leftMaxLed > 0.85f)
         assertTrue("Right channel at 0.65f stays unlit (${ballistics.rightMaxLed})", ballistics.rightMaxLed < 0.05f)
+    }
+
+    @Test
+    fun videoBrightnessDefault20To100RangeAndBassBoostPulseWorkCorrectly() {
+        val defaults = VisualizerConfig()
+        assertEquals(0.80f, defaults.videoBrightness, 0.001f)
+        assertTrue(defaults.videoBassBoostEnabled)
+        assertEquals(0.55f, defaults.videoBassBoostIntensity, 0.001f)
+
+        // With bass boost off: 80% brightness yields dimAlpha 0.20 and 0 flash
+        val quiet80 = computeVideoBrightnessAndFlash(
+            baseBrightness = 0.80f,
+            bassEnergy = 0f,
+            kickEnergy = 0f,
+            isBeat = false,
+            bassBoostEnabled = false,
+            boostIntensity = 1.0f
+        )
+        assertEquals(0.20f, quiet80.dimAlpha, 0.001f)
+        assertEquals(0f, quiet80.flashAlpha, 0.001f)
+
+        // At minimum 20% brightness: dimAlpha clamps at 0.80
+        val min20 = computeVideoBrightnessAndFlash(
+            baseBrightness = 0.05f,
+            bassEnergy = 0f,
+            kickEnergy = 0f,
+            isBeat = false,
+            bassBoostEnabled = false,
+            boostIntensity = 0.5f
+        )
+        assertEquals(0.80f, min20.dimAlpha, 0.001f)
+
+        // On bass/kick hit with bass boost on: scrim lifts (dimAlpha drops) and flash overlay pulses upward
+        val bassHit = computeVideoBrightnessAndFlash(
+            baseBrightness = 0.60f,
+            bassEnergy = 0.90f,
+            kickEnergy = 1.0f,
+            isBeat = true,
+            bassBoostEnabled = true,
+            boostIntensity = 0.85f
+        )
+        assertTrue("Bass hit reduces dimming (${bassHit.dimAlpha})", bassHit.dimAlpha < 0.40f)
+        assertTrue("Bass hit boosts luminous flash (${bassHit.flashAlpha})", bassHit.flashAlpha > 0.20f)
+        assertTrue("Bass hit subtly scales video (${bassHit.effectiveScale})", bassHit.effectiveScale > 1.0f)
+    }
+
+    @Test
+    fun reactiveStemVisualizersFilterAudioBandsAndResolveColorModes() {
+        val fft = FftProcessor(1024, 44100)
+        // 1 kHz vocal tone triggers vocal energy while keeping sub-bass kick/hat silent
+        val vocalPcm = ShortArray(1024) { i ->
+            (sin(2.0 * PI * 1000.0 * i / 44100.0) * 20000.0).toInt().toShort()
+        }
+        val vocalFrame = fft.processInterleavedPcm16(vocalPcm, vocalPcm.size, channels = 1)
+        assertTrue("1 kHz signal yields high vocal band energy (${vocalFrame.vocal})", vocalFrame.vocal > 0.45f)
+
+        val fullFrame = AudioAnalysisFrame(
+            bass = 0.80f,
+            mid = 0.60f,
+            treble = 0.55f,
+            kick = 0.90f,
+            snare = 0.70f,
+            hat = 0.65f,
+            vocal = 0.75f
+        )
+        val allOn = computeReactiveStemLevels(fullFrame, VisualizerConfig(styleIndex = VisualizerStyle.RADIAL_FUME.index))
+        assertTrue(allOn.bass > 0.5f && allOn.snare > 0.5f && allOn.hiHat > 0.5f && allOn.vocal > 0.5f)
+
+        val vocalsOnly = computeReactiveStemLevels(
+            fullFrame,
+            VisualizerConfig(
+                styleIndex = VisualizerStyle.SAPPHIRE_WISP.index,
+                reactiveBassEnabled = false,
+                reactiveSnareEnabled = false,
+                reactiveHiHatEnabled = false,
+                reactiveVocalsEnabled = true
+            )
+        )
+        assertEquals(0f, vocalsOnly.bass, 0.0001f)
+        assertEquals(0f, vocalsOnly.snare, 0.0001f)
+        assertEquals(0f, vocalsOnly.hiHat, 0.0001f)
+        assertTrue(vocalsOnly.vocal > 0.5f)
+
+        // Color modes: Video Original vs Album Art vs Manual
+        assertEquals(ReactiveVisualizerColorMode.VIDEO_ORIGINAL, VisualizerConfig().reactiveColorMode)
+        val fumeOriginal = resolveEffectiveVisualizerPalette(
+            VisualizerConfig(styleIndex = VisualizerStyle.RADIAL_FUME.index, brightness = 1f, transparency = 1f)
+        )
+        val wispOriginal = resolveEffectiveVisualizerPalette(
+            VisualizerConfig(styleIndex = VisualizerStyle.SAPPHIRE_WISP.index, brightness = 1f, transparency = 1f)
+        )
+        assertTrue("Radial Fume original preserves slate-teal hue", fumeOriginal.primary.green > fumeOriginal.primary.red)
+        assertTrue("Sapphire Wisp original preserves deep sapphire-blue hue", wispOriginal.primary.blue > wispOriginal.primary.red * 2f)
+
+        val albumOverride = resolveEffectiveVisualizerPalette(
+            VisualizerConfig(
+                styleIndex = VisualizerStyle.RADIAL_FUME.index,
+                reactiveColorMode = ReactiveVisualizerColorMode.ALBUM_ART,
+                brightness = 1f,
+                transparency = 1f
+            ),
+            albumPrimary = Color(0xFFFF4081),
+            albumSecondary = Color(0xFFFFC400)
+        )
+        assertTrue("Album Art mode applies extracted primary color", albumOverride.primary.red > 0.9f)
+
+        val manualOverride = resolveEffectiveVisualizerPalette(
+            VisualizerConfig(
+                styleIndex = VisualizerStyle.SAPPHIRE_WISP.index,
+                reactiveColorMode = ReactiveVisualizerColorMode.MANUAL,
+                reactiveManualColorHex = 0xFF00E676,
+                brightness = 1f,
+                transparency = 1f
+            )
+        )
+        assertTrue("Manual mode applies user manual green color", manualOverride.primary.green > 0.85f && manualOverride.primary.red < 0.1f)
     }
 }

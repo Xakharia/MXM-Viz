@@ -65,6 +65,7 @@ data class AudioAnalysisFrame(
     val kick: Float = 0f,
     val snare: Float = 0f,
     val hat: Float = 0f,
+    val vocal: Float = 0f,
     val kickCount: Int = 0,
     val snareCount: Int = 0,
     val hatCount: Int = 0,
@@ -84,6 +85,7 @@ data class AudioAnalysisFrame(
             kick == other.kick &&
             snare == other.snare &&
             hat == other.hat &&
+            vocal == other.vocal &&
             kickCount == other.kickCount &&
             snareCount == other.snareCount &&
             hatCount == other.hatCount
@@ -99,6 +101,7 @@ data class AudioAnalysisFrame(
         result = 31 * result + kick.hashCode()
         result = 31 * result + snare.hashCode()
         result = 31 * result + hat.hashCode()
+        result = 31 * result + vocal.hashCode()
         result = 31 * result + kickCount
         result = 31 * result + snareCount
         result = 31 * result + hatCount
