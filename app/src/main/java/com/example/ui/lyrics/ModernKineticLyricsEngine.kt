@@ -146,18 +146,36 @@ fun rememberSyncedLyricClockMs(
     val latestPos by rememberUpdatedState(playback.positionMs)
     val latestPlaying by rememberUpdatedState(playback.isPlaying)
     val latestOffset by rememberUpdatedState(syncOffsetMs)
+    var lastOffsetSeen by remember { mutableLongStateOf(syncOffsetMs) }
 
     LaunchedEffect(playback.positionMs, playback.isPlaying, syncOffsetMs) {
         val anchorPos = (latestPos + latestOffset).coerceAtLeast(0L)
-        clockState.longValue = anchorPos
+        val offsetChanged = latestOffset != lastOffsetSeen
+        lastOffsetSeen = latestOffset
+
+        val currentClock = clockState.longValue
+        val delta = anchorPos - currentClock
+        // Smoothly phase-correct tiny MediaSession poll drift instead of snapping backward/forward mid-word
+        val shouldHardSnap = !latestPlaying || offsetChanged || abs(delta) >= 280L
+        if (shouldHardSnap) {
+            clockState.longValue = anchorPos
+        }
         if (!latestPlaying) return@LaunchedEffect
 
+        val startClock = clockState.longValue
         var startNanos = 0L
         while (isActive && latestPlaying) {
             withFrameNanos { nanos ->
                 if (startNanos == 0L) startNanos = nanos
-                val elapsedMs = ((nanos - startNanos) / 1_000_000L).coerceIn(0L, 340L)
-                clockState.longValue = (anchorPos + elapsedMs).coerceAtLeast(0L)
+                val elapsedMs = ((nanos - startNanos) / 1_000_000L).coerceIn(0L, 900L)
+                val targetNow = anchorPos + elapsedMs
+                if (shouldHardSnap) {
+                    clockState.longValue = targetNow.coerceAtLeast(0L)
+                } else {
+                    val driftBlend = (elapsedMs / 160f).coerceIn(0f, 1f)
+                    val blended = (startClock + elapsedMs) + (delta * driftBlend).toLong()
+                    clockState.longValue = blended.coerceAtLeast(0L)
+                }
             }
         }
     }
@@ -1006,21 +1024,25 @@ fun computeWrappedWordGridPlan(
     }
     rows.add(curRow)
 
-    // Guarantee actual rendered row width never overflows safeWidth
+    // Guarantee peak row widths never overflow safeWidth so slots are completely static as words zoom
     if (safeWidth.isFinite()) {
         for (row in rows) {
-            var wSum = 0f
+            var peakSum = 0f
             for (pos in row.indices) {
                 val idx = row[pos]
-                wSum += wordWidthsPx[idx] * scales[idx]
-                if (pos > 0) wSum += gapsPx[idx - 1]
+                peakSum += wordWidthsPx[idx] * peakScales[idx]
+                if (pos > 0) peakSum += peakGapsPx[idx - 1]
             }
-            if (wSum > safeWidth && wSum > 0f) {
-                val clamp = (safeWidth / wSum).coerceIn(0.1f, 1f)
+            if (peakSum > safeWidth && peakSum > 0f) {
+                val clamp = (safeWidth / peakSum).coerceIn(0.1f, 1f)
                 for (pos in row.indices) {
                     val idx = row[pos]
-                    scales[idx] *= clamp
-                    if (pos > 0) gapsPx[idx - 1] *= clamp
+                    peakScales[idx] *= clamp
+                    scales[idx] = min(scales[idx], peakScales[idx])
+                    if (pos > 0) {
+                        peakGapsPx[idx - 1] *= clamp
+                        gapsPx[idx - 1] = min(gapsPx[idx - 1], peakGapsPx[idx - 1])
+                    }
                 }
             }
         }
@@ -1031,43 +1053,38 @@ fun computeWrappedWordGridPlan(
     val rowTopsPx = FloatArray(rowCount)
     val wordRowIndices = IntArray(n)
     val placements = ArrayList<WrappedWordPlacement>(n)
-    val rowSpacingPx = if (rowCount > 1) (fontSp * safeDensity * 0.20f).coerceAtLeast(3f * safeDensity) else 0f
+    val rowSpacingPx = if (rowCount > 1) (fontSp * safeDensity * 0.16f).coerceAtLeast(3f * safeDensity) else 0f
 
     var cursorY = 0f
     var maxRowWidthPx = 0f
-    val minBalancedRowScale = (restingDesired * 0.35f + min(1.08f, activeDesired) * 0.65f) * heightRatio
 
+    // Anchor every row's height and every word's horizontal slot strictly to peak zoomed sizes so
+    // zooming words never push neighbors sideways or jump rows vertically during playback/scrolling.
     for (r in 0 until rowCount) {
         val row = rows[r]
-        var rowActualW = 0f
-        var rowActualMaxH = 0f
-        var rowMaxRawH = 0f
+        var rowPeakW = 0f
+        var rowPeakMaxH = 0f
         for (pos in row.indices) {
             val idx = row[pos]
             wordRowIndices[idx] = r
-            val w = wordWidthsPx[idx] * scales[idx]
+            val w = wordWidthsPx[idx] * peakScales[idx]
             val rawH = wordHeightsPx.getOrElse(idx) { maxRawH }.coerceAtLeast(1f)
-            val scaledH = rawH * scales[idx]
-            rowActualW += w
-            if (pos > 0) rowActualW += gapsPx[idx - 1]
-            if (scaledH > rowActualMaxH) rowActualMaxH = scaledH
-            if (rawH > rowMaxRawH) rowMaxRawH = rawH
+            val scaledH = rawH * peakScales[idx]
+            rowPeakW += w
+            if (pos > 0) rowPeakW += peakGapsPx[idx - 1]
+            if (scaledH > rowPeakMaxH) rowPeakMaxH = scaledH
         }
-        if (rowActualW > maxRowWidthPx) maxRowWidthPx = rowActualW
+        if (rowPeakW > maxRowWidthPx) maxRowWidthPx = rowPeakW
 
-        val rowH = if (rowCount == 1) {
-            rowActualMaxH.coerceAtLeast(1f)
-        } else {
-            max(rowActualMaxH, rowMaxRawH * minBalancedRowScale).coerceAtLeast(1f)
-        }
+        val rowH = rowPeakMaxH.coerceAtLeast(1f)
         rowTopsPx[r] = cursorY
         rowHeightsPx[r] = rowH
         val rowCenterY = cursorY + rowH * 0.5f
 
-        var cursorX = -rowActualW * 0.5f
+        var cursorX = -rowPeakW * 0.5f
         for (pos in row.indices) {
             val idx = row[pos]
-            val w = wordWidthsPx[idx] * scales[idx]
+            val w = wordWidthsPx[idx] * peakScales[idx]
             val centerLtr = cursorX + w * 0.5f
             val offsetFromCenter = if (isRtl) -centerLtr else centerLtr
             placements.add(
@@ -1078,7 +1095,7 @@ fun computeWrappedWordGridPlan(
                     centerYPx = rowCenterY
                 )
             )
-            cursorX += w + if (pos < row.lastIndex) gapsPx[idx] else 0f
+            cursorX += w + if (pos < row.lastIndex) peakGapsPx[idx] else 0f
         }
 
         cursorY += rowH + if (r < rowCount - 1) rowSpacingPx else 0f
@@ -2139,35 +2156,6 @@ fun FourWordZoomLine(
     }
 
     val effectiveSpeed = speed.coerceIn(0.5f, 1.8f)
-    var frameNowMs by remember(resolvedWords) { mutableLongStateOf(clockProvider()) }
-    var activeWordIdx by remember(resolvedWords) {
-        mutableIntStateOf(
-            if (animationsEnabled) findActiveWordIndex(resolvedWords, clockProvider()) else wordCount - 1
-        )
-    }
-
-    LaunchedEffect(resolvedWords, animationsEnabled) {
-        if (!animationsEnabled) {
-            activeWordIdx = wordCount - 1
-            return@LaunchedEffect
-        }
-        val initialNow = clockProvider()
-        frameNowMs = initialNow
-        activeWordIdx = findActiveWordIndex(resolvedWords, initialNow)
-        while (isActive) {
-            withFrameNanos {
-                val now = clockProvider()
-                val nextWordIdx = findActiveWordIndex(resolvedWords, now)
-                if (now != frameNowMs) {
-                    frameNowMs = now
-                }
-                if (nextWordIdx != activeWordIdx) {
-                    activeWordIdx = nextWordIdx
-                }
-            }
-        }
-    }
-
     val neonGradientBrush = remember(activeColor, neonGlowColor) {
         Brush.linearGradient(
             colors = listOf(Color.White, neonGlowColor, Color(0xFFD0A8FF), activeColor)
@@ -2198,77 +2186,55 @@ fun FourWordZoomLine(
         widths to heights
     }
 
-    val rawWeights = if (!animationsEnabled) {
-        FloatArray(wordCount) { 1f }
-    } else {
-        computeFourWordFocusWeightsForGroup(
-            words = resolvedWords,
-            group = fullSentenceGroup,
-            nowMs = frameNowMs,
-            speed = effectiveSpeed
+    // Pre-cache static TextStyles (fixed shadow blurRadius!) so Skia never re-blurs glyph bitmaps per frame.
+    val normalStyle = remember(inactiveColor, fontFamily, fontSp, isRtl, shadowColor) {
+        TextStyle(
+            color = inactiveColor,
+            fontFamily = fontFamily,
+            fontSize = fontSp.sp,
+            lineHeight = (fontSp * 1.20f).sp,
+            fontWeight = FontWeight.Normal,
+            textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
+            shadow = Shadow(color = shadowColor, offset = Offset(0f, 2f), blurRadius = 5f)
         )
     }
-    val rawPastWeights = if (!animationsEnabled) {
-        FloatArray(wordCount) { 1f }
-    } else {
-        computeFourWordPastWeightsForGroup(
-            words = resolvedWords,
-            group = fullSentenceGroup,
-            nowMs = frameNowMs,
-            speed = effectiveSpeed
-        )
-    }
-
-    // Smooth jitter absorption without adding noticeable vocal lag
-    val smoothedWeights = remember(resolvedWords, animationsEnabled) {
-        FloatArray(wordCount) { rawWeights.getOrElse(it) { 0f } }
-    }
-    val smoothedPastWeights = remember(resolvedWords, animationsEnabled) {
-        FloatArray(wordCount) { rawPastWeights.getOrElse(it) { 0f } }
-    }
-    var weightRevision by remember(resolvedWords) { mutableIntStateOf(0) }
-    LaunchedEffect(resolvedWords, animationsEnabled) {
-        if (!animationsEnabled) return@LaunchedEffect
-        var prevNanos = 0L
-        var lastNowSeen = frameNowMs
-        while (isActive) {
-            withFrameNanos { nanos ->
-                val dtSec = if (prevNanos == 0L) 0.016f else ((nanos - prevNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                prevNanos = nanos
-                val curNow = frameNowMs
-                val jumped = abs(curNow - lastNowSeen) > 450L
-                lastNowSeen = curNow
-                val target = computeFourWordFocusWeightsForGroup(resolvedWords, fullSentenceGroup, curNow, effectiveSpeed)
-                val targetPast = computeFourWordPastWeightsForGroup(resolvedWords, fullSentenceGroup, curNow, effectiveSpeed)
-                val blend = if (jumped) 1f else (1f - exp(-dtSec * 42f)).coerceIn(0.15f, 1f)
-                var changed = false
-                for (i in 0 until wordCount) {
-                    val nextVal = smoothedWeights[i] + (target.getOrElse(i) { 0f } - smoothedWeights[i]) * blend
-                    if (abs(nextVal - smoothedWeights[i]) > 0.0004f) {
-                        smoothedWeights[i] = nextVal
-                        changed = true
-                    } else if (smoothedWeights[i] != target.getOrElse(i) { 0f }) {
-                        smoothedWeights[i] = target.getOrElse(i) { 0f }
-                        changed = true
-                    }
-                    val nextPast = smoothedPastWeights[i] + (targetPast.getOrElse(i) { 0f } - smoothedPastWeights[i]) * blend
-                    if (abs(nextPast - smoothedPastWeights[i]) > 0.0004f) {
-                        smoothedPastWeights[i] = nextPast
-                        changed = true
-                    } else if (smoothedPastWeights[i] != targetPast.getOrElse(i) { 0f }) {
-                        smoothedPastWeights[i] = targetPast.getOrElse(i) { 0f }
-                        changed = true
-                    }
-                }
-                if (changed) weightRevision++
-            }
+    val glowTint = if (neonStyle == ModernLyricNeonStyle.FLICKER) NeonMagenta else neonGlowColor
+    val glowBlur = ((if (neonStyle == ModernLyricNeonStyle.FLICKER) 20f else 15f) * intensity).coerceIn(4f, 24f)
+    val boldActiveStyle = remember(
+        useNeonGradientBrush, neonGradientBrush, activeColor, fontFamily, fontSp, isRtl,
+        glowTint, glowBlur, shadowColor, intensity, animationsEnabled
+    ) {
+        if (animationsEnabled && useNeonGradientBrush) {
+            TextStyle(
+                brush = neonGradientBrush,
+                fontFamily = fontFamily,
+                fontSize = fontSp.sp,
+                lineHeight = (fontSp * 1.20f).sp,
+                fontWeight = FontWeight.Black,
+                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
+                shadow = Shadow(
+                    color = glowTint.copy(alpha = (0.72f * intensity).coerceIn(0.24f, 0.90f)),
+                    offset = Offset.Zero,
+                    blurRadius = glowBlur
+                )
+            )
+        } else {
+            TextStyle(
+                color = activeColor,
+                fontFamily = fontFamily,
+                fontSize = fontSp.sp,
+                lineHeight = (fontSp * 1.20f).sp,
+                fontWeight = FontWeight.Black,
+                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
+                shadow = Shadow(color = shadowColor, offset = Offset(0f, 2f), blurRadius = 6f)
+            )
         }
     }
-    @Suppress("UNUSED_EXPRESSION")
-    weightRevision
 
-    val activeWeights = if (animationsEnabled) smoothedWeights else rawWeights
-    val pastWeights = if (animationsEnabled) smoothedPastWeights else rawPastWeights
+    val wordGraphemes = remember(resolvedWords) {
+        resolvedWords.map { splitGraphemesForPreZoom(it.text) }
+    }
+    val avgWordDurMs = remember(resolvedWords) { computeAverageWordDurationMs(resolvedWords) }
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -2287,79 +2253,219 @@ fun FourWordZoomLine(
                 else -> 0f
             }
 
-            val avgWordDurMs = remember(resolvedWords) { computeAverageWordDurationMs(resolvedWords) }
-            val preZoomWordWeights = if (charPreZoomEnabled && animationsEnabled) {
-                FloatArray(wordCount) { idx ->
-                    val w = resolvedWords[idx]
-                    if (frameNowMs >= w.timeMs) {
-                        0f
-                    } else {
-                        val chars = computeCharPreZoomWeights(
-                            wordStartMs = w.timeMs,
-                            avgWordDurMs = avgWordDurMs,
-                            charCount = w.text.length.coerceAtLeast(1),
-                            nowMs = frameNowMs
-                        )
-                        var sum = 0f
-                        for (c in chars) sum += c
-                        (sum / chars.size.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    }
-                }
-            } else {
-                FloatArray(wordCount)
+            // Static wrapped layout computed ONCE per sentence/size (zero relayout or shifting per frame!)
+            val neutralWeights = remember(wordCount) { FloatArray(wordCount) }
+            val staticFullWeights = remember(wordCount) { FloatArray(wordCount) { 1f } }
+            val gridPlan = remember(
+                measuredTokens,
+                boundedWidthPx.roundToInt(),
+                boundedHeightPx.roundToInt(),
+                fontSp,
+                density,
+                wordZoomEnabled,
+                wordZoomLevel,
+                wordGapScale,
+                isRtl,
+                animationsEnabled
+            ) {
+                computeWrappedWordGridPlan(
+                    wordWidthsPx = measuredTokens.first,
+                    wordHeightsPx = measuredTokens.second,
+                    focusWeights = if (animationsEnabled) neutralWeights else staticFullWeights,
+                    pastWeights = if (animationsEnabled) neutralWeights else staticFullWeights,
+                    maxWidthPx = boundedWidthPx,
+                    maxSingleRowHeightPx = boundedHeightPx,
+                    fontSp = fontSp,
+                    density = density,
+                    wordZoomEnabled = wordZoomEnabled && animationsEnabled,
+                    wordZoomLevel = wordZoomLevel,
+                    wordGapScale = wordGapScale,
+                    isRtl = isRtl,
+                    animationsEnabled = animationsEnabled
+                )
             }
-
-            val blendedFocus = FloatArray(wordCount) { idx ->
-                max(
-                    activeWeights.getOrElse(idx) { 0f },
-                    preZoomWordWeights.getOrElse(idx) { 0f } * 0.85f
-                ).coerceIn(0f, 1f)
-            }
-
-            val gridPlan = computeWrappedWordGridPlan(
-                wordWidthsPx = measuredTokens.first,
-                wordHeightsPx = measuredTokens.second,
-                focusWeights = blendedFocus,
-                pastWeights = pastWeights,
-                maxWidthPx = boundedWidthPx,
-                maxSingleRowHeightPx = boundedHeightPx,
-                fontSp = fontSp,
-                density = density,
-                wordZoomEnabled = wordZoomEnabled && animationsEnabled,
-                wordZoomLevel = wordZoomLevel,
-                wordGapScale = wordGapScale,
-                isRtl = isRtl,
-                animationsEnabled = animationsEnabled
-            )
 
             val effectiveViewportH = if (boundedHeightPx > 0f) {
                 min(gridPlan.totalContentHeightPx, boundedHeightPx)
             } else {
                 gridPlan.totalContentHeightPx
             }
-            val activeRowIdx = if (!animationsEnabled) {
-                gridPlan.rowTopsPx.lastIndex.coerceAtLeast(0)
-            } else {
-                gridPlan.wordRowIndices.getOrElse(activeWordIdx.coerceIn(0, wordCount - 1)) { 0 }
+            val restingDesired = if (!animationsEnabled) 1.0f else if (wordZoomEnabled) wordZoomLevel.inactiveScale else 0.94f
+            val activeDesired = if (!animationsEnabled) 1.0f else if (wordZoomEnabled) wordZoomLevel.activeScale else 1.10f
+            val maxRawH = (measuredTokens.second.maxOrNull() ?: (fontSp * density * 1.2f)).coerceAtLeast(1f)
+            val heightScaleCap = if (boundedHeightPx > 0f) {
+                ((boundedHeightPx * 0.92f) / maxRawH).coerceAtLeast(0.25f)
+            } else Float.POSITIVE_INFINITY
+            val effectiveActiveScale = min(activeDesired, heightScaleCap)
+            val heightRatio = if (activeDesired > 0f && effectiveActiveScale < activeDesired) {
+                (effectiveActiveScale / activeDesired).coerceIn(0.22f, 1f)
+            } else 1f
+            val safeRowWidth = if (boundedWidthPx > 0f) (boundedWidthPx * 0.95f).coerceAtLeast(16f) else Float.POSITIVE_INFINITY
+            val wordPeakScales = remember(gridPlan, measuredTokens, safeRowWidth, effectiveActiveScale) {
+                FloatArray(wordCount) { i ->
+                    val wCap = if (safeRowWidth.isFinite() && measuredTokens.first[i] > 0f) {
+                        (safeRowWidth / measuredTokens.first[i]).coerceAtLeast(0.15f)
+                    } else Float.POSITIVE_INFINITY
+                    min(effectiveActiveScale, wCap)
+                }
             }
-            val targetScrollY = computeWrappedLyricsTargetScrollY(
+
+            // Per-word GPU layer state (read ONLY inside graphicsLayer -> ZERO recompositions & ZERO relayouts per frame!)
+            val initialNow = remember(resolvedWords) { clockProvider() }
+            val initialActiveWord = if (animationsEnabled) findActiveWordIndex(resolvedWords, initialNow) else wordCount - 1
+            val initialRow = gridPlan.wordRowIndices.getOrElse(initialActiveWord.coerceIn(0, wordCount - 1)) { 0 }
+            val initialScrollY = computeWrappedLyricsTargetScrollY(
                 rowTopsPx = gridPlan.rowTopsPx,
                 rowHeightsPx = gridPlan.rowHeightsPx,
                 totalContentHeightPx = gridPlan.totalContentHeightPx,
                 viewportHeightPx = effectiveViewportH,
-                activeRowIndex = activeRowIdx
+                activeRowIndex = initialRow
             )
 
-            val scrollYAnim = remember(resolvedWords) { Animatable(targetScrollY) }
-            LaunchedEffect(targetScrollY, animationsEnabled, effectiveSpeed) {
+            val wordScaleStates = remember(resolvedWords) {
+                val initF = if (animationsEnabled) computeFourWordFocusWeightsForGroup(resolvedWords, fullSentenceGroup, initialNow, effectiveSpeed) else FloatArray(wordCount) { 1f }
+                val initP = if (animationsEnabled) computeFourWordPastWeightsForGroup(resolvedWords, fullSentenceGroup, initialNow, effectiveSpeed) else FloatArray(wordCount) { 1f }
+                Array(wordCount) { i ->
+                    val z = (initF.getOrElse(i) { 0f } + initP.getOrElse(i) { 0f }).coerceIn(0f, 1f)
+                    val s = if (!animationsEnabled) 1f else min((restingDesired + (activeDesired - restingDesired) * z) * heightRatio, wordPeakScales[i])
+                    mutableFloatStateOf(s)
+                }
+            }
+            val wordProminenceStates = remember(resolvedWords) {
+                val initF = if (animationsEnabled) computeFourWordFocusWeightsForGroup(resolvedWords, fullSentenceGroup, initialNow, effectiveSpeed) else FloatArray(wordCount) { 1f }
+                val initP = if (animationsEnabled) computeFourWordPastWeightsForGroup(resolvedWords, fullSentenceGroup, initialNow, effectiveSpeed) else FloatArray(wordCount) { 1f }
+                Array(wordCount) { i ->
+                    val p = if (!animationsEnabled) 0.90f else (initF.getOrElse(i) { 0f } + initP.getOrElse(i) { 0f }).coerceIn(0f, 1f)
+                    mutableFloatStateOf(p)
+                }
+            }
+            val wordClockStates = remember(resolvedWords) {
+                Array(wordCount) { mutableLongStateOf(initialNow) }
+            }
+            val scrollYState = remember(resolvedWords) { mutableFloatStateOf(initialScrollY) }
+
+            val latestClockProvider by rememberUpdatedState(clockProvider)
+            val latestGridPlan by rememberUpdatedState(gridPlan)
+            val latestEffectiveViewportH by rememberUpdatedState(effectiveViewportH)
+            val latestWordPeakScales by rememberUpdatedState(wordPeakScales)
+            val latestRestingDesired by rememberUpdatedState(restingDesired)
+            val latestActiveDesired by rememberUpdatedState(activeDesired)
+            val latestHeightRatio by rememberUpdatedState(heightRatio)
+            val latestCharPreZoomEnabled by rememberUpdatedState(charPreZoomEnabled)
+            val latestEffectiveSpeed by rememberUpdatedState(effectiveSpeed)
+
+            // Single unified 60-120fps frame loop: drives word zoom, prominence, pre-zoom clock, and
+            // a velocity-preserving critically damped scroll spring with zero coroutine churn.
+            LaunchedEffect(resolvedWords, animationsEnabled) {
                 if (!animationsEnabled) {
-                    scrollYAnim.snapTo(targetScrollY)
-                } else {
-                    val durMs = (320f / effectiveSpeed).toInt().coerceIn(160, 480)
-                    scrollYAnim.animateTo(
-                        targetValue = targetScrollY,
-                        animationSpec = tween(durationMillis = durMs, easing = FastOutSlowInEasing)
+                    for (i in 0 until wordCount) {
+                        wordScaleStates[i].floatValue = 1f
+                        wordProminenceStates[i].floatValue = 0.90f
+                    }
+                    scrollYState.floatValue = computeWrappedLyricsTargetScrollY(
+                        rowTopsPx = latestGridPlan.rowTopsPx,
+                        rowHeightsPx = latestGridPlan.rowHeightsPx,
+                        totalContentHeightPx = latestGridPlan.totalContentHeightPx,
+                        viewportHeightPx = latestEffectiveViewportH,
+                        activeRowIndex = latestGridPlan.rowTopsPx.lastIndex.coerceAtLeast(0)
                     )
+                    return@LaunchedEffect
+                }
+
+                val smoothedF = computeFourWordFocusWeightsForGroup(resolvedWords, fullSentenceGroup, initialNow, latestEffectiveSpeed)
+                val smoothedP = computeFourWordPastWeightsForGroup(resolvedWords, fullSentenceGroup, initialNow, latestEffectiveSpeed)
+                var prevNanos = 0L
+                var lastNowSeen = initialNow
+                var scrollVel = 0f
+
+                while (isActive) {
+                    withFrameNanos { nanos ->
+                        val dtSec = if (prevNanos == 0L) 0.016f else ((nanos - prevNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                        prevNanos = nanos
+
+                        val now = latestClockProvider()
+                        val jumped = abs(now - lastNowSeen) > 450L
+                        lastNowSeen = now
+
+                        val speedNow = latestEffectiveSpeed
+                        val targetF = computeFourWordFocusWeightsForGroup(resolvedWords, fullSentenceGroup, now, speedNow)
+                        val targetP = computeFourWordPastWeightsForGroup(resolvedWords, fullSentenceGroup, now, speedNow)
+                        val blend = if (jumped) 1f else (1f - exp(-dtSec * 24f)).coerceIn(0.12f, 1f)
+                        val preZoomOn = latestCharPreZoomEnabled
+                        val peakArr = latestWordPeakScales
+                        val restS = latestRestingDesired
+                        val actS = latestActiveDesired
+                        val hRatio = latestHeightRatio
+
+                        for (i in 0 until wordCount) {
+                            val nf = smoothedF[i] + (targetF.getOrElse(i) { 0f } - smoothedF[i]) * blend
+                            smoothedF[i] = if (abs(nf - targetF.getOrElse(i) { 0f }) < 0.0005f) targetF.getOrElse(i) { 0f } else nf
+                            val np = smoothedP[i] + (targetP.getOrElse(i) { 0f } - smoothedP[i]) * blend
+                            smoothedP[i] = if (abs(np - targetP.getOrElse(i) { 0f }) < 0.0005f) targetP.getOrElse(i) { 0f } else np
+
+                            val wt = resolvedWords[i]
+                            val inLeadOrSettle = preZoomOn && now >= wt.timeMs - avgWordDurMs - 60L && now <= wt.timeMs + 220L
+                            var avgPreW = 0f
+                            if (inLeadOrSettle) {
+                                if (wordClockStates[i].longValue != now) {
+                                    wordClockStates[i].longValue = now
+                                }
+                                if (now < wt.timeMs) {
+                                    val cLen = wordGraphemes[i].size.coerceAtLeast(1)
+                                    val cw = computeCharPreZoomWeights(wt.timeMs, avgWordDurMs, cLen, now)
+                                    var sum = 0f
+                                    for (c in cw) sum += c
+                                    avgPreW = (sum / cLen).coerceIn(0f, 1f)
+                                }
+                            } else if (now > wt.timeMs + 220L && wordClockStates[i].longValue < wt.timeMs + 220L) {
+                                wordClockStates[i].longValue = wt.timeMs + 220L
+                            } else if (now < wt.timeMs - avgWordDurMs - 60L && wordClockStates[i].longValue >= wt.timeMs - avgWordDurMs - 60L) {
+                                wordClockStates[i].longValue = now
+                            }
+
+                            val zoomW = (max(smoothedF[i], avgPreW * 0.85f) + smoothedP[i]).coerceIn(0f, 1f)
+                            val targetScale = min((restS + (actS - restS) * zoomW) * hRatio, peakArr.getOrElse(i) { actS })
+                            if (abs(wordScaleStates[i].floatValue - targetScale) > 0.0005f) {
+                                wordScaleStates[i].floatValue = targetScale
+                            }
+
+                            val prom = max((smoothedF[i] + smoothedP[i]).coerceIn(0f, 1f), avgPreW).coerceIn(0f, 1f)
+                            if (abs(wordProminenceStates[i].floatValue - prom) > 0.0005f) {
+                                wordProminenceStates[i].floatValue = prom
+                            }
+                        }
+
+                        // Critically-damped scroll spring (FPS-independent sub-stepping, zero overshoot, zero tween restart jitter)
+                        val plan = latestGridPlan
+                        val vpH = latestEffectiveViewportH
+                        val actWord = findActiveWordIndex(resolvedWords, now).coerceIn(0, wordCount - 1)
+                        val actRow = plan.wordRowIndices.getOrElse(actWord) { 0 }
+                        val targetScrollY = computeWrappedLyricsTargetScrollY(
+                            rowTopsPx = plan.rowTopsPx,
+                            rowHeightsPx = plan.rowHeightsPx,
+                            totalContentHeightPx = plan.totalContentHeightPx,
+                            viewportHeightPx = vpH,
+                            activeRowIndex = actRow
+                        )
+                        val curScroll = scrollYState.floatValue
+                        if (jumped || abs(targetScrollY - curScroll) < 0.25f && abs(scrollVel) < 1f) {
+                            if (curScroll != targetScrollY) scrollYState.floatValue = targetScrollY
+                            scrollVel = 0f
+                        } else {
+                            val omega = 7.8f * speedNow.coerceIn(0.65f, 1.5f)
+                            val subSteps = if (dtSec > 0.02f) 2 else 1
+                            val subDt = dtSec / subSteps
+                            var pos = curScroll
+                            var vel = scrollVel
+                            repeat(subSteps) {
+                                val accel = (targetScrollY - pos) * (omega * omega) - 2f * omega * vel
+                                vel += accel * subDt
+                                pos += vel * subDt
+                            }
+                            scrollVel = vel
+                            scrollYState.floatValue = pos.coerceIn(0f, (plan.totalContentHeightPx - vpH).coerceAtLeast(0f))
+                        }
+                    }
                 }
             }
 
@@ -2379,131 +2485,77 @@ fun FourWordZoomLine(
                     for (globalIdx in 0 until wordCount) {
                         androidx.compose.runtime.key(globalIdx) {
                             val tokenText = resolvedWords[globalIdx].text
-                            val focusW = activeWeights.getOrElse(globalIdx) { 0f }.coerceIn(0f, 1f)
-                            val pastW = pastWeights.getOrElse(globalIdx) { 0f }.coerceIn(0f, 1f)
-                            // Zoomed & focused words stay zoomed AND at full active highlight until whole sentence finishes
-                            val combinedActiveW = (focusW + pastW).coerceIn(0f, 1f)
-                            val wordZoomScale = gridPlan.scales.getOrElse(globalIdx) { 1f }
                             val wordRow = gridPlan.wordRowIndices.getOrElse(globalIdx) { 0 }
-
-                            val isGlowingWord = animationsEnabled && useNeonGradientBrush && combinedActiveW > 0.22f
-
-                            val wordShadow = if (isGlowingWord) {
-                                val glowTint = if (neonStyle == ModernLyricNeonStyle.FLICKER) NeonMagenta else neonGlowColor
-                                Shadow(
-                                    color = glowTint.copy(alpha = (0.76f * intensity * combinedActiveW).coerceIn(0.18f, 0.92f)),
-                                    offset = Offset.Zero,
-                                    blurRadius = ((if (neonStyle == ModernLyricNeonStyle.FLICKER) 24f else 18f) * intensity * combinedActiveW).coerceAtLeast(2f)
-                                )
-                            } else {
-                                Shadow(
-                                    color = shadowColor,
-                                    offset = Offset(0f, 2f),
-                                    blurRadius = 6f
-                                )
-                            }
-
-                            val normalStyle = TextStyle(
-                                color = inactiveColor,
-                                fontFamily = fontFamily,
-                                fontSize = fontSp.sp,
-                                lineHeight = (fontSp * 1.20f).sp,
-                                fontWeight = FontWeight.Normal,
-                                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-                                shadow = Shadow(color = shadowColor, offset = Offset(0f, 2f), blurRadius = 5f)
-                            )
-
-                            val boldStyle = if (isGlowingWord) {
-                                TextStyle(
-                                    brush = neonGradientBrush,
-                                    fontFamily = fontFamily,
-                                    fontSize = fontSp.sp,
-                                    lineHeight = (fontSp * 1.20f).sp,
-                                    fontWeight = FontWeight.Black,
-                                    textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-                                    shadow = wordShadow
-                                )
-                            } else {
-                                TextStyle(
-                                    color = if (combinedActiveW > 0.25f || !animationsEnabled) activeColor else inactiveColor,
-                                    fontFamily = fontFamily,
-                                    fontSize = fontSp.sp,
-                                    lineHeight = (fontSp * 1.20f).sp,
-                                    fontWeight = FontWeight.Black,
-                                    textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Content,
-                                    shadow = wordShadow
-                                )
-                            }
-
-                            val preW = preZoomWordWeights.getOrElse(globalIdx) { 0f }
                             val wordTiming = resolvedWords[globalIdx]
-                            val graphemes = remember(tokenText) { splitGraphemesForPreZoom(tokenText) }
-                            val charWeights = if (charPreZoomEnabled && animationsEnabled && graphemes.isNotEmpty() && frameNowMs < wordTiming.timeMs + 160L) {
-                                computeCharPreZoomWeights(
-                                    wordStartMs = wordTiming.timeMs,
-                                    avgWordDurMs = avgWordDurMs,
-                                    charCount = graphemes.size,
-                                    nowMs = frameNowMs
-                                )
-                            } else {
-                                null
-                            }
-                            val inCharLead = charWeights != null && charWeights.any { it in 0.004f..0.996f }
-                            val inPostSettle = charWeights != null &&
-                                frameNowMs >= wordTiming.timeMs &&
-                                frameNowMs < wordTiming.timeMs + 160L &&
-                                !isRtl
-                            val postSettle = if (frameNowMs >= wordTiming.timeMs) {
-                                ((frameNowMs - wordTiming.timeMs).toFloat() / 160f).coerceIn(0f, 1f)
-                            } else 0f
-                            val effectiveWordProminence = max(combinedActiveW, preW).coerceIn(0f, 1f)
+                            val graphemes = wordGraphemes[globalIdx]
+                            val scaleState = wordScaleStates[globalIdx]
+                            val promState = wordProminenceStates[globalIdx]
+                            val wordClockState = wordClockStates[globalIdx]
+                            val rTopBase = gridPlan.rowTopsPx.getOrElse(wordRow) { 0f }
+                            val rHBase = gridPlan.rowHeightsPx.getOrElse(wordRow) { 1f }.coerceAtLeast(1f)
+                            val isScrollable = gridPlan.totalContentHeightPx > effectiveViewportH + 0.5f
 
                             Box(
                                 modifier = Modifier
-                                    .zIndex(1f + effectiveWordProminence * 3f)
                                     .testTag("kinetic_word_$globalIdx")
                                     .clearAndSetSemantics {
                                         this.text = AnnotatedString(tokenText)
                                     }
                                     .graphicsLayer {
-                                        val scrollTop = scrollYAnim.value
-                                        val rTop = (gridPlan.rowTopsPx.getOrElse(wordRow) { 0f }) - scrollTop
-                                        val rH = gridPlan.rowHeightsPx.getOrElse(wordRow) { 1f }.coerceAtLeast(1f)
-                                        val rBot = rTop + rH
-                                        val scrollEdgeFade = if (gridPlan.totalContentHeightPx <= effectiveViewportH) {
+                                        val s = scaleState.floatValue
+                                        val prom = promState.floatValue
+                                        val scrollTop = scrollYState.floatValue
+                                        val scrollEdgeFade = if (!isScrollable) {
                                             1f
                                         } else {
-                                            val fadeBand = (rH * 0.55f).coerceAtLeast(8f)
-                                            val topFade = if (rTop < 0f) ((rBot) / fadeBand).coerceIn(0f, 1f) else 1f
+                                            val rTop = rTopBase - scrollTop
+                                            val rBot = rTop + rHBase
+                                            val fadeBand = (rHBase * 0.55f).coerceAtLeast(8f)
+                                            val topFade = if (rTop < 0f) (rBot / fadeBand).coerceIn(0f, 1f) else 1f
                                             val botFade = if (rBot > effectiveViewportH) ((effectiveViewportH - rTop) / fadeBand).coerceIn(0f, 1f) else 1f
                                             min(topFade, botFade)
                                         }
                                         val baseAlpha = if (!animationsEnabled) {
                                             1.0f
                                         } else {
-                                            (0.58f + 0.42f * effectiveWordProminence).coerceIn(0.55f, 1.0f)
+                                            (0.58f + 0.42f * prom).coerceIn(0.55f, 1.0f)
                                         }
                                         alpha = (baseAlpha * scrollEdgeFade).coerceIn(0f, 1f)
-                                        scaleX = wordZoomScale
-                                        scaleY = wordZoomScale
+                                        // GPU sub-pixel vertical scroll (zero integer rounding staircase jitter!)
+                                        translationY = -scrollTop
+                                        scaleX = s
+                                        scaleY = s
                                         transformOrigin = TransformOrigin(0.5f, 0.5f)
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                if ((inCharLead || inPostSettle) && !isRtl && graphemes.size > 1) {
+                                if (charPreZoomEnabled && animationsEnabled && !isRtl && graphemes.size > 1) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         graphemes.forEachIndexed { cIdx, glyph ->
-                                            val cw = charWeights.getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
-                                            val charProm = max(combinedActiveW, cw).coerceIn(0f, 1f)
-                                            val floatArcY = -sin(cw * PI).toFloat() * (fontSp * 0.22f * density) * (1f - postSettle)
-                                            val charScale = 1f + cw * 0.16f * (1f - postSettle)
-                                            val charAlpha = (0.62f + 0.38f * charProm).coerceIn(0f, 1f)
+                                            val charCount = graphemes.size
                                             Box(
                                                 modifier = Modifier.graphicsLayer {
-                                                    alpha = charAlpha
-                                                    translationY = floatArcY
-                                                    scaleX = charScale
-                                                    scaleY = charScale
+                                                    val now = wordClockState.longValue
+                                                    val prom = promState.floatValue
+                                                    val inWindow = now >= wordTiming.timeMs - avgWordDurMs - 60L && now < wordTiming.timeMs + 160L
+                                                    if (inWindow) {
+                                                        val cw = computeCharPreZoomWeights(wordTiming.timeMs, avgWordDurMs, charCount, now)
+                                                            .getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
+                                                        val postSettle = if (now >= wordTiming.timeMs) {
+                                                            ((now - wordTiming.timeMs).toFloat() / 160f).coerceIn(0f, 1f)
+                                                        } else 0f
+                                                        val charProm = max(prom, cw).coerceIn(0f, 1f)
+                                                        alpha = (0.62f + 0.38f * charProm).coerceIn(0f, 1f)
+                                                        translationY = -sin(cw * PI).toFloat() * (fontSp * 0.20f * density) * (1f - postSettle)
+                                                        val cs = 1f + cw * 0.14f * (1f - postSettle)
+                                                        scaleX = cs
+                                                        scaleY = cs
+                                                    } else {
+                                                        alpha = 1f
+                                                        translationY = 0f
+                                                        scaleX = 1f
+                                                        scaleY = 1f
+                                                    }
                                                     transformOrigin = TransformOrigin(0.5f, 0.5f)
                                                 },
                                                 contentAlignment = Alignment.Center
@@ -2514,15 +2566,29 @@ fun FourWordZoomLine(
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     modifier = Modifier.graphicsLayer {
+                                                        val now = wordClockState.longValue
+                                                        val prom = promState.floatValue
+                                                        val charProm = if (now >= wordTiming.timeMs - avgWordDurMs - 60L && now < wordTiming.timeMs + 160L) {
+                                                            val cw = computeCharPreZoomWeights(wordTiming.timeMs, avgWordDurMs, charCount, now)
+                                                                .getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
+                                                            max(prom, cw).coerceIn(0f, 1f)
+                                                        } else prom
                                                         alpha = (1f - charProm * 0.85f).coerceIn(0f, 1f)
                                                     }
                                                 )
                                                 Text(
                                                     text = glyph,
-                                                    style = boldStyle,
+                                                    style = boldActiveStyle,
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     modifier = Modifier.graphicsLayer {
+                                                        val now = wordClockState.longValue
+                                                        val prom = promState.floatValue
+                                                        val charProm = if (now >= wordTiming.timeMs - avgWordDurMs - 60L && now < wordTiming.timeMs + 160L) {
+                                                            val cw = computeCharPreZoomWeights(wordTiming.timeMs, avgWordDurMs, charCount, now)
+                                                                .getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
+                                                            max(prom, cw).coerceIn(0f, 1f)
+                                                        } else prom
                                                         alpha = charProm.coerceIn(0f, 1f)
                                                     }
                                                 )
@@ -2530,13 +2596,20 @@ fun FourWordZoomLine(
                                         }
                                     }
                                 } else {
-                                    val rtlFloatY = if (isRtl && preW > 0f && frameNowMs < wordTiming.timeMs + 160L) {
-                                        -sin(preW * PI).toFloat() * (fontSp * 0.18f * density) * (1f - postSettle)
-                                    } else 0f
-                                    val renderMorph = if (!animationsEnabled) 0.90f else effectiveWordProminence
                                     Box(
                                         modifier = Modifier.graphicsLayer {
-                                            translationY = rtlFloatY
+                                            if (isRtl && charPreZoomEnabled && animationsEnabled) {
+                                                val now = wordClockState.longValue
+                                                if (now >= wordTiming.timeMs - avgWordDurMs - 60L && now < wordTiming.timeMs + 160L) {
+                                                    val preW = computeCharPreZoomWeights(wordTiming.timeMs, avgWordDurMs, 1, now).firstOrNull() ?: 0f
+                                                    val postSettle = if (now >= wordTiming.timeMs) ((now - wordTiming.timeMs).toFloat() / 160f).coerceIn(0f, 1f) else 0f
+                                                    translationY = -sin(preW * PI).toFloat() * (fontSp * 0.18f * density) * (1f - postSettle)
+                                                } else {
+                                                    translationY = 0f
+                                                }
+                                            } else {
+                                                translationY = 0f
+                                            }
                                         },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -2546,16 +2619,16 @@ fun FourWordZoomLine(
                                             maxLines = 1,
                                             softWrap = false,
                                             modifier = Modifier.graphicsLayer {
-                                                alpha = (1f - renderMorph * 0.85f).coerceIn(0f, 1f)
+                                                alpha = (1f - promState.floatValue * 0.85f).coerceIn(0f, 1f)
                                             }
                                         )
                                         Text(
                                             text = tokenText,
-                                            style = boldStyle,
+                                            style = boldActiveStyle,
                                             maxLines = 1,
                                             softWrap = false,
                                             modifier = Modifier.graphicsLayer {
-                                                alpha = renderMorph.coerceIn(0f, 1f)
+                                                alpha = promState.floatValue.coerceIn(0f, 1f)
                                             }
                                         )
                                     }
@@ -2584,12 +2657,11 @@ fun FourWordZoomLine(
 
                 layout(layoutW, layoutH) {
                     val centerX = layoutW * 0.5f
-                    val curScrollY = scrollYAnim.value
                     val verticalPad = ((layoutH - gridPlan.totalContentHeightPx).coerceAtLeast(0f)) * 0.5f
                     for (placement in gridPlan.placements) {
                         val placeable = placeables.getOrNull(placement.wordIndex) ?: continue
                         val x = (centerX + placement.offsetFromCenterXPx - placeable.width * 0.5f).roundToInt()
-                        val y = (verticalPad + placement.centerYPx - curScrollY - placeable.height * 0.5f).roundToInt()
+                        val y = (verticalPad + placement.centerYPx - placeable.height * 0.5f).roundToInt()
                         placeable.placeWithLayer(x, y)
                     }
                 }
@@ -2707,14 +2779,15 @@ fun LineByLinePreZoomText(
     val avgWordDurMs = remember(timedWords) { computeAverageWordDurationMs(timedWords) }
     val density = LocalDensity.current.density
     val fontSp = resolvedStyle.fontSize.value.takeIf { it > 0f } ?: 22f
-    var frameNowMs by remember(line, timedWords) { mutableLongStateOf(clockProvider()) }
+    val frameNowMsState = remember(line, timedWords) { mutableLongStateOf(clockProvider()) }
+    val latestClockProvider by rememberUpdatedState(clockProvider)
 
     LaunchedEffect(line, timedWords) {
-        frameNowMs = clockProvider()
+        frameNowMsState.longValue = latestClockProvider()
         while (isActive) {
             withFrameNanos {
-                val nextNow = clockProvider()
-                if (nextNow != frameNowMs) frameNowMs = nextNow
+                val nextNow = latestClockProvider()
+                if (nextNow != frameNowMsState.longValue) frameNowMsState.longValue = nextNow
             }
         }
     }
@@ -2735,54 +2808,50 @@ fun LineByLinePreZoomText(
         ) {
             timedWords.forEachIndexed { wIdx, word ->
                 val glyphs = wordGraphemes[wIdx]
-                val postSettle = if (frameNowMs >= word.timeMs) {
-                    ((frameNowMs - word.timeMs).toFloat() / 180f).coerceIn(0f, 1f)
-                } else 0f
-
                 if (isRtl || glyphs.size <= 1) {
-                    val w = computeCharPreZoomWeights(
-                        wordStartMs = word.timeMs,
-                        avgWordDurMs = avgWordDurMs,
-                        charCount = 1,
-                        nowMs = frameNowMs
-                    ).firstOrNull() ?: 1f
-                    val charScale = 0.90f + 0.16f * w - 0.06f * w * postSettle
-                    val floatY = -sin(w * PI).toFloat() * (fontSp * 0.20f * density) * (1f - postSettle)
-                    val charAlpha = (0.64f + 0.36f * w).coerceIn(0f, 1f)
                     Text(
                         text = word.text,
                         style = resolvedStyle,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.graphicsLayer {
-                            alpha = charAlpha
-                            translationY = floatY
+                            val now = frameNowMsState.longValue
+                            val postSettle = if (now >= word.timeMs) ((now - word.timeMs).toFloat() / 180f).coerceIn(0f, 1f) else 0f
+                            val w = computeCharPreZoomWeights(
+                                wordStartMs = word.timeMs,
+                                avgWordDurMs = avgWordDurMs,
+                                charCount = 1,
+                                nowMs = now
+                            ).firstOrNull() ?: 1f
+                            val charScale = 0.90f + 0.16f * w - 0.06f * w * postSettle
+                            alpha = (0.64f + 0.36f * w).coerceIn(0f, 1f)
+                            translationY = -sin(w * PI).toFloat() * (fontSp * 0.20f * density) * (1f - postSettle)
                             scaleX = charScale
                             scaleY = charScale
                             transformOrigin = TransformOrigin(0.5f, 0.5f)
                         }
                     )
                 } else {
-                    val charWeights = computeCharPreZoomWeights(
-                        wordStartMs = word.timeMs,
-                        avgWordDurMs = avgWordDurMs,
-                        charCount = glyphs.size,
-                        nowMs = frameNowMs
-                    )
+                    val charCount = glyphs.size
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         glyphs.forEachIndexed { cIdx, glyph ->
-                            val cw = charWeights.getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
-                            val charScale = 0.90f + 0.16f * cw - 0.06f * cw * postSettle
-                            val floatY = -sin(cw * PI).toFloat() * (fontSp * 0.20f * density) * (1f - postSettle)
-                            val charAlpha = (0.64f + 0.36f * cw).coerceIn(0f, 1f)
                             Text(
                                 text = glyph,
                                 style = resolvedStyle,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.graphicsLayer {
-                                    alpha = charAlpha
-                                    translationY = floatY
+                                    val now = frameNowMsState.longValue
+                                    val postSettle = if (now >= word.timeMs) ((now - word.timeMs).toFloat() / 180f).coerceIn(0f, 1f) else 0f
+                                    val cw = computeCharPreZoomWeights(
+                                        wordStartMs = word.timeMs,
+                                        avgWordDurMs = avgWordDurMs,
+                                        charCount = charCount,
+                                        nowMs = now
+                                    ).getOrElse(cIdx) { 1f }.coerceIn(0f, 1f)
+                                    val charScale = 0.90f + 0.16f * cw - 0.06f * cw * postSettle
+                                    alpha = (0.64f + 0.36f * cw).coerceIn(0f, 1f)
+                                    translationY = -sin(cw * PI).toFloat() * (fontSp * 0.20f * density) * (1f - postSettle)
                                     scaleX = charScale
                                     scaleY = charScale
                                     transformOrigin = TransformOrigin(0.5f, 0.5f)

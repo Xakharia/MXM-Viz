@@ -2019,6 +2019,25 @@ class ExampleUnitTest {
             assertEquals(WordZoomLevel.ZOOM_2X.inactiveScale, plan.scales[i], 0.02f)
         }
 
+        // Static slot invariance: advancing focus/past weights never shifts word positions or row heights
+        val laterPlan = computeWrappedWordGridPlan(
+            wordWidthsPx = eightWords,
+            wordHeightsPx = eightHeights,
+            focusWeights = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f),
+            pastWeights = floatArrayOf(1f, 1f, 1f, 1f, 1f, 1f, 1f, 0f),
+            maxWidthPx = 420f,
+            maxSingleRowHeightPx = 300f,
+            fontSp = 24f,
+            density = 1f,
+            wordZoomEnabled = true,
+            wordZoomLevel = WordZoomLevel.ZOOM_2X,
+            wordGapScale = 1.0f,
+            isRtl = false,
+            animationsEnabled = true
+        )
+        assertEquals(plan.totalContentHeightPx, laterPlan.totalContentHeightPx, 0.001f)
+        assertEquals(plan.placements, laterPlan.placements)
+
         // RTL wrapping places first Arabic/Persian word on the right edge of its row (positive offsetFromCenter)
         val rtlPlan = computeWrappedWordGridPlan(
             wordWidthsPx = eightWords,
