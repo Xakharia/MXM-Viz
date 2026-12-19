@@ -58,6 +58,7 @@ import com.example.ui.lyrics.findActiveWordIndex
 import com.example.model.MaterialPhysicsConfig
 import com.example.model.RefillAudioDriver
 import com.example.model.RenderEngineMode
+import com.example.model.SandBassPulseMode
 import com.example.ui.lyrics.Lyric3dTiltMath
 import com.example.ui.lyrics.containsRtlScript
 import com.example.ui.lyrics.easeInOutCubic
@@ -1067,9 +1068,9 @@ class ExampleUnitTest {
         assertEquals(FireOrigin.SIDES_AND_TOP, cfg.fireOrigin)
         assertEquals(0.55f, cfg.firePhysics.amount, 0.001f)
         assertEquals(0.45f, cfg.firePhysics.opacity, 0.001f)
-        assertEquals(0.55f, cfg.smokePhysics.amount, 0.001f)
-        assertEquals(0.45f, cfg.smokePhysics.opacity, 0.001f)
-        assertEquals(0.55f, cfg.smokeDensity, 0.001f)
+        assertEquals(0.85f, cfg.smokePhysics.amount, 0.001f)
+        assertEquals(0.80f, cfg.smokePhysics.opacity, 0.001f)
+        assertEquals(0.85f, cfg.smokeDensity, 0.001f)
         assertEquals(1.0f, cfg.drumSensitivity, 0.001f)
 
         assertEquals(4, DepthMaterial.entries.size)
@@ -2132,5 +2133,115 @@ class ExampleUnitTest {
         val centerDepth = smoothDepth[(side / 2) * side + (side / 2)]
         val outerDepth = smoothDepth[2 * side + 2]
         assertTrue("Center foreground relief remains ahead of dark outer background ($centerDepth > $outerDepth)", centerDepth > outerDepth + 0.10f)
+    }
+
+    @Test
+    fun sandSpeedFreezeAndBassPulseModesWorkCorrectly() {
+        val side = 32
+        val flatHeights = FloatArray(side * side) { 0.5f }
+        val baseTilt = SandPhysicsParams(
+            depthStrength = 0.25f,
+            gravityX = 0.8f,
+            gravityY = 0f,
+            gravityZ = -0.6f,
+            thickness = 0.6f
+        )
+
+        // speed = 0x completely freezes sand even under strong tilt & kick
+        val frozenSim = SandPbdSimulation(maxGrains = 24).apply {
+            setHeightField(DepthHeightField(side, flatHeights))
+            initializeSeedField(baseTilt.copy(speed = 0f), fillRatio = 1.0f)
+        }
+        val initialX = frozenSim.posX.copyOf()
+        val initialZ = frozenSim.posZ.copyOf()
+        repeat(20) { frozenSim.step(1f / 60f, baseTilt.copy(speed = 0f), solverIterations = 1) }
+        assertTrue("Sand at 0x speed must remain frozen on X", frozenSim.posX.contentEquals(initialX))
+        assertTrue("Sand at 0x speed must remain frozen on Z", frozenSim.posZ.contentEquals(initialZ))
+
+        // speed = 2x moves sand farther than speed = 1x in the same wall time
+        val normalSim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights))
+            posX[0] = 0f; posY[0] = 0f; posZ[0] = 0.5f * 0.25f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        val fastSim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights))
+            posX[0] = 0f; posY[0] = 0f; posZ[0] = 0.5f * 0.25f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        repeat(20) {
+            normalSim.step(1f / 60f, baseTilt.copy(speed = 1.0f), solverIterations = 1)
+            fastSim.step(1f / 60f, baseTilt.copy(speed = 2.0f), solverIterations = 1)
+        }
+        assertTrue("2x sand speed (${fastSim.posX[0]}) should outpace 1x (${normalSim.posX[0]})", fastSim.posX[0] > normalSim.posX[0] + 0.05f)
+
+        // RIPPLE mode pushes outward radially from center
+        val rippleSim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights))
+            posX[0] = 0.5f; posY[0] = 0f; posZ[0] = 0.5f * 0.25f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        rippleSim.triggerKickImpulse(1.0f, 1.0f, bassPulseEnabled = true, bassPulseMode = SandBassPulseMode.RIPPLE, bassPulseStrength = 1.0f)
+        assertTrue("Ripple mode pushes outward (+X)", rippleSim.velX[0] > 0.2f)
+
+        // WAVE mode alternates horizontal direction on consecutive bass kicks
+        val waveSim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights))
+            posX[0] = 0f; posY[0] = 0f; posZ[0] = 0.5f * 0.25f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        waveSim.triggerKickImpulse(1.0f, 1.0f, bassPulseEnabled = true, bassPulseMode = SandBassPulseMode.WAVE, bassPulseStrength = 1.0f)
+        val firstWaveVx = waveSim.velX[0]
+        waveSim.velX[0] = 0f
+        waveSim.triggerKickImpulse(1.0f, 1.0f, bassPulseEnabled = true, bassPulseMode = SandBassPulseMode.WAVE, bassPulseStrength = 1.0f)
+        val secondWaveVx = waveSim.velX[0]
+        assertTrue("Wave mode alternates sign ($firstWaveVx vs $secondWaveVx)", firstWaveVx * secondWaveVx < 0f)
+
+        // SWIRL mode imparts tangential velocity perpendicular to radial vector
+        val swirlSim = SandPbdSimulation(maxGrains = 1).apply {
+            setHeightField(DepthHeightField(side, flatHeights))
+            posX[0] = 0.5f; posY[0] = 0f; posZ[0] = 0.5f * 0.25f * 0.58f + radius[0]
+            velX[0] = 0f; velY[0] = 0f; velZ[0] = 0f; state[0] = SandPbdSimulation.STATE_ON_STAGE
+        }
+        swirlSim.triggerKickImpulse(1.0f, 1.0f, bassPulseEnabled = true, bassPulseMode = SandBassPulseMode.SWIRL, bassPulseStrength = 1.0f)
+        assertTrue("Swirl mode imparts strong tangential +Y velocity at (+0.5, 0)", swirlSim.velY[0] > 0.35f)
+    }
+
+    @Test
+    fun smokeRandomEntranceCyclesEveryFourSecondsAndMorphsAroundObstacles() {
+        val defaultCfg = VisualizerConfig()
+        assertEquals("Default smoke opacity boosted to 80%", 0.80f, defaultCfg.smokePhysics.opacity, 0.001f)
+        assertEquals("Default sand speed is 1.0x", 1.0f, defaultCfg.sandSpeed, 0.001f)
+        assertEquals("Default sand bass pulse is off", false, defaultCfg.sandBassPulseEnabled)
+
+        val solver = StableFluidSolver2D(width = 32, height = 64)
+        val obsSide = 32
+        val obstacle = FloatArray(obsSide * obsSide) { idx ->
+            val x = idx % obsSide
+            val y = idx / obsSide
+            if (x in 11..20 && y in 11..20) 1.0f else 0.05f
+        }
+        solver.setObstacleField(obstacle, obsSide)
+        val params = FireSmokeParams(
+            mode = FluidSolverMode.SMOKE,
+            sideOutflowOnly = false,
+            amount = 0.85f,
+            artRectUMin = 0.18f,
+            artRectVMin = 0.16f,
+            artRectUMax = 0.82f,
+            artRectVMax = 0.84f
+        )
+
+        solver.step(0.025f, params)
+        val startEdge = solver.smokeEntranceEdge
+        // Step ~1.5s: still in first 4-second cycle, plume visible
+        repeat(59) { solver.step(0.025f, params) }
+        assertEquals("Entrance should stay constant before 4 seconds", 0, solver.smokeCycleCount)
+        assertTrue("Smoke plume density must be clearly visible (${solver.primaryField.max()})", solver.primaryField.max() > 0.25f)
+
+        // Step past 4.0s total (105 more steps * 0.025s = 2.625s -> total 4.125s)
+        repeat(105) { solver.step(0.025f, params) }
+        assertTrue("Smoke entrance should switch after 4 seconds (cycles=${solver.smokeCycleCount})", solver.smokeCycleCount >= 1)
+        assertTrue("New entrance should switch to a different edge ($startEdge -> ${solver.smokeEntranceEdge})", solver.smokeEntranceEdge != startEdge)
     }
 }

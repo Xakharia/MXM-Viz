@@ -1,13 +1,16 @@
 package com.example.ui.visualizer
 
+import com.example.model.SandBassPulseMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 internal data class SandPhysicsParams(
@@ -24,7 +27,11 @@ internal data class SandPhysicsParams(
     val amount: Float = 1.0f,
     val refillSpeed: Float = 1.0f,
     val intensity: Float = 1.0f,
-    val sideEmissionOnly: Boolean = false
+    val sideEmissionOnly: Boolean = false,
+    val speed: Float = 1.0f,
+    val bassPulseEnabled: Boolean = false,
+    val bassPulseMode: SandBassPulseMode = SandBassPulseMode.RIPPLE,
+    val bassPulseStrength: Float = 1.0f
 )
 
 internal class DepthHeightField(
@@ -113,6 +120,7 @@ internal class SandPbdSimulation(
     var snareWaveRadius = -1f
         private set
     private var snareWaveStrength = 0f
+    private var bassWaveDir = 1f
 
     var activeOnStageCount = 0
         private set
@@ -199,16 +207,61 @@ internal class SandPbdSimulation(
         }
     }
 
-    fun triggerKickImpulse(strength: Float, intensity: Float = 1.0f) {
+    fun triggerKickImpulse(
+        strength: Float,
+        intensity: Float = 1.0f,
+        bassPulseEnabled: Boolean = false,
+        bassPulseMode: SandBassPulseMode = SandBassPulseMode.RIPPLE,
+        bassPulseStrength: Float = 1.0f
+    ) {
         val s = (strength * intensity).coerceIn(0f, 2.5f)
         if (s <= 0.01f) return
+        val pulse = (s * bassPulseStrength.coerceIn(0.2f, 2.0f)).coerceIn(0f, 3.0f)
+        val waveDir = bassWaveDir
+        if (bassPulseEnabled && bassPulseMode == SandBassPulseMode.WAVE) {
+            bassWaveDir = -bassWaveDir
+        }
         for (i in 0 until maxGrains) {
             if (state[i] != STATE_ON_STAGE) continue
             val cavity = heightField.sampleNormalizedCavity(posX[i], posY[i])
             val cavityScale = ((1f - cavity * 0.84f) + max(0f, s - 0.85f) * 0.35f).coerceIn(0.10f, 1.0f)
             val variance = 0.72f + seed2[i] * 0.56f
-            // Kick: small hop straight up, zero sideways push
-            velZ[i] += 0.34f * s * variance * cavityScale
+            if (!bassPulseEnabled) {
+                // Default kick: small hop straight up, zero sideways push
+                velZ[i] += 0.34f * s * variance * cavityScale
+            } else {
+                val px = posX[i]
+                val py = posY[i]
+                val dist = sqrt(px * px + py * py).coerceAtLeast(0.04f)
+                val nx = px / dist
+                val ny = py / dist
+                when (bassPulseMode) {
+                    SandBassPulseMode.RIPPLE -> {
+                        val radialFalloff = (1.15f - dist * 0.42f).coerceIn(0.45f, 1.15f)
+                        val kickPush = 0.92f * pulse * radialFalloff * variance * cavityScale
+                        velX[i] += nx * kickPush
+                        velY[i] += ny * kickPush
+                        velZ[i] += 0.38f * pulse * variance * cavityScale
+                        rippleGlow[i] = max(rippleGlow[i], (0.65f * radialFalloff).coerceIn(0f, 1f))
+                    }
+                    SandBassPulseMode.WAVE -> {
+                        val crest = 0.75f + 0.35f * sin(py * 4.5f + seed1[i] * 3.14f)
+                        velX[i] += waveDir * 1.12f * pulse * crest * cavityScale
+                        velY[i] += 0.22f * cos(px * 4.0f + seed2[i] * 2.5f) * pulse * cavityScale
+                        velZ[i] += 0.30f * pulse * variance * cavityScale
+                        rippleGlow[i] = max(rippleGlow[i], (0.50f * crest).coerceIn(0f, 1f))
+                    }
+                    SandBassPulseMode.SWIRL -> {
+                        val tx = -ny
+                        val ty = nx
+                        val scatter = 0.52f * pulse * variance * cavityScale
+                        velX[i] += (tx * 0.98f * pulse * cavityScale + (seed1[i] - 0.5f) * scatter)
+                        velY[i] += (ty * 0.98f * pulse * cavityScale + (seed2[i] - 0.5f) * scatter)
+                        velZ[i] += 0.50f * pulse * variance * cavityScale
+                        rippleGlow[i] = max(rippleGlow[i], 0.72f)
+                    }
+                }
+            }
         }
     }
 
@@ -222,7 +275,21 @@ internal class SandPbdSimulation(
         params: SandPhysicsParams,
         solverIterations: Int = 2
     ) {
-        val dt = dtSec.coerceIn(0.004f, 0.025f)
+        val speed = params.speed.coerceIn(0.0f, 2.0f)
+        if (speed <= 0.001f) return
+        val subSteps = if (speed > 1.05f) 2 else 1
+        val subDt = (dtSec * speed / subSteps).coerceIn(0.002f, 0.025f)
+        repeat(subSteps) {
+            stepSingleSubstep(subDt, params, solverIterations)
+        }
+    }
+
+    private fun stepSingleSubstep(
+        dtSec: Float,
+        params: SandPhysicsParams,
+        solverIterations: Int
+    ) {
+        val dt = dtSec.coerceIn(0.002f, 0.025f)
         val planeScaleX = max(0.1f, params.planeScale)
         val planeScaleY = max(0.1f, params.planeScaleY)
         val invPlaneX = 1f / planeScaleX
@@ -781,16 +848,31 @@ internal class DepthSandCpuWorker(
             val kick = pendingKickStrength
             if (kick > 0.01f) {
                 pendingKickStrength = 0f
-                sim.triggerKickImpulse(kick, params.intensity)
+                if (params.speed > 0.001f) {
+                    sim.triggerKickImpulse(
+                        strength = kick,
+                        intensity = params.intensity,
+                        bassPulseEnabled = params.bassPulseEnabled,
+                        bassPulseMode = params.bassPulseMode,
+                        bassPulseStrength = params.bassPulseStrength
+                    )
+                }
             }
             val snare = pendingSnareStrength
             if (snare > 0.01f) {
                 pendingSnareStrength = 0f
-                sim.triggerSnareShockwave(snare, params.intensity)
+                if (params.speed > 0.001f) {
+                    sim.triggerSnareShockwave(snare, params.intensity)
+                }
             }
 
-            val stepped = stepper.advance(dtSec) { fixedDt ->
-                sim.step(fixedDt, params, solverIterations = 2)
+            val stepped = if (params.speed > 0.001f) {
+                stepper.advance(dtSec) { fixedDt ->
+                    sim.step(fixedDt, params, solverIterations = 2)
+                }
+            } else {
+                stepper.reset()
+                0
             }
             if (stepped > 0 || forcePublish) {
                 val backIdx = 1 - frontIdx

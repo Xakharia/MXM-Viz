@@ -25,6 +25,7 @@ import com.example.model.LyricFontSize
 import com.example.model.LyricTransitionEffect
 import com.example.model.LyricVisualEffect
 import com.example.model.MaterialPhysicsConfig
+import com.example.model.SandBassPulseMode
 import com.example.model.ModernLyricAnimationStyle
 import com.example.model.ModernLyricNeonStyle
 import com.example.model.ModernLyricWordMode
@@ -79,6 +80,10 @@ class UserPreferencesRepository(private val context: Context) {
         val SAND_REFILL_SPEED = floatPreferencesKey("sand_refill_speed")
         val SAND_REFILL_AUDIO = stringPreferencesKey("sand_refill_audio")
         val SAND_OPACITY = floatPreferencesKey("sand_opacity")
+        val SAND_SPEED = floatPreferencesKey("sand_speed")
+        val SAND_BASS_PULSE_ENABLED = booleanPreferencesKey("sand_bass_pulse_enabled")
+        val SAND_BASS_PULSE_MODE = stringPreferencesKey("sand_bass_pulse_mode")
+        val SAND_BASS_PULSE_STRENGTH = floatPreferencesKey("sand_bass_pulse_strength")
         val FIRE_AMOUNT = floatPreferencesKey("fire_amount")
         val FIRE_WEIGHT = floatPreferencesKey("fire_weight")
         val FIRE_THICKNESS = floatPreferencesKey("fire_thickness")
@@ -201,10 +206,16 @@ class UserPreferencesRepository(private val context: Context) {
             } ?: DepthMaterial.SAND,
             depthMaterialOpacity = (prefs[Keys.DEPTH_MATERIAL_OPACITY] ?: 0.78f).coerceIn(0.0f, 1.0f),
             sandMatchArtworkColor = prefs[Keys.SAND_MATCH_ARTWORK_COLOR] ?: true,
+            sandSpeed = (prefs[Keys.SAND_SPEED] ?: 1.0f).coerceIn(0.0f, 2.0f),
+            sandBassPulseEnabled = prefs[Keys.SAND_BASS_PULSE_ENABLED] ?: false,
+            sandBassPulseMode = prefs[Keys.SAND_BASS_PULSE_MODE]?.let {
+                runCatching { SandBassPulseMode.valueOf(it) }.getOrNull()
+            } ?: SandBassPulseMode.RIPPLE,
+            sandBassPulseStrength = (prefs[Keys.SAND_BASS_PULSE_STRENGTH] ?: 1.0f).coerceIn(0.2f, 2.0f),
             fireOrigin = prefs[Keys.FIRE_ORIGIN]?.let {
                 runCatching { FireOrigin.valueOf(it) }.getOrNull()
             } ?: FireOrigin.SIDES_AND_TOP,
-            smokeDensity = (prefs[Keys.SMOKE_DENSITY] ?: 0.55f).coerceIn(0.0f, 1.5f),
+            smokeDensity = (prefs[Keys.SMOKE_DENSITY] ?: 0.85f).coerceIn(0.0f, 1.5f),
             gaussianSplatDensity = (prefs[Keys.GAUSSIAN_SPLAT_DENSITY] ?: 1.0f).coerceIn(0.60f, 1.40f),
             stereo3dDepthEnabled = prefs[Keys.STEREO_3D_DEPTH_ENABLED] ?: true,
             playerMenuGlassEnabled = prefs[Keys.PLAYER_MENU_GLASS_ENABLED] ?: true,
@@ -229,14 +240,14 @@ class UserPreferencesRepository(private val context: Context) {
                 opacity = (prefs[Keys.FIRE_OPACITY] ?: 0.45f).coerceIn(0.0f, 1.0f)
             ),
             smokePhysics = MaterialPhysicsConfig(
-                amount = (prefs[Keys.SMOKE_AMOUNT] ?: 0.55f).coerceIn(0.1f, 1.5f),
+                amount = (prefs[Keys.SMOKE_AMOUNT] ?: 0.85f).coerceIn(0.1f, 1.5f),
                 weight = (prefs[Keys.SMOKE_WEIGHT] ?: 1.0f).coerceIn(0.2f, 2.5f),
                 thickness = (prefs[Keys.SMOKE_THICKNESS] ?: 1.0f).coerceIn(0.2f, 2.0f),
                 refillSpeed = (prefs[Keys.SMOKE_REFILL_SPEED] ?: 1.0f).coerceIn(0.0f, 2.5f),
                 refillAudioDriver = prefs[Keys.SMOKE_REFILL_AUDIO]?.let {
                     runCatching { RefillAudioDriver.valueOf(it) }.getOrNull()
                 } ?: RefillAudioDriver.NONE,
-                opacity = (prefs[Keys.SMOKE_OPACITY] ?: 0.45f).coerceIn(0.0f, 1.0f)
+                opacity = (prefs[Keys.SMOKE_OPACITY] ?: 0.80f).coerceIn(0.0f, 1.0f)
             ),
             showTrackOverlay = prefs[Keys.SHOW_TRACK] ?: true,
             showLyricsOverlay = prefs[Keys.SHOW_LYRICS] ?: true,
@@ -367,6 +378,10 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.SAND_REFILL_SPEED] = updated.sandPhysics.refillSpeed.coerceIn(0.0f, 2.5f)
             prefs[Keys.SAND_REFILL_AUDIO] = updated.sandPhysics.refillAudioDriver.name
             prefs[Keys.SAND_OPACITY] = updated.sandPhysics.opacity.coerceIn(0.0f, 1.0f)
+            prefs[Keys.SAND_SPEED] = updated.sandSpeed.coerceIn(0.0f, 2.0f)
+            prefs[Keys.SAND_BASS_PULSE_ENABLED] = updated.sandBassPulseEnabled
+            prefs[Keys.SAND_BASS_PULSE_MODE] = updated.sandBassPulseMode.name
+            prefs[Keys.SAND_BASS_PULSE_STRENGTH] = updated.sandBassPulseStrength.coerceIn(0.2f, 2.0f)
             prefs[Keys.FIRE_AMOUNT] = updated.firePhysics.amount.coerceIn(0.1f, 1.5f)
             prefs[Keys.FIRE_WEIGHT] = updated.firePhysics.weight.coerceIn(0.2f, 2.5f)
             prefs[Keys.FIRE_THICKNESS] = updated.firePhysics.thickness.coerceIn(0.2f, 2.0f)

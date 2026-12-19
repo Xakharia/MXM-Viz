@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.DepthMaterial
 import com.example.model.FireOrigin
+import com.example.model.SandBassPulseMode
 import com.example.model.VisualizerConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import java.util.Locale
@@ -492,6 +493,92 @@ internal fun DepthStageSettingsSection(
                             }
                         }
                     )
+
+                    if (activeMat == DepthMaterial.SAND) {
+                        val clampedSandSpeed = config.sandSpeed.coerceIn(0.0f, 2.0f)
+                        DepthLabeledSlider(
+                            label = "Sand Speed",
+                            value = clampedSandSpeed,
+                            valueText = if (clampedSandSpeed <= 0.005f) "Paused" else "%.2fx".format(Locale.US, clampedSandSpeed),
+                            range = 0.0f..2.0f,
+                            sliderTag = "${sliderTagPrefix}sand_speed_slider",
+                            narrowSlider = compactEngineStyle,
+                            infoDescription = if (compactEngineStyle) {
+                                "Controls sand movement speed from 0x (frozen) to 2x."
+                            } else null,
+                            infoTag = "${sliderTagPrefix}info_sand_speed",
+                            onShowInfo = dispatchInfo,
+                            onValueChange = { v ->
+                                onUpdateConfig { it.copy(sandSpeed = v.coerceIn(0.0f, 2.0f)) }
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Pulse Move with Bass",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                if (compactEngineStyle) {
+                                    EngineInfoButton(
+                                        title = "Pulse Move with Bass",
+                                        description = "Makes sand surge across the artwork on bass hits using your chosen motion style.",
+                                        testTag = "${sliderTagPrefix}info_sand_bass_pulse",
+                                        onShowInfo = dispatchInfo
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = config.sandBassPulseEnabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateConfig { it.copy(sandBassPulseEnabled = checked) }
+                                },
+                                modifier = Modifier.testTag("${materialTagPrefix}sand_bass_pulse_switch")
+                            )
+                        }
+
+                        if (config.sandBassPulseEnabled) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SandBassPulseMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = config.sandBassPulseMode == mode,
+                                        onClick = { onUpdateConfig { it.copy(sandBassPulseMode = mode) } },
+                                        label = { Text(mode.label, maxLines = 1) },
+                                        modifier = Modifier.testTag("${materialTagPrefix}sand_bass_pulse_mode_${mode.name}")
+                                    )
+                                }
+                            }
+                            val clampedPulseStrength = config.sandBassPulseStrength.coerceIn(0.2f, 2.0f)
+                            DepthLabeledSlider(
+                                label = "Pulse Strength",
+                                value = clampedPulseStrength,
+                                valueText = "%.2fx".format(Locale.US, clampedPulseStrength),
+                                range = 0.2f..2.0f,
+                                sliderTag = "${sliderTagPrefix}sand_bass_pulse_strength_slider",
+                                narrowSlider = compactEngineStyle,
+                                infoDescription = if (compactEngineStyle) {
+                                    "Adjusts how forcefully each bass hit moves the sand."
+                                } else null,
+                                infoTag = "${sliderTagPrefix}info_sand_bass_pulse_strength",
+                                onShowInfo = dispatchInfo,
+                                onValueChange = { v ->
+                                    onUpdateConfig { it.copy(sandBassPulseStrength = v.coerceIn(0.2f, 2.0f)) }
+                                }
+                            )
+                        }
+                    }
 
                     if (activeMat != DepthMaterial.SAND) {
                         DepthLabeledSlider(

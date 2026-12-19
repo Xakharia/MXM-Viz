@@ -334,12 +334,17 @@ internal object DepthMaterialShaders {
     """.trimIndent()
 
     /**
-     * TOP LAYER 4 — STABLE FLUIDS HEAVY GAS SMOKE SHADER (VOLUMETRIC DIRECTIONAL SHADING, TILT ONLY)
+     * TOP LAYER 4 — STABLE FLUIDS GRAY MIST SMOKE SHADER
+     * Renders visible volumetric neutral gray mist; reflects slight album art color strictly while
+     * overlapping the artwork rectangle (uArtRect), and returns to pure gray once crossing off it.
      */
     val FLUID_SMOKE_FRAGMENT_SHADER = """
         precision mediump float;
         uniform sampler2D uFluidTex;
+        uniform sampler2D uArtTex;
         uniform vec2 uTexelSize;
+        uniform vec4 uArtRect; // uMin, vMin, uMax, vMax inside smoke quad
+        uniform float uHasArtRect;
         uniform float uOpacity;
         uniform vec3 uPrimary;
         uniform vec3 uSecondary;
@@ -349,34 +354,59 @@ internal object DepthMaterialShaders {
 
         void main() {
             vec4 data = texture2D(uFluidTex, vUv);
-            float density = clamp(data.r * 1.35, 0.0, 1.25);
+            float density = clamp(data.r * 1.48, 0.0, 1.45);
             if (uSideOutflow > 0.5) {
                 float distCenterX = abs(vUv.x - 0.5) * 2.0; // 0 at center, 1 at outer edge
-                float sideMask = smoothstep(0.46, 0.62, distCenterX) * (1.0 - smoothstep(0.80, 0.99, distCenterX));
-                float vertMask = 1.0 - smoothstep(0.76, 0.99, abs(vUv.y - 0.5) * 2.0);
+                float sideMask = smoothstep(0.46, 0.62, distCenterX) * (1.0 - smoothstep(0.82, 0.99, distCenterX));
+                float vertMask = 1.0 - smoothstep(0.78, 0.99, abs(vUv.y - 0.5) * 2.0);
                 density *= sideMask * vertMask;
             }
-            if (density <= 0.025) discard;
+            if (density <= 0.018) discard;
 
             float dL = texture2D(uFluidTex, vUv - vec2(uTexelSize.x, 0.0)).r;
             float dR = texture2D(uFluidTex, vUv + vec2(uTexelSize.x, 0.0)).r;
             float dD = texture2D(uFluidTex, vUv - vec2(0.0, uTexelSize.y)).r;
             float dU = texture2D(uFluidTex, vUv + vec2(0.0, uTexelSize.y)).r;
 
-            // Compute volumetric self-shadowing & upper-right directional key light on the density gradient
-            vec3 N = normalize(vec3((dL - dR) * 4.2, (dD - dU) * 4.2, 0.58));
-            vec3 L = normalize(vec3(0.52, 0.68, 0.52));
-            float diff = clamp(dot(N, L) * 0.5 + 0.5, 0.16, 1.0);
-            float rimScatter = pow(clamp(1.0 - density, 0.0, 1.0), 1.6) * 0.30;
-
+            // Volumetric self-shadowing & upper-right directional key light across the billowing density gradient
+            vec3 N = normalize(vec3((dL - dR) * 4.8, (dD - dU) * 4.8, 0.52));
+            vec3 L = normalize(vec3(0.48, 0.68, 0.55));
+            float diff = clamp(dot(N, L) * 0.5 + 0.5, 0.18, 1.0);
+            float curlHighlight = clamp(data.b, 0.0, 1.0);
             float wisp = clamp(data.g, 0.0, 1.0);
-            vec3 shadowCol = mix(vec3(0.10, 0.12, 0.17), uSecondary * 0.34, 0.36);
-            vec3 litCol = mix(vec3(0.66, 0.72, 0.80), mix(uPrimary, vec3(0.94, 0.96, 1.0), 0.58), 0.42);
-            vec3 col = mix(shadowCol, litCol, diff) + vec3(0.90, 0.94, 0.99) * (wisp * 0.24 + rimScatter * 0.22);
+            float rimScatter = pow(clamp(1.0 - min(density, 1.0), 0.0, 1.0), 1.5) * 0.34;
 
-            float alpha = clamp(smoothstep(0.025, 0.74, density) * 0.80 * uOpacity, 0.0, 0.86);
+            // Pure neutral gray mist palette for strong visibility across dark and colorful album art
+            vec3 shadowGray = vec3(0.24, 0.25, 0.27);
+            vec3 litGray = vec3(0.86, 0.88, 0.90);
+            vec3 grayMist = mix(shadowGray, litGray, diff) + vec3(0.92, 0.93, 0.95) * (wisp * 0.22 + rimScatter * 0.20 + curlHighlight * 0.14);
+
+            vec3 finalCol = grayMist;
+
+            // Slight album-art color reflection strictly while the mist overlaps the image
+            if (uHasArtRect > 0.5) {
+                vec2 rectSize = max(vec2(0.01), uArtRect.zw - uArtRect.xy);
+                vec2 artUv = (vUv - uArtRect.xy) / rectSize;
+                float edgeU = min(artUv.x, 1.0 - artUv.x);
+                float edgeV = min(artUv.y, 1.0 - artUv.y);
+                float artMask = smoothstep(0.0, 0.045, edgeU) * smoothstep(0.0, 0.045, edgeV);
+                if (artMask > 0.002) {
+                    vec2 safeUv = vec2(clamp(artUv.x, 0.004, 0.996), clamp(1.0 - artUv.y, 0.004, 0.996));
+                    vec2 blurOff = vec2(0.045, 0.045);
+                    vec3 artSample = texture2D(uArtTex, safeUv).rgb * 0.40
+                        + texture2D(uArtTex, clamp(safeUv + vec2(blurOff.x, 0.0), 0.004, 0.996)).rgb * 0.15
+                        + texture2D(uArtTex, clamp(safeUv - vec2(blurOff.x, 0.0), 0.004, 0.996)).rgb * 0.15
+                        + texture2D(uArtTex, clamp(safeUv + vec2(0.0, blurOff.y), 0.004, 0.996)).rgb * 0.15
+                        + texture2D(uArtTex, clamp(safeUv - vec2(0.0, blurOff.y), 0.004, 0.996)).rgb * 0.15;
+                    vec3 bounceTint = mix(artSample, mix(uPrimary, uSecondary, 0.45), 0.18);
+                    vec3 reflectedMist = mix(grayMist, grayMist * (0.68 + bounceTint * 0.62) + bounceTint * 0.16, 0.44);
+                    finalCol = mix(grayMist, reflectedMist, artMask);
+                }
+            }
+
+            float alpha = clamp(smoothstep(0.018, 0.46, density) * (0.70 + 0.28 * min(density, 1.0)) * uOpacity, 0.0, 0.94);
             if (alpha < 0.01) discard;
-            gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+            gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), alpha);
         }
     """.trimIndent()
 

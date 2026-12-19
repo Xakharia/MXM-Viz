@@ -350,6 +350,12 @@ enum class RefillAudioDriver(val label: String) {
     fun next(): RefillAudioDriver = entries[(ordinal + 1) % entries.size]
 }
 
+enum class SandBassPulseMode(val label: String, val description: String) {
+    RIPPLE("Ripple", "Bass hits radiate outward ripples across the sand."),
+    WAVE("Wave", "Bass hits sweep sideways across the image in waves."),
+    SWIRL("Swirl", "Bass hits spin sand outward with a playful hop.")
+}
+
 @Immutable
 data class MaterialPhysicsConfig(
     val amount: Float = 1.0f,
@@ -392,14 +398,18 @@ data class VisualizerConfig(
     val depthMaterial: DepthMaterial = DepthMaterial.SAND,
     val depthMaterialOpacity: Float = 0.78f,
     val sandMatchArtworkColor: Boolean = true,
+    val sandSpeed: Float = 1.0f,
+    val sandBassPulseEnabled: Boolean = false,
+    val sandBassPulseMode: SandBassPulseMode = SandBassPulseMode.RIPPLE,
+    val sandBassPulseStrength: Float = 1.0f,
     val fireOrigin: FireOrigin = FireOrigin.SIDES_AND_TOP,
-    val smokeDensity: Float = 0.55f,
+    val smokeDensity: Float = 0.85f,
     val gaussianSplatDensity: Float = 1.0f,
     val stereo3dDepthEnabled: Boolean = true,
     val playerMenuGlassEnabled: Boolean = true,
     val sandPhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 1.0f, opacity = 0.78f),
     val firePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
-    val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.55f, opacity = 0.45f),
+    val smokePhysics: MaterialPhysicsConfig = MaterialPhysicsConfig(amount = 0.85f, opacity = 0.80f),
     val showTrackOverlay: Boolean = true,
     val showLyricsOverlay: Boolean = true,
     val showClockOverlay: Boolean = true,

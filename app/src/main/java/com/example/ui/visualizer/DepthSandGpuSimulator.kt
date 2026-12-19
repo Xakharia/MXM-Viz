@@ -3,6 +3,7 @@ package com.example.ui.visualizer
 import android.opengl.GLES20
 import android.opengl.GLES30
 import android.opengl.GLES31
+import com.example.model.SandBassPulseMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -38,6 +39,7 @@ internal class DepthSandGpuSimulator(
     private var heightFieldSide = 128
     private var snareWaveRadius = -1f
     private var snareWaveStrength = 0f
+    private var bassWaveDir = 1f
 
     fun init(initialHeights: FloatArray?, initialCavities: FloatArray?, fieldSide: Int): Boolean {
         if (!isComputeSupported()) return false
@@ -230,6 +232,12 @@ internal class DepthSandGpuSimulator(
         val grainGroups = (maxGrains + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE
         val gridGroups = (GRID_CELL_COUNT + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE
 
+        val kickActive = kickStrength * params.intensity
+        val waveDirNow = bassWaveDir
+        if (kickActive > 0.01f && params.bassPulseEnabled && params.bassPulseMode == SandBassPulseMode.WAVE) {
+            bassWaveDir = -bassWaveDir
+        }
+
         // 1. Integrate + cavity shielding + 3D surface normal collision + solid walls or side outflow
         GLES20.glUseProgram(integrateProgram)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uDt"), dt)
@@ -241,10 +249,14 @@ internal class DepthSandGpuSimulator(
         GLES20.glUniform1i(GLES20.glGetUniformLocation(integrateProgram, "uMaxGrains"), maxGrains)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(integrateProgram, "uHeightSide"), heightFieldSide)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(integrateProgram, "uHeightTex"), 1)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uKickImpulse"), kickStrength * params.intensity)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uKickImpulse"), kickActive)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uSnareRingR"), activeRingR)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uSnareStrength"), activeRingStrength)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(integrateProgram, "uSideEmissionOnly"), if (params.sideEmissionOnly) 1 else 0)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(integrateProgram, "uBassPulseEnabled"), if (params.bassPulseEnabled) 1 else 0)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(integrateProgram, "uBassPulseMode"), params.bassPulseMode.ordinal)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uBassPulseStrength"), params.bassPulseStrength.coerceIn(0.2f, 2.0f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(integrateProgram, "uBassWaveDir"), waveDirNow)
         GLES31.glDispatchCompute(grainGroups, 1, 1)
         GLES31.glMemoryBarrier(GLES31.GL_SHADER_STORAGE_BARRIER_BIT)
 
@@ -419,6 +431,10 @@ internal class DepthSandGpuSimulator(
             uniform float uSnareRingR;
             uniform float uSnareStrength;
             uniform int uSideEmissionOnly;
+            uniform int uBassPulseEnabled;
+            uniform int uBassPulseMode;
+            uniform float uBassPulseStrength;
+            uniform float uBassWaveDir;
 
             $HEIGHT_SAMPLER_GLSL
 
@@ -467,8 +483,38 @@ internal class DepthSandGpuSimulator(
                 if (uKickImpulse > 0.01) {
                     float cavityScale = clamp((1.0 - cavity * 0.84) + max(0.0, uKickImpulse - 0.85) * 0.35, 0.10, 1.0);
                     float variance = 0.72 + g.meta.y * 0.56;
-                    // Kick: small hop straight up, zero sideways push
-                    vel.z += 0.34 * uKickImpulse * variance * cavityScale;
+                    if (uBassPulseEnabled == 0) {
+                        // Default kick: small hop straight up, zero sideways push
+                        vel.z += 0.34 * uKickImpulse * variance * cavityScale;
+                    } else {
+                        float pulse = clamp(uKickImpulse * uBassPulseStrength, 0.0, 3.0);
+                        float dist = max(0.04, length(g.posRadius.xy));
+                        vec2 dir = g.posRadius.xy / dist;
+                        if (uBassPulseMode == 0) {
+                            // Ripple: outward radial burst from center
+                            float falloff = clamp(1.15 - dist * 0.42, 0.45, 1.15);
+                            float push = 0.92 * pulse * falloff * variance * cavityScale;
+                            vel.x += dir.x * push;
+                            vel.y += dir.y * push;
+                            vel.z += 0.38 * pulse * variance * cavityScale;
+                            g.velGlow.w = max(g.velGlow.w, clamp(0.65 * falloff, 0.0, 1.0));
+                        } else if (uBassPulseMode == 1) {
+                            // Wave: alternating horizontal surge wave across image
+                            float crest = 0.75 + 0.35 * sin(g.posRadius.y * 4.5 + g.meta.x * 3.14159);
+                            vel.x += uBassWaveDir * 1.12 * pulse * crest * cavityScale;
+                            vel.y += 0.22 * cos(g.posRadius.x * 4.0 + g.meta.y * 2.5) * pulse * cavityScale;
+                            vel.z += 0.30 * pulse * variance * cavityScale;
+                            g.velGlow.w = max(g.velGlow.w, clamp(0.50 * crest, 0.0, 1.0));
+                        } else {
+                            // Swirl: tangential vortex + scatter + hop
+                            vec2 tangent = vec2(-dir.y, dir.x);
+                            float scatter = 0.52 * pulse * variance * cavityScale;
+                            vel.x += tangent.x * 0.98 * pulse * cavityScale + (g.meta.x - 0.5) * scatter;
+                            vel.y += tangent.y * 0.98 * pulse * cavityScale + (g.meta.y - 0.5) * scatter;
+                            vel.z += 0.50 * pulse * variance * cavityScale;
+                            g.velGlow.w = max(g.velGlow.w, 0.72);
+                        }
+                    }
                 }
 
                 if (uSnareRingR > 0.0 && uSnareStrength > 0.01) {
